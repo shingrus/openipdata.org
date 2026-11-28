@@ -4,12 +4,15 @@
 .acc div:last-child{border-right:0}
 .num{display:block;font-size:40px;font-weight:500;line-height:1;letter-spacing:-.04em}
 .num i{font-style:normal;font-size:20px;color:var(--faint);margin-left:2px}
+/* the change in a week: a gain green (compare.css's light green, readable on both themes), a drop muted */
+.d{font-size:14px;font-weight:500;margin-left:8px;color:var(--muted)}
+.up{color:#1d9e75}
 .lab{display:block;margin-top:8px;font-size:14px;color:var(--muted)}
 .bar{display:block;height:3px;margin-top:16px;background:var(--line);border-radius:2px;
   background-image:linear-gradient(var(--accent),var(--accent));background-repeat:no-repeat;background-size:var(--v) 100%}
 @media (max-width:700px){
   .acc{grid-template-columns:minmax(0,1fr)}
-  .acc div{display:grid;grid-template-columns:118px minmax(0,1fr);align-items:baseline;gap:0 12px;
+  .acc div{display:grid;grid-template-columns:166px minmax(0,1fr);align-items:baseline;gap:0 12px;
     padding:16px;border-right:0;border-bottom:1px solid var(--line)}
   .acc div:last-child{border-bottom:0}
   .num{font-size:32px}.num i{font-size:16px}

@@ -94,6 +94,7 @@ type server struct {
 	csp    string
 	fonts  map[string][]byte
 	scores atomic.Pointer[scores]
+	deltas atomic.Pointer[deltaCache] // the Accuracy change marks of the loaded stamp and history (cardMarks)
 
 	geo, asn    *mmdbFile // kept open for lookups
 	asnf        *asnFile  // the ASN data (SQLite), loaded into memory; nothing loaded until useASN
@@ -466,7 +467,11 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 			p = panel{Title: "Your connection", Msg: "Address unknown"}
 		}
 	}
-	v := makeView(*s.scores.Load())
+	sc := s.scores.Load()
+	v := makeView(*sc)
+	for i, m := range s.cardMarks(sc) {
+		v.Cards[i].Delta, v.Cards[i].Up = m.Text, m.Up
+	}
 	v.Panel, v.Input, v.Title, v.Fill, v.Res = &p, input, title, fill, res
 	v.Pnl = p.Copy
 	if p.Msg == "" && (q.kind == "lookup" || q.kind == "visitor") {

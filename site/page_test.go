@@ -85,7 +85,7 @@ func TestMakeViewMissing(t *testing.T) {
 			t.Errorf("card: %+v", c)
 		}
 	}
-	if !strings.Contains(v.Cards[2].Label, "have a city") {
+	if !strings.Contains(v.Cards[0].Label, "have a city") {
 		t.Errorf("labels: %+v", v.Cards)
 	}
 }

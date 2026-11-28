@@ -179,6 +179,8 @@ const dash = "—"
 type card struct {
 	Num, Label, Bar string
 	Pct             bool
+	Delta           string // change in about a week ("+0.2"); empty = none (unknown or 0.0)
+	Up              bool   // Delta is a gain: green; a drop is muted
 }
 
 // pageBase is what every page has: the header, the lookup bar and the scripts.
@@ -247,9 +249,9 @@ func makeView(s scores) view {
 	v := view{
 		pageBase: pageBase{HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), FillJS: template.JS(fillJS), ResJS: template.JS(resolverJS), PnlJS: template.JS(panelJS), ShareJS: template.JS(shareJS)},
 		Cards: []card{
+			makeCard("of addresses have a city", s.Coverage),
 			makeCard("right country", s.Country),
 			makeCard("right city", s.City),
-			makeCard("of addresses have a city", s.Coverage),
 		},
 	}
 	v.Rebuilt = dash
@@ -263,6 +265,80 @@ func makeView(s scores) view {
 		v.Rebuilt = ageText(s.Built, time.Now())
 	}
 	return v
+}
+
+// deltaAge is how old the build the cards compare with is at least: a week,
+// less a few hours, since builds run twice a day at slightly different times.
+const deltaAge = 7*24*time.Hour - 6*time.Hour
+
+// cardDelta is the change mark of one Accuracy card.
+type cardDelta struct {
+	Text string // "+0.2", "-0.1"; empty = none
+	Up   bool
+}
+
+// cardDeltas is the change of each card (in the cards' order) since the newest
+// build of the score history that is at least deltaAge older than the loaded
+// one. The values are compared as they are shown (one decimal), so the mark
+// matches the numbers; no build that old, an unknown value or a change of 0.0
+// gives no mark.
+func cardDeltas(s scores, hist []scorePoint) (out [3]cardDelta) {
+	if s.Built.IsZero() {
+		return
+	}
+	var old *scorePoint
+	for i := len(hist) - 1; i >= 0; i-- {
+		if !hist[i].t.After(s.Built.Add(-deltaAge)) {
+			old = &hist[i]
+			break
+		}
+	}
+	if old == nil {
+		return
+	}
+	// The cards' order; the history columns are scoreSeries: 0 has a city, 1 right country, 2 right city.
+	cur := [3]float64{s.Coverage, s.Country, s.City}
+	for i := range out {
+		a, ok1 := fmtPct(cur[i])
+		b, ok2 := fmtPct(old.v[i])
+		if !ok1 || !ok2 {
+			continue
+		}
+		x, _ := strconv.ParseFloat(a, 64)
+		y, _ := strconv.ParseFloat(b, 64)
+		d := math.Round((x-y)*10) / 10
+		if d == 0 {
+			continue
+		}
+		out[i] = cardDelta{Text: strconv.FormatFloat(d, 'f', 1, 64), Up: d > 0}
+		if d > 0 {
+			out[i].Text = "+" + out[i].Text
+		}
+	}
+	return
+}
+
+// deltaCache keeps the marks for one loaded stamp and one loaded ASN data, so
+// a page view only compares two pointers.
+type deltaCache struct {
+	sc *scores
+	d  *asnData
+	m  [3]cardDelta
+}
+
+// cardMarks returns the marks for the loaded stamp and score history; they
+// are worked out again only when either was reloaded.
+func (s *server) cardMarks(sc *scores) [3]cardDelta {
+	d := s.asnf.data()
+	if c := s.deltas.Load(); c != nil && c.sc == sc && c.d == d {
+		return c.m
+	}
+	c := &deltaCache{sc: sc, d: d}
+	if d != nil {
+		c.m = cardDeltas(*sc, d.scores)
+	}
+	s.deltas.Store(c)
+	return c.m
 }
 
 // render executes the named page template for v.

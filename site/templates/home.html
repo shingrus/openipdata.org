@@ -19,7 +19,7 @@
 {{end}}<section class="panel">
 <div class="head"><h2>Accuracy</h2><span class="r">{{if .Updated}}Updated <time datetime="{{.UpdatedISO}}">{{.UpdatedText}}</time> · {{end}}<a href="/geolite2-alternative">Compare &rarr;</a></span></div>
 <div class="acc">
-{{range .Cards}}<div><span class="num">{{.Num}}{{if .Pct}}<i>%</i>{{end}}</span><span class="lab">{{.Label}}</span><span class="bar" style="--v:{{.Bar}}"></span></div>
+{{range .Cards}}<div><span class="num">{{.Num}}{{if .Pct}}<i>%</i>{{end}}{{if .Delta}}<b class="d{{if .Up}} up{{end}}" title="in 7 days">{{.Delta}}</b>{{end}}</span><span class="lab">{{.Label}}</span><span class="bar" style="--v:{{.Bar}}"></span></div>
 {{end}}</div>
 <p class="note">{{if .Probes}}Every build is tested on <span class="mono">{{.Probes}}</span> devices whose real location is known.{{else}}Every build is tested on devices whose real location is known.{{end}}</p>
 </section>
