@@ -174,14 +174,10 @@ func insideAll(disks []disk, lat, lon float64) bool {
 // smaller place key (two places of one name, such as the Portlands, are two entries).
 // It returns the written spelling (the city and its region).
 func pickCity(g *asnGroup, code string, index geoNames, disks []disk, byCount bool) (spelled, bool) {
-	var best *cityCount
-	var bestPop int64
-	var bestSpell spelled
-	var bestKey string
-	for key, c := range g.cities {
-		spell := c.spelling()
-		pl, ok := index.placeOf(place{code: code, city: spell.city, region: spell.region})
-		if !ok || !insideAll(disks, pl.lat, pl.lon) {
+	var best *pickCand
+	for i := range g.pick(code, index) {
+		c := &g.picks[i]
+		if !insideAll(disks, c.lat, c.lon) {
 			continue
 		}
 		var better bool
@@ -189,15 +185,44 @@ func pickCity(g *asnGroup, code string, index geoNames, disks []disk, byCount bo
 		case best == nil:
 			better = true
 		case byCount:
-			better = c.n > best.n || c.n == best.n && (c.name < best.name || c.name == best.name && key < bestKey)
+			better = c.c.n > best.c.n || c.c.n == best.c.n && (c.c.name < best.c.name || c.c.name == best.c.name && c.key < best.key)
 		default:
-			better = pl.pop > bestPop || pl.pop == bestPop && (c.name < best.name || c.name == best.name && key < bestKey)
+			better = c.pop > best.pop || c.pop == best.pop && (c.c.name < best.c.name || c.c.name == best.c.name && c.key < best.key)
 		}
 		if better {
-			best, bestPop, bestSpell, bestKey = c, pl.pop, spell, key
+			best = c
 		}
 	}
-	return bestSpell, best != nil
+	if best == nil {
+		return spelled{}, false
+	}
+	spell := best.c.spelling()
+	return spell, true
+}
+
+// pickCand is a counted city of a group that the index places: its place and written spelling,
+// found once per group (pickCity asks for every city of the group for every impossible part).
+type pickCand struct {
+	key      string
+	c        *cityCount
+	lat, lon float64
+	pop      int64
+}
+
+// pick returns the placed cities of the group for the country code (built on the first call and
+// dropped when the group changes). The result does not depend on the order of the cities: pickCity
+// breaks every tie by the key, which is unique.
+func (g *asnGroup) pick(code string, index geoNames) []pickCand {
+	if g.picks == nil || g.picksCode != code {
+		g.picks, g.picksCode = make([]pickCand, 0, len(g.cities)), code
+		for key, c := range g.cities {
+			spell := c.spelling()
+			if pl, ok := index.placeOf(place{code: code, city: spell.city, region: spell.region}); ok {
+				g.picks = append(g.picks, pickCand{key, c, pl.lat, pl.lon, pl.pop})
+			}
+		}
+	}
+	return g.picks
 }
 
 func segASN(segs []asnSeg, x uint32) (uint32, bool) {

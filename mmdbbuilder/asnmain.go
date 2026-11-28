@@ -357,6 +357,9 @@ type asnGroup struct {
 	// 82-asn-likely: the same, at a lower share and with no minimum of addresses
 	likely   spelled
 	likelyOK bool
+	// picks is the placed cities of the group for pickCity (rttcity.go), made on its first use
+	picks     []pickCand
+	picksCode string
 }
 
 // spelled is how a record writes a counted city: the name and the region that placed it
@@ -374,6 +377,7 @@ func (a spelled) less(b spelled) bool {
 // spell is how the record writes it.
 func (g *asnGroup) add(key, norm string, spell spelled, n uint64) {
 	g.total += n
+	g.picks = nil
 	c := g.cities[key]
 	if c == nil {
 		c = &cityCount{name: norm, spells: map[spelled]uint64{}}

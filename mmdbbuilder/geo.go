@@ -550,6 +550,12 @@ func readLayer(path string, fn func(line int, prefix, code, city string)) error 
 // readLayerRegions is readLayer that also gives the row's region column. The value is
 // untrusted: it is used only after regionAdmin1.
 func readLayerRegions(path string, fn func(line int, prefix, code, region, city string)) error {
+	return readLayerRegionsWarn(path, func(msg string) { fmt.Fprintln(os.Stderr, msg) }, fn)
+}
+
+// readLayerRegionsWarn is readLayerRegions that hands the warning for a row that does not parse
+// to warn (the text readLayerRegions prints to stderr) instead of printing it.
+func readLayerRegionsWarn(path string, warn func(string), fn func(line int, prefix, code, region, city string)) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -560,7 +566,11 @@ func readLayerRegions(path string, fn func(line int, prefix, code, region, city 
 		return err
 	}
 	defer gz.Close()
-	r := csv.NewReader(gz)
+	// The file is inflated one step ahead of the parsing (the closes run in reverse order: the
+	// reader goroutine stops before the gzip reader and the file are closed).
+	ahead := newAheadReader(gz, aheadSize, aheadDepth)
+	defer ahead.Close()
+	r := csv.NewReader(ahead)
 	r.FieldsPerRecord = -1
 	r.ReuseRecord = true
 	header, err := r.Read()
@@ -587,7 +597,7 @@ func readLayerRegions(path string, fn func(line int, prefix, code, region, city 
 			// No field position here: a row that fails to parse may have none.
 			var parseErr *csv.ParseError
 			if errors.As(err, &parseErr) {
-				fmt.Fprintf(os.Stderr, "warning: %s: %v\n", filepath.Base(path), err)
+				warn(fmt.Sprintf("warning: %s: %v", filepath.Base(path), err))
 				continue
 			}
 			return err

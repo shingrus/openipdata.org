@@ -25,8 +25,10 @@ var territories = map[string]map[string]string{
 // raw city, and whether the row moved. Both the build (buildGeoNames) and the pre-pass of the
 // full-list fallback (wantedFromLayers) call it, so they see the same country for a row.
 func territoryOf(code, city string) (string, bool) {
-	if to, ok := territories[code][normCity(city)]; ok {
-		return to, true
+	if byCity := territories[code]; byCity != nil { // most countries have none: no lower-casing then
+		if to, ok := byCity[normCity(city)]; ok {
+			return to, true
+		}
 	}
 	return code, false
 }

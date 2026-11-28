@@ -103,6 +103,15 @@ type regionScan struct {
 	ids   map[string]int32
 	names []string
 	votes map[regionCode]map[int32]struct{}
+	// log, when logging is set, is every new (region code, city key) pair in the order it was
+	// noted, so that a scan of one file can be replayed into another in a fixed order.
+	logging bool
+	log     []regionVote
+}
+
+type regionVote struct {
+	rc  regionCode
+	key string
 }
 
 func newRegionScan() *regionScan {
@@ -122,6 +131,9 @@ func (s *regionScan) add(cc, r, key string) {
 	if set == nil {
 		set = map[int32]struct{}{}
 		s.votes[rc] = set
+	}
+	if _, dup := set[id]; !dup && s.logging {
+		s.log = append(s.log, regionVote{rc, key})
 	}
 	set[id] = struct{}{}
 }

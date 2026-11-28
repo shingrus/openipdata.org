@@ -24,14 +24,17 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/oschwald/maxminddb-golang/v2"
 )
@@ -80,48 +83,101 @@ type layerScan struct {
 	regions *regionScan
 }
 
+// scanWorkerMax bounds the files read at once by the pre-pass.
+const scanWorkerMax = 8
+
+// scanWorkers is the number of files the pre-pass reads at once: the CPUs, at most scanWorkerMax.
+func scanWorkers() int { return max(1, min(runtime.GOMAXPROCS(0), scanWorkerMax)) }
+
 // scanLayers is the pre-pass over the layer files and the holders file: the same reader and the
 // same per-row steps as the build, once for both uses (wantFull: the unplaced names; wantRegions:
-// the city names under the region codes of the rows of other countries than the US).
+// the city names under the region codes of the rows of other countries than the US). The files are
+// read concurrently; each file's rows are handled in order by one goroutine and the per-file
+// results are merged in file order (the holders file last), so the result, the order of the
+// region votes and the warnings printed do not depend on the number of workers.
 func scanLayers(layers []string, holders string, index geoNames, cleaner *cityCleaner, wantFull, wantRegions bool) (layerScan, error) {
+	return scanLayersN(layers, holders, index, cleaner, wantFull, wantRegions, scanWorkers())
+}
+
+// scanPart is the result of one file of the pre-pass.
+type scanPart struct {
+	full    fullWanted
+	regions *regionScan
+	warns   []string
+	err     error
+}
+
+func scanLayersN(layers []string, holders string, index geoNames, cleaner *cityCleaner, wantFull, wantRegions bool, workers int) (layerScan, error) {
+	files := slices.Clone(layers)
+	holdersAt := -1
+	if holders != "" && wantFull {
+		holdersAt = len(files)
+		files = append(files, holders)
+	}
+	parts := make([]scanPart, len(files))
+	// The biggest files first, so the last one started is a small one; the order of the work does
+	// not touch the result, which is merged by file index below.
+	order := make([]int, len(files))
+	sizes := make([]int64, len(files))
+	for i, f := range files {
+		order[i] = i
+		if info, err := os.Stat(f); err == nil {
+			sizes[i] = info.Size()
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(sizes[b], sizes[a]) })
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < max(1, min(workers, len(files))); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Each worker has its own cleaner: its memo is a cache of a pure function of the
+			// read-only index, so no result depends on which worker cleaned a name first.
+			var c *cityCleaner
+			if cleaner != nil {
+				c = &cityCleaner{index: cleaner.index, folded: cleaner.folded}
+			}
+			for i := range next {
+				parts[i] = scanOneFile(files[i], i == holdersAt, index, c, wantFull, wantRegions)
+			}
+		}()
+	}
+	for _, i := range order {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+
 	scan := layerScan{full: fullWanted{}}
 	if wantRegions {
 		scan.regions = newRegionScan()
 	}
-	wanted := scan.full
-	for _, layer := range layers {
-		err := readLayerRegions(layer, func(_ int, prefix, code, region, city string) {
-			code = strings.ToUpper(strings.TrimSpace(code))
-			code, _ = territoryOf(code, city)
-			if !validCountries[code] {
-				return
+	for i, p := range parts {
+		for _, w := range p.warns {
+			fmt.Fprintln(os.Stderr, w)
+		}
+		if p.err != nil {
+			return scan, fmt.Errorf("%s: %w", files[i], p.err)
+		}
+		for k, n := range p.full {
+			scan.full[k] += n
+		}
+		if p.regions != nil {
+			for _, v := range p.regions.log {
+				scan.regions.add(v.rc.cc, v.rc.r, v.key)
 			}
-			if _, err := parseGeoPrefix(prefix); err != nil {
-				return
-			}
-			if cleaner != nil {
-				city, _ = cleaner.clean(code, city)
-			}
-			if city = cleanCity(city); city == "" {
-				return
-			}
-			if wantRegions {
-				if r := isoRegionCode(code, region); r != "" {
-					scan.regions.add(code, r, geoNamesKey(code, city))
-				}
-			}
-			if wantFull {
-				if _, ok := index.place(code, city); !ok {
-					wanted[geoNamesKey(code, city)]++
-				}
-			}
-		})
-		if err != nil {
-			return scan, fmt.Errorf("%s: %w", layer, err)
 		}
 	}
-	if holders != "" && wantFull {
-		err := readLayerRegions(holders, func(_ int, _, code, _, city string) {
+	return scan, nil
+}
+
+// scanOneFile reads one layer file (or the holders file) for scanLayersN.
+func scanOneFile(path string, isHolders bool, index geoNames, cleaner *cityCleaner, wantFull, wantRegions bool) scanPart {
+	p := scanPart{full: fullWanted{}}
+	warn := func(msg string) { p.warns = append(p.warns, msg) }
+	if isHolders {
+		p.err = readLayerRegionsWarn(path, warn, func(_ int, _, code, _, city string) {
 			code = strings.ToUpper(strings.TrimSpace(code))
 			if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
 				return
@@ -130,14 +186,42 @@ func scanLayers(layers []string, holders string, index geoNames, cleaner *cityCl
 				return
 			}
 			if _, ok := index.place(code, city); !ok {
-				wanted[geoNamesKey(code, city)] += 0
+				p.full[geoNamesKey(code, city)] += 0
 			}
 		})
-		if err != nil {
-			return scan, fmt.Errorf("%s: %w", holders, err)
-		}
+		return p
 	}
-	return scan, nil
+	if wantRegions {
+		p.regions = newRegionScan()
+		p.regions.logging = true
+	}
+	p.err = readLayerRegionsWarn(path, warn, func(_ int, prefix, code, region, city string) {
+		code = strings.ToUpper(strings.TrimSpace(code))
+		code, _ = territoryOf(code, city)
+		if !validCountries[code] {
+			return
+		}
+		if _, err := parseGeoPrefix(prefix); err != nil {
+			return
+		}
+		if cleaner != nil {
+			city, _ = cleaner.clean(code, city)
+		}
+		if city = cleanCity(city); city == "" {
+			return
+		}
+		if wantRegions {
+			if r := isoRegionCode(code, region); r != "" {
+				p.regions.add(code, r, geoNamesKey(code, city))
+			}
+		}
+		if wantFull {
+			if _, ok := index.place(code, city); !ok {
+				p.full[geoNamesKey(code, city)]++
+			}
+		}
+	})
+	return p
 }
 
 // fullStats are the counts of one lookup in the full list. names = placed + ambiguous + unplaced.
@@ -408,7 +492,10 @@ func scanFullList(r io.Reader, wanted fullWanted) (map[string][]fullCand, error)
 	for key := range wanted {
 		s.countries[int(key[0]-'A')*26+int(key[1]-'A')] = true
 	}
-	br := bufio.NewReaderSize(r, fullMaxLine)
+	// The archive is inflated in a goroutine, one block ahead of the line work.
+	ahead := newAheadReader(r, aheadSize, aheadDepth)
+	defer ahead.Close()
+	br := bufio.NewReaderSize(ahead, fullMaxLine)
 	var l fullLine
 	for {
 		line, err := br.ReadSlice('\n')
@@ -593,27 +680,46 @@ func resolveFull(cands map[string][]fullCand) (places map[string]gnPlace, ambigu
 func addFlatPlaces(reader *maxminddb.Reader, index geoNames, citiesPath, fullPath string) error {
 	wanted := fullWanted{}
 	regional := map[string]struct{}{}
+	// Many networks share one data record, so each record is read and judged once (by its offset
+	// in the data section) and every network that points to it repeats the one count it makes.
+	// The value is the wanted key of the record, "" when it is not wanted from the full list.
+	records := map[uintptr]string{}
 	for res := range reader.Networks() {
 		if err := res.Err(); err != nil {
 			return err
 		}
-		var r flatRecord
-		if err := res.Decode(&r); err != nil {
-			return err
-		}
-		code := normCountry(r.CountryCode)
-		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' || normCity(r.CityName) == "" {
+		if !res.Found() {
 			continue
 		}
-		_, inMain := index.place(code, r.CityName)
-		if a1 := strings.ToUpper(strings.TrimSpace(r.CityRegion)); a1 != "" && code != "US" {
-			index[admin1SetKey(code, a1)] = gnPlace{}
-			if inMain {
-				regional[geoNamesKey(code, r.CityName)] = struct{}{}
+		key, ok := records[res.Offset()]
+		if !ok {
+			var r struct {
+				CountryCode string   `maxminddb:"country_code"`
+				CityName    string   `maxminddb:"city_name"`
+				CityRegion  string   `maxminddb:"city_region"`
+				Latitude    *float64 `maxminddb:"latitude"`
+				Longitude   *float64 `maxminddb:"longitude"`
 			}
+			if err := res.Decode(&r); err != nil {
+				return err
+			}
+			code := normCountry(r.CountryCode)
+			if len(code) == 2 && code[0] >= 'A' && code[0] <= 'Z' && code[1] >= 'A' && code[1] <= 'Z' && normCity(r.CityName) != "" {
+				_, inMain := index.place(code, r.CityName)
+				if a1 := strings.ToUpper(strings.TrimSpace(r.CityRegion)); a1 != "" && code != "US" {
+					index[admin1SetKey(code, a1)] = gnPlace{}
+					if inMain {
+						regional[geoNamesKey(code, r.CityName)] = struct{}{}
+					}
+				}
+				if fullPath != "" && !inMain && r.Latitude != nil && r.Longitude != nil {
+					key = geoNamesKey(code, r.CityName)
+				}
+			}
+			records[res.Offset()] = key
 		}
-		if fullPath != "" && !inMain && r.Latitude != nil && r.Longitude != nil {
-			wanted[geoNamesKey(code, r.CityName)]++
+		if key != "" {
+			wanted[key]++
 		}
 	}
 	if len(regional) > 0 {
