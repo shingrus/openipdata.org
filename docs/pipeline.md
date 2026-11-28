@@ -73,8 +73,8 @@ The morning chain runs PeeringDB → domains → ASN build, so the 06:03 ASN bui
 | :07, :37 | `resolve-ips` | `rdns` |
 | :19, :49 | `sync-arin-whois` | `arin` |
 | hourly :25 | `sync-tor` | `tor` |
-| hourly :50 | `build-risk-data` | `risk` |
-| every 6 h at :10 | `sync-threatfox` | `threatfox` |
+| hourly :33 | `build-risk-data` | `risk` |
+| every 6 h at :29 | `sync-threatfox` | `threatfox` |
 | by hand (about monthly) | `import-mlab` | `mlab` |
 | by hand (about monthly) | `import-mlab-sites` | `mlab-sites` |
 | daily 05:17 | `learn-rdns-rules` | `rdns-rules` |

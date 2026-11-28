@@ -789,7 +789,7 @@ func syncTorWorkflow(client *hatchet.Client) *hatchet.Workflow {
 func syncThreatFoxWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("sync-threatfox",
 		hatchet.WithWorkflowDescription("abuse.ch ThreatFox full export -> public.botnet_c2_servers (botnet C2 addresses of the last 6 months)"),
-		hatchet.WithWorkflowCron("10 */6 * * *"),
+		hatchet.WithWorkflowCron("29 */6 * * *"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("threatfox")),
 	)
 	wf.NewTask("sync", func(ctx hatchet.Context, input SyncThreatFoxInput) (threatfox.SyncOutput, error) {
@@ -809,7 +809,7 @@ func syncThreatFoxWorkflow(client *hatchet.Client) *hatchet.Workflow {
 func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("build-risk-data",
 		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + public.botnet_c2_servers + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB -> private R2 (not published)"),
-		hatchet.WithWorkflowCron("50 * * * *"),
+		hatchet.WithWorkflowCron("33 * * * *"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("risk")),
 	)
 	collect := wf.NewTask("collect", func(ctx hatchet.Context, _ BuildRiskDataInput) (risk.CollectOutput, error) {

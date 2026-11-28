@@ -411,7 +411,7 @@ days are deleted. The same list twice changes nothing. A list with more than 100
 public address, or a bad or future list time is refused without retries and the saved copy is removed; a list older
 than 6 hours changes nothing (`skipped: stale list`). Own `tor` limit. `run-tor` runs it once locally (needs `PGSQL`).
 
-### `build-risk-data` (`hatchet/risk/`, cron `50 * * * *` UTC)
+### `build-risk-data` (`hatchet/risk/`, cron `33 * * * *` UTC)
 
 Builds the IP risk MMDB (`/var/lib/openipdata/out/risk/<date>/ip2risk.mmdb`, 3 dirs kept) and puts it in the private R2
 bucket for the website. It is not published: no GitHub release, no public key. Own `risk` limit; it only reads Postgres
@@ -434,7 +434,7 @@ and runs no DDL.
 - `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
   without uploading).
 
-### `sync-threatfox` (`hatchet/threatfox/`, cron `10 */6 * * *` UTC)
+### `sync-threatfox` (`hatchet/threatfox/`, cron `29 */6 * * *` UTC)
 
 Keeps the botnet command-and-control addresses of abuse.ch ThreatFox in `public.botnet_c2_servers` (`ip`, `malware`,
 `confidence`, `first_seen_at`, `last_seen_at`) for `build-risk-data`. One task, `sync`, own `threatfox` limit. It needs
