@@ -209,7 +209,7 @@ func TestBuildRiskSkipsBadRows(t *testing.T) {
 		"2001:db8::/32,network,hosting",
 		"fe80::/16,network,hosting",
 		"::1/128,tor,",
-		"8.8.8.8/32,botnet,",
+		"8.8.8.0/24,botnet,x", // botnet needs a single address
 		"8.8.8.8/32,,",
 	})
 	out := filepath.Join(dir, "risk.mmdb")
@@ -266,5 +266,111 @@ func TestBuildRiskNoValidRowKeepsOutput(t *testing.T) {
 	bad := writeRiskCSV(t, dir, "bad.csv.gz", []string{"prefix,kind", "8.8.8.0/24,network"})
 	if _, err := buildRisk(bad, out); err == nil {
 		t.Fatal("no error for a missing column")
+	}
+}
+
+type botnetResult struct {
+	Botnet  bool     `maxminddb:"botnet"`
+	Family  string   `maxminddb:"botnet_family"`
+	Score   uint16   `maxminddb:"risk_score"`
+	Level   string   `maxminddb:"risk_level"`
+	Reasons []string `maxminddb:"risk_reasons"`
+}
+
+func buildBotnet(t *testing.T, lines []string) (*maxminddb.Reader, riskStats) {
+	t.Helper()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "risk.mmdb")
+	stats, err := buildRisk(writeRiskCSV(t, dir, "in.csv.gz", append([]string{"prefix,kind,value"}, lines...)), out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := maxminddb.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	return r, stats
+}
+
+func lookupRaw(t *testing.T, r *maxminddb.Reader, ip string) map[string]any {
+	t.Helper()
+	var raw map[string]any
+	if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestBotnet(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,botnet,Mirai",
+		"8.8.0.0/16,network,hosting",
+		"8.8.5.5/32,botnet,Emotet",
+		"1.1.1.1/32,botnet,",
+		"1.1.1.2/32,botnet,bad<family>",
+		"1.1.1.3/32,botnet,  Qakbot (v2)  ",
+		"1.1.1.0/24,botnet,Wide",
+	})
+	if stats.rows != 6 || stats.botnet != 5 || stats.skipped != 1 {
+		t.Errorf("stats %+v", stats)
+	}
+	// Botnet inside hosting: the cap holds.
+	var rec botnetResult
+	if err := r.Lookup(netip.MustParseAddr("8.8.4.4")).Decode(&rec); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Botnet || rec.Family != "Mirai" || rec.Score != 100 || rec.Level != "high" || !reflect.DeepEqual(rec.Reasons, []string{"botnet", "hosting"}) {
+		t.Errorf("8.8.4.4: %+v", rec)
+	}
+	// Hosting alone keeps no botnet key.
+	if raw := lookupRaw(t, r, "8.8.9.9"); raw["botnet"] != nil || raw["botnet_family"] != nil {
+		t.Errorf("8.8.9.9: %v", raw)
+	}
+	// Empty and bad family: used, no family key.
+	for _, ip := range []string{"1.1.1.1", "1.1.1.2"} {
+		raw := lookupRaw(t, r, ip)
+		if _, has := raw["botnet_family"]; has || raw["botnet"] != true || raw["risk_score"] != uint64(100) && raw["risk_score"] != uint16(100) {
+			t.Errorf("%s: %v", ip, raw)
+		}
+	}
+	// Family is trimmed, case kept.
+	if raw := lookupRaw(t, r, "1.1.1.3"); raw["botnet_family"] != "Qakbot (v2)" {
+		t.Errorf("1.1.1.3: %v", raw)
+	}
+	if _, ok := lookupRisk(t, r, "1.1.1.9"); ok {
+		t.Error("wide botnet row was applied")
+	}
+}
+
+func TestBotnetAlone(t *testing.T) {
+	r, _ := buildBotnet(t, []string{"8.8.4.4/32,botnet,Mirai", "2606:4700::1/128,botnet,Mirai"})
+	for _, ip := range []string{"8.8.4.4", "2606:4700::1"} {
+		var rec botnetResult
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&rec); err != nil {
+			t.Fatal(err)
+		}
+		if !rec.Botnet || rec.Family != "Mirai" || rec.Score != 100 || rec.Level != "high" || !reflect.DeepEqual(rec.Reasons, []string{"botnet"}) {
+			t.Errorf("%s: %+v", ip, rec)
+		}
+	}
+}
+
+func TestBotnetSmallestFamilyWins(t *testing.T) {
+	lines := []string{"8.8.4.4/32,botnet,Mirai", "8.8.4.4/32,botnet,Emotet", "8.8.4.4/32,botnet,", "8.8.4.4/32,tor,exit"}
+	rev := []string{lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	ra, rb := lookupRaw(t, a, "8.8.4.4"), lookupRaw(t, b, "8.8.4.4")
+	if !reflect.DeepEqual(ra, rb) || ra["botnet_family"] != "Emotet" || ra["tor_exit"] != true {
+		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskSummaryLine(t *testing.T) {
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 6 skipped)"
+	if got != want {
+		t.Errorf("got %q", got)
 	}
 }

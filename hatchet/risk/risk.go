@@ -1,26 +1,33 @@
 // Package risk implements the build-risk-data workflow: the collect task reads the announced
 // prefixes of public.asn (with the network's category), the Tor relay addresses of
-// public.tor_relays and Apple's iCloud Private Relay egress ranges into one gzipped CSV, and
-// the build-mmdb task runs "mmdbbuilder risk" on it. Nothing is published. The workflow only
-// reads Postgres and runs no DDL.
+// public.tor_relays, the botnet command-and-control addresses of public.botnet_c2_servers and
+// Apple's iCloud Private Relay egress ranges into one gzipped CSV, the build-mmdb task runs
+// "mmdbbuilder risk" on it, and the upload task puts the file in the private R2 bucket for the
+// website. The file is not published anywhere else. The workflow only reads Postgres and runs no
+// DDL.
 package risk
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"time"
+
+	"openipdata.org/hatchet/publish"
 )
 
 const (
-	relayURL      = "https://mask-api.icloud.com/egress-ip-ranges.csv"
-	maxRelayFile  = 64 << 20
-	relayMaxAge   = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
-	torWindow     = 26 * time.Hour
-	minPrefixes   = 100000 // fewer valid announced prefixes: not the data
-	keepOutputDir = 3
-	maxCategories = 50
+	relayURL            = "https://mask-api.icloud.com/egress-ip-ranges.csv"
+	maxRelayFile        = 64 << 20
+	relayMaxAge         = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
+	torWindow           = 26 * time.Hour
+	botnetWindow        = 30 * 24 * time.Hour
+	botnetMinConfidence = 50
+	minPrefixes         = 100000 // fewer valid announced prefixes: not the data
+	keepOutputDir       = 3
+	maxCategories       = 50
 )
 
 // ErrNotData is returned when an input is too small to be the real data. A retry would read the
@@ -32,12 +39,14 @@ type Pipeline struct {
 	DataDir     string
 	PGSQL       string
 	MMDBBuilder string
+	R2          string // private bucket (RiskKey); empty = the upload task is skipped
 	Progress    func(string)
 
 	// The fields below are for tests; the zero values are the real source, client and clock.
 	RelayURL string
 	Client   *http.Client
 	Now      func() time.Time
+	Upload   func(ctx context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error)
 }
 
 func (p *Pipeline) dir() string       { return filepath.Join(p.DataDir, "risk") }

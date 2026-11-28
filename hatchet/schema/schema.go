@@ -304,6 +304,30 @@ func EnsureTor(ctx context.Context, db Execer) error {
 	return nil
 }
 
+// botnetC2Statements create public.botnet_c2_servers (EnsureBotnetC2). sync-threatfox is the only
+// writer: the botnet command-and-control addresses of the abuse.ch ThreatFox export, replaced as
+// a whole each run. build-risk-data reads it.
+var botnetC2Statements = []string{
+	`CREATE TABLE IF NOT EXISTS public.botnet_c2_servers (
+		ip inet PRIMARY KEY,
+		malware text,
+		confidence smallint NOT NULL,
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL
+	)`,
+}
+
+// EnsureBotnetC2 creates public.botnet_c2_servers only. sync-threatfox runs it once, at the start
+// of its task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureBotnetC2(ctx context.Context, db Execer) error {
+	for _, stmt := range botnetC2Statements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
 // EnsureRDNS creates public.network_traces, public.traced_networks, public.ip_ptr_names and
 // public.rdns_geo_layer, the tables resolve-ips writes, and adds the
 // network_traces.candidates and hop_ips columns and the method and vote columns of rdns_geo_layer.

@@ -203,7 +203,7 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
@@ -247,6 +247,22 @@ func TestCollect(t *testing.T) {
 	}
 	if text = readInput(t, p.inputPath()); !strings.Contains(text, "\n45.1.1.1/32,tor,exit\n45.1.1.2/32,tor,\n") {
 		t.Error("tor rows missing")
+	}
+
+	// botnet addresses: recent and confident only
+	if err := schema.EnsureBotnetC2(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.botnet_c2_servers VALUES
+		('46.1.1.1', 'Cobalt Strike', 75, $1, $1), ('46.1.1.2', NULL, 50, $1, $1),
+		('46.1.1.3', 'Low', 49, $1, $1), ('46.1.1.4', 'Old', 90, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-botnetWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 2 || slices.Contains(out.SkippedFlags, "botnet") {
+		t.Fatalf("botnet: %+v %v", out, err)
+	}
+	if text = readInput(t, p.inputPath()); !strings.Contains(text, "\n46.1.1.1/32,botnet,Cobalt Strike\n46.1.1.2/32,botnet,\n") {
+		t.Error("botnet rows missing")
 	}
 
 	// too few announced prefixes: not the data, the old input stays

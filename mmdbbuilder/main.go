@@ -350,8 +350,7 @@ func runRisk(args []string) {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d skipped)\n",
-		*out, stats.rows, stats.hosting, stats.tor, stats.exits, stats.relay, stats.skipped)
+	fmt.Println(riskSummary(*out, stats))
 }
 
 func runGaps(args []string) {

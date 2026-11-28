@@ -413,23 +413,38 @@ than 6 hours changes nothing (`skipped: stale list`). Own `tor` limit. `run-tor`
 
 ### `build-risk-data` (`hatchet/risk/`, cron `50 * * * *` UTC)
 
-Builds the IP risk MMDB locally (`/var/lib/openipdata/out/risk/<date>/ip2risk.mmdb`, 3 dirs kept). Nothing is published
-yet. Own `risk` limit; it only reads Postgres and runs no DDL.
+Builds the IP risk MMDB (`/var/lib/openipdata/out/risk/<date>/ip2risk.mmdb`, 3 dirs kept) and puts it in the private R2
+bucket for the website. It is not published: no GitHub release, no public key. Own `risk` limit; it only reads Postgres
+and runs no DDL.
 
 | Task | Runs after | Does |
 |---|---|---|
-| `collect` | | writes `/var/lib/openipdata/risk/risk-input.csv.gz` (header `prefix,kind,value`, sorted, no time in the gzip header): every announced prefix of the current `public.asn` rows (IPv4 /8 to /24, IPv6 /16 to /48) as `network`, value `hosting` when the network's `metadata.category` is `hosting` (a prefix several networks announce only when all of them are); the `public.tor_relays` addresses seen within 26 hours as `tor` (value `exit` when also seen as an exit in that window); the prefixes of Apple's iCloud Private Relay egress file (`https://mask-api.icloud.com/egress-ip-ranges.csv`, own copy in `risk/downloads/`, a saved copy is used for 7 days when the fetch fails) as `relay`. Fewer than 100,000 valid announced prefixes fail without retries; a missing or empty Tor table, or an unusable relay file, only skips that flag (`skipped_flags`) |
+| `collect` | | writes `/var/lib/openipdata/risk/risk-input.csv.gz` (header `prefix,kind,value`, sorted, no time in the gzip header): every announced prefix of the current `public.asn` rows (IPv4 /8 to /24, IPv6 /16 to /48) as `network`, value `hosting` when the network's `metadata.category` is `hosting` (a prefix several networks announce only when all of them are); the `public.tor_relays` addresses seen within 26 hours as `tor` (value `exit` when also seen as an exit in that window); the prefixes of Apple's iCloud Private Relay egress file (`https://mask-api.icloud.com/egress-ip-ranges.csv`, own copy in `risk/downloads/`, a saved copy is used for 7 days when the fetch fails) as `relay`. the `public.botnet_c2_servers` addresses seen within 30 days with confidence 50 or more as `botnet` (value = the malware family). Fewer than 100,000 valid announced prefixes fail without retries; a missing or empty Tor or botnet table, or an unusable relay file, only skips that flag (`skipped_flags`) |
 | `build-mmdb` | `collect` | runs `mmdbbuilder risk -in <input> -out <dir>/ip2risk.mmdb` and reports its counts and the file size |
+| `upload` | `build-mmdb` | puts the newest file at `internal/risk/ip2risk.mmdb` in the private R2 bucket (sha256 in the metadata; an identical object is not sent again); without `R2` it is skipped |
 
-- Record keys (each only when true): `hosting`, `tor`, `tor_exit`, `relay`, then `risk_score` (1 to 100),
+- Record keys (each only when true): `hosting`, `tor`, `tor_exit`, `relay`, `botnet` with `botnet_family` (when known), then `risk_score` (1 to 100),
   `risk_level` (`low` below 40, `medium` to 69, `high` from 70) and `risk_reasons` (heaviest first). An address with no
   flag has no record. The score is the highest weight of the record's reasons plus 5 for each further reason, at most 100;
-  the weights are a first guess, not measured: `hosting` 25, `relay` 30, `tor` 40 (70 for an exit). `database_type`
+  the weights are a first guess, not measured: `hosting` 25, `relay` 30, `tor` 40 (70 for an exit), `botnet` 100. `database_type`
   `OpenIPData-Risk`.
-- Measured with the builder on the published ASN SQLite file, the live Onionoo list and Apple's file (2026-11-28):
-  522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay prefixes; 5.2 MB, 2.8 s,
-  240 MB of memory; 13.0% of IPv4 is `hosting`.
-- `run-risk` runs both tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker).
+- Measured with the builder on the published ASN SQLite file, the live Onionoo list, Apple's file and the ThreatFox
+  export (2026-11-28): 522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay
+  prefixes, 17,021 botnet addresses; 6.2 MB, 2.7 s, 260 MB of memory; 13.0% of IPv4 is `hosting`.
+- `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
+  without uploading).
+
+### `sync-threatfox` (`hatchet/threatfox/`, cron `10 */6 * * *` UTC)
+
+Keeps the botnet command-and-control addresses of abuse.ch ThreatFox in `public.botnet_c2_servers` (`ip`, `malware`,
+`confidence`, `first_seen_at`, `last_seen_at`) for `build-risk-data`. One task, `sync`, own `threatfox` limit. It needs
+`ABUSE_CH_KEY` (an abuse.ch Auth-Key, a secret in the env file; without it the task is skipped). It downloads the full export
+(all indicators of the last 6 months, about 5.5 MB zipped; the key is part of the URL, so a failed download only says
+`ThreatFox download failed` with the HTTP status, never the URL), keeps the `ip:port` rows of type `botnet_cc` with a public
+address, one row per address (the newest sighting with its family and confidence, the first sighting), and replaces the
+table in one transaction. A list below 70% of the stored rows is refused unless forced (`run-threatfox -force`, input
+`{"force_replace": true}`); a file with fewer than 1,000 addresses is refused and deleted. Measured on the export of
+2026-11-28: 28,678 addresses, 14,965 with a malware family, 17,021 seen in the last 30 days.
 
 ### `import-mlab` (`hatchet/mlab/`, no cron, started by hand)
 
@@ -1110,7 +1125,9 @@ openipdata-worker run-bgp              # run sync-bgp once locally, without Hatc
 openipdata-worker run-bgp -skip-upload # same, without uploading the file
 openipdata-worker run-bgp -mrt dump.gz # read a local MRT dump, write the file, upload nothing
 openipdata-worker run-tor              # run sync-tor once locally, without Hatchet
-openipdata-worker run-risk             # run build-risk-data once locally (builds the risk MMDB, publishes nothing)
+openipdata-worker run-threatfox        # run sync-threatfox once locally (needs ABUSE_CH_KEY); -force accepts a big drop
+openipdata-worker run-risk             # run build-risk-data once locally (builds the risk MMDB, uploads it to private R2)
+openipdata-worker run-risk -skip-upload # same, without the upload
 openipdata-worker run-mlab             # run import-mlab once locally (newest file of the inbox)
 openipdata-worker run-mlab -file export.csv -skip-upload # import a local CSV, write the layer, upload nothing
 openipdata-worker run-mlab -sites      # run import-mlab-sites once locally (newest file of the sites inbox)

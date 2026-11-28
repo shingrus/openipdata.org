@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"openipdata.org/hatchet/publish"
 )
 
 // Connection strings pgx cannot parse well enough to redact the password.
@@ -193,8 +196,8 @@ func TestWriteInputIsSortedAndStable(t *testing.T) {
 }
 
 func TestParseBuilderLine(t *testing.T) {
-	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 40 relay prefixes, 3 skipped)\n")
-	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.RelayPrefixes != 40 || out.Skipped != 3 {
+	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 40 relay prefixes, 6 botnet addresses, 3 skipped)\n")
+	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.Skipped != 3 {
 		t.Errorf("%+v %v", out, ok)
 	}
 	for _, s := range []string{"", "wrote x (1 rows)", "done"} {
@@ -221,7 +224,7 @@ func TestBuildMMDBRunsBuilder(t *testing.T) {
 	body := `#!/bin/sh
 # args: risk -in IN -out OUT
 echo data > "$5"
-echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay prefixes, 0 skipped)"
+echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay prefixes, 7 botnet addresses, 0 skipped)"
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -237,7 +240,56 @@ echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay p
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Rows != 10 || out.TorExits != 1 || out.RelayPrefixes != 4 || out.Bytes != 5 {
+	if out.Rows != 10 || out.TorExits != 1 || out.RelayPrefixes != 4 || out.BotnetAddresses != 7 || out.Bytes != 5 {
 		t.Errorf("%+v", out)
+	}
+}
+
+func TestSortRowsValueIsLastKey(t *testing.T) {
+	rows := []inputRow{
+		{prefix: mustPrefix("1.2.3.4/32"), kind: "botnet", value: "b"},
+		{prefix: mustPrefix("1.2.3.4/32"), kind: "botnet", value: "a"},
+		{prefix: mustPrefix("1.2.3.4/32"), kind: "botnet"},
+	}
+	sortRows(rows)
+	if rows[0].value != "" || rows[1].value != "a" || rows[2].value != "b" {
+		t.Errorf("order = %+v", rows)
+	}
+}
+
+func TestUploadMMDB(t *testing.T) {
+	ctx := context.Background()
+	p := &Pipeline{DataDir: t.TempDir()}
+	if out, err := p.UploadMMDB(ctx); err != nil || out.Upload != "skipped" || out.Skipped != "no R2" {
+		t.Errorf("no R2: %+v %v", out, err)
+	}
+	p.R2 = "not-a-url-with-s3cr3t-key"
+	if _, err := p.UploadMMDB(ctx); !errors.Is(err, publish.ErrInvalidR2) || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("invalid R2: %v", err)
+	}
+	if err := p.CheckUpload(); !errors.Is(err, publish.ErrInvalidR2) {
+		t.Errorf("CheckUpload: %v", err)
+	}
+	var gotKey, gotPath string
+	var gotOpts publish.PutOptions
+	p.R2 = "set"
+	p.Upload = func(_ context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error) {
+		gotKey, gotPath, gotOpts = key, path, opts
+		return "r2://x/" + key, publish.PutUnchanged, nil
+	}
+	if _, err := p.UploadMMDB(ctx); !errors.Is(err, ErrNoMMDB) {
+		t.Errorf("no file: %v", err)
+	}
+	for _, day := range []string{"2026-11-27", "2026-11-28"} {
+		dir := filepath.Join(p.outRoot(), day)
+		os.MkdirAll(dir, 0o750)
+		os.WriteFile(filepath.Join(dir, "ip2risk.mmdb"), []byte(day), 0o640)
+	}
+	out, err := p.UploadMMDB(ctx)
+	if err != nil || out.Key != RiskKey || out.Upload != "unchanged" || out.Bytes != 10 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if gotKey != "internal/risk/ip2risk.mmdb" || !strings.Contains(gotPath, "2026-11-28") || gotOpts != (publish.PutOptions{}) {
+		t.Errorf("put(%q, %q, %+v)", gotKey, gotPath, gotOpts)
 	}
 }

@@ -9,7 +9,8 @@
 //	openipdata-worker run-geofeeds [-skip-upload | -force-upload] [-rdap-budget N] [-domain-budget N] # sync-geofeeds
 //	openipdata-worker run-bgp [-skip-upload | -force-upload] [-mrt file] # sync-bgp (-mrt: read a local dump, no download, no upload)
 //	openipdata-worker run-tor                    # sync-tor (Tor relay addresses -> public.tor_relays)
-//	openipdata-worker run-risk                   # build-risk-data (collect, then mmdbbuilder risk; nothing is published)
+//	openipdata-worker run-threatfox [-force]     # sync-threatfox (abuse.ch ThreatFox botnet C2 addresses -> public.botnet_c2_servers)
+//	openipdata-worker run-risk [-skip-upload]    # build-risk-data (collect, mmdbbuilder risk, upload to private R2; not published)
 //	openipdata-worker run-mlab [-sites] [-file path] [-skip-upload | -force-upload] # import-mlab (-file: any local CSV instead of the newest in the inbox); -sites: import-mlab-sites instead (layer 35-speedtest-site, from the sites inbox or -file)
 //	openipdata-worker run-hosting-ping [-skip-upload | -force-upload] # sync-hosting-ping (the tasks targets, ping and publish in order; needs GCP_PING_KEY)
 //	openipdata-worker run-arin [-skip-upload] [-force-upload] [-force-export] # sync-arin-whois
@@ -26,7 +27,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
-// sync-tor writes public.tor_relays; build-risk-data reads public.asn and public.tor_relays and writes files only;
+// sync-tor writes public.tor_relays; sync-threatfox writes public.botnet_c2_servers; build-risk-data reads public.asn, public.tor_relays and public.botnet_c2_servers and writes files only (the MMDB goes to private R2);
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -38,6 +39,7 @@
 // R2 (https://<key-id>:<secret>@<account-id>.r2.cloudflarestorage.com/<bucket>),
 // GITHUB_TOKEN (the release uploads; also read by sync-geofeeds, for the GitHub repository search only),
 // GITHUB_REPO (default shingrus/openipdata.org), HC_PING_ASN and
+// ABUSE_CH_KEY (optional secret: the abuse.ch key of sync-threatfox, part of its download URL; absent = the workflow does nothing),
 // HC_PING_GEO, HC_PING_BGP and HC_PING_HOSTING (optional), GCP_PING_KEY (a secret: a Google Cloud service-account JSON key,
 // base64; without it sync-hosting-ping does nothing) and GCP_PING_PROJECT (optional, default the project of the key), MAXMIND_LICENSE_KEY (optional secret: the
 // MaxMind GeoLite2 City reference of build-geo-data's evaluate task), OPENIPDATA_DATA_DIR (default /var/lib/openipdata).
@@ -70,9 +72,11 @@ import (
 	"openipdata.org/hatchet/mlab"
 	"openipdata.org/hatchet/pdb"
 	"openipdata.org/hatchet/ping"
+	"openipdata.org/hatchet/publish"
 	"openipdata.org/hatchet/rdns"
 	"openipdata.org/hatchet/rdnsrules"
 	"openipdata.org/hatchet/risk"
+	"openipdata.org/hatchet/threatfox"
 	"openipdata.org/hatchet/tor"
 )
 
@@ -93,11 +97,21 @@ type (
 	UpdateASNDomainsInput struct{}
 )
 
-// The tor and risk workflows take no input options.
-type (
-	SyncTorInput       struct{}
-	BuildRiskDataInput struct{}
-)
+// The tor workflow takes no input options.
+type SyncTorInput struct{}
+
+// SyncThreatFoxInput is the sync-threatfox input; cron runs use the zero value.
+type SyncThreatFoxInput struct {
+	// ForceReplace replaces public.botnet_c2_servers even when the new list has fewer than 70% of
+	// the stored addresses (a manual run after checking that the drop is real).
+	ForceReplace bool `json:"force_replace"`
+}
+
+// BuildRiskDataInput is the build-risk-data input; cron runs use the zero value.
+type BuildRiskDataInput struct {
+	// SkipUpload builds the MMDB but does not upload it (for manual test runs).
+	SkipUpload bool `json:"skip_upload"`
+}
 
 // SyncGeofeedsInput is the sync-geofeeds input; cron runs use the zero value.
 type SyncGeofeedsInput struct {
@@ -238,6 +252,8 @@ func main() {
 		err = runBGP(ctx, os.Args[2:])
 	case "run-tor":
 		err = runTor(ctx, os.Args[2:])
+	case "run-threatfox":
+		err = runThreatFox(ctx, os.Args[2:])
 	case "run-risk":
 		err = runRisk(ctx, os.Args[2:])
 	case "run-mlab":
@@ -253,7 +269,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-threatfox, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -289,11 +305,16 @@ func newTorPipeline(progress func(string)) *tor.Pipeline {
 	return &tor.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
 }
 
+// newThreatFoxPipeline reads the environment; progress receives log lines. The key is a secret.
+func newThreatFoxPipeline(progress func(string)) *threatfox.Pipeline {
+	return &threatfox.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), APIKey: env("ABUSE_CH_KEY"), Progress: progress}
+}
+
 // newRiskPipeline reads the environment; progress receives log lines. mmdbbuilder is the binary
 // next to this one (empty when unknown: build-mmdb then fails).
 func newRiskPipeline(progress func(string)) *risk.Pipeline {
 	builder, _ := mmdbBuilder()
-	return &risk.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), MMDBBuilder: builder, Progress: progress}
+	return &risk.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), MMDBBuilder: builder, R2: env("R2"), Progress: progress}
 }
 
 // newMLabPipeline reads the environment; progress receives log lines. mmdbbuilder is the binary
@@ -433,6 +454,7 @@ func serve(ctx context.Context) error {
 			syncGeofeedsWorkflow(client),
 			syncBGPWorkflow(client),
 			syncTorWorkflow(client),
+			syncThreatFoxWorkflow(client),
 			buildRiskDataWorkflow(client),
 			importMLabWorkflow(client),
 			importMLabSitesWorkflow(client),
@@ -762,12 +784,31 @@ func syncTorWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	return wf
 }
 
+// syncThreatFoxWorkflow keeps the botnet command-and-control addresses of the abuse.ch ThreatFox
+// export in public.botnet_c2_servers for build-risk-data. The download URL holds the key.
+func syncThreatFoxWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-threatfox",
+		hatchet.WithWorkflowDescription("abuse.ch ThreatFox full export -> public.botnet_c2_servers (botnet C2 addresses of the last 6 months)"),
+		hatchet.WithWorkflowCron("10 */6 * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("threatfox")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, input SyncThreatFoxInput) (threatfox.SyncOutput, error) {
+		out, err := newThreatFoxPipeline(taskLog(ctx)).Sync(ctx, input.ForceReplace)
+		// A retry would read the same file (or hit the same shrink check).
+		if errors.Is(err, threatfox.ErrUnusable) || errors.Is(err, threatfox.ErrShrink) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
+	return wf
+}
+
 // buildRiskDataWorkflow collects the risk inputs (announced prefixes with the network category,
-// Tor relays, iCloud Private Relay ranges) into one CSV and builds the risk MMDB locally with
-// mmdbbuilder risk. It publishes nothing and reads Postgres only.
+// Tor relays, botnet servers, iCloud Private Relay ranges) into one CSV, builds the risk MMDB with
+// mmdbbuilder risk and uploads it to the private R2 bucket (not published). It reads Postgres only.
 func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("build-risk-data",
-		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB (local, not published)"),
+		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + public.botnet_c2_servers + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB -> private R2 (not published)"),
 		hatchet.WithWorkflowCron("50 * * * *"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("risk")),
 	)
@@ -778,13 +819,23 @@ func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
 		}
 		return out, err
 	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
-	wf.NewTask("build-mmdb", func(ctx hatchet.Context, _ BuildRiskDataInput) (risk.BuildOutput, error) {
+	build := wf.NewTask("build-mmdb", func(ctx hatchet.Context, _ BuildRiskDataInput) (risk.BuildOutput, error) {
 		out, err := newRiskPipeline(taskLog(ctx)).BuildMMDB(ctx)
 		if errors.Is(err, risk.ErrNoInput) {
 			err = hatchet.NewNonRetryableError(err)
 		}
 		return out, err
 	}, taskRetry(hatchet.WithParents(collect), hatchet.WithExecutionTimeout(20*time.Minute))...)
+	wf.NewTask("upload", func(ctx hatchet.Context, input BuildRiskDataInput) (risk.UploadOutput, error) {
+		if input.SkipUpload {
+			return risk.UploadOutput{Upload: "skipped", Skipped: "skip_upload"}, nil
+		}
+		out, err := newRiskPipeline(taskLog(ctx)).UploadMMDB(ctx)
+		if errors.Is(err, publish.ErrInvalidR2) || errors.Is(err, risk.ErrNoMMDB) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithParents(build), hatchet.WithExecutionTimeout(10*time.Minute))...)
 	return wf
 }
 
@@ -1366,16 +1417,43 @@ func runTor(ctx context.Context, args []string) error {
 	return err
 }
 
+// runThreatFox runs the sync-threatfox task once, without Hatchet.
+func runThreatFox(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("run-threatfox", flag.ExitOnError)
+	force := flags.Bool("force", false, "replace the table even when the new list is much smaller")
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("run-threatfox: unexpected argument %q", flags.Arg(0))
+	}
+	_, err := newThreatFoxPipeline(cliLog).Sync(ctx, *force)
+	return err
+}
+
 // runRisk runs the build-risk-data tasks once, in order, without Hatchet.
 func runRisk(ctx context.Context, args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("run-risk: unexpected argument %q", args[0])
+	flags := flag.NewFlagSet("run-risk", flag.ExitOnError)
+	skipUpload := flags.Bool("skip-upload", false, "build the MMDB but do not upload it")
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("run-risk: unexpected argument %q", flags.Arg(0))
 	}
 	p := newRiskPipeline(cliLog)
+	if !*skipUpload {
+		if err := p.CheckUpload(); err != nil {
+			return err
+		}
+	}
 	if _, err := p.Collect(ctx); err != nil {
 		return err
 	}
-	_, err := p.BuildMMDB(ctx)
+	if _, err := p.BuildMMDB(ctx); err != nil {
+		return err
+	}
+	if *skipUpload {
+		cliLog("upload: skipped")
+		return nil
+	}
+	_, err := p.UploadMMDB(ctx)
 	return err
 }
 

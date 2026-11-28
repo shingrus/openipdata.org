@@ -27,20 +27,21 @@ const (
 	flagTor
 	flagTorExit
 	flagRelay
+	flagBotnet
 )
 
-// Reason weights. The values are a first guess, not measured. vpn, proxy, abuse and botnet
-// are reserved for later input kinds: nothing sets them yet.
+// Reason weights. The values are a first guess, not measured. vpn, proxy and abuse are
+// reserved for later input kinds: nothing sets them yet.
 const (
 	weightHosting  = 25
 	weightRelay    = 30
 	weightTor      = 40
 	weightTorExit  = 70
-	weightVPN      = 50  // reserved
-	weightProxy    = 75  // reserved
-	weightAbuse    = 80  // reserved
-	weightBotnet   = 100 // reserved
-	furtherReason  = 5   // added for each reason after the heaviest
+	weightVPN      = 50 // reserved
+	weightProxy    = 75 // reserved
+	weightAbuse    = 80 // reserved
+	weightBotnet   = 100
+	furtherReason  = 5 // added for each reason after the heaviest
 	riskScoreLimit = 100
 )
 
@@ -65,6 +66,9 @@ func riskReasons(f riskFlags) []riskReason {
 			w = weightTorExit
 		}
 		out = append(out, riskReason{"tor", w})
+	}
+	if f&flagBotnet != 0 {
+		out = append(out, riskReason{"botnet", weightBotnet})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].weight != out[j].weight {
@@ -97,8 +101,9 @@ func riskScore(f riskFlags) (int, string, []string) {
 	return score, level, names
 }
 
-// riskRecord builds the record of a flag set; keys are written only when true or known.
-func riskRecord(f riskFlags) mmdbtype.Map {
+// riskRecord builds the record of a flag set and botnet family; keys are written only when
+// true or known.
+func riskRecord(f riskFlags, family string) mmdbtype.Map {
 	score, level, reasons := riskScore(f)
 	if score == 0 {
 		return nil
@@ -116,6 +121,12 @@ func riskRecord(f riskFlags) mmdbtype.Map {
 	if f&flagRelay != 0 {
 		m["relay"] = mmdbtype.Bool(true)
 	}
+	if f&flagBotnet != 0 {
+		m["botnet"] = mmdbtype.Bool(true)
+		if family != "" {
+			m["botnet_family"] = mmdbtype.String(family)
+		}
+	}
 	m["risk_score"] = mmdbtype.Uint16(score)
 	m["risk_level"] = mmdbtype.String(level)
 	list := make(mmdbtype.Slice, len(reasons))
@@ -126,19 +137,20 @@ func riskRecord(f riskFlags) mmdbtype.Map {
 	return m
 }
 
-// recordFlags reads the flags back from a record's keys.
-func recordFlags(existing mmdbtype.DataType) riskFlags {
+// recordFlags reads the flags and the botnet family back from a record's keys.
+func recordFlags(existing mmdbtype.DataType) (riskFlags, string) {
 	m, ok := existing.(mmdbtype.Map)
 	if !ok {
-		return 0
+		return 0, ""
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
 	}
-	return f
+	family, _ := m["botnet_family"].(mmdbtype.String)
+	return f, string(family)
 }
 
 // riskRow is one valid input row.
@@ -149,7 +161,7 @@ type riskRow struct {
 }
 
 type riskStats struct {
-	rows, hosting, tor, exits, relay, skipped int
+	rows, hosting, tor, exits, relay, botnet, skipped int
 }
 
 // publicPrefix reports whether the first address of p is a public global unicast address.
@@ -178,10 +190,35 @@ func publicPrefix(p netip.Prefix) bool {
 	return globalV6.Contains(a) && !netip.MustParsePrefix("2001:db8::/32").Contains(a) && !netip.MustParsePrefix("3fff::/20").Contains(a)
 }
 
+// botnetFamily returns the trimmed family when it is 1 to 48 bytes of ASCII letters,
+// digits, space and . _ - + ( ), else "".
+func botnetFamily(v string) string {
+	if len(v) == 0 || len(v) > 48 {
+		return ""
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(" ._-+()", c) >= 0 {
+			continue
+		}
+		return ""
+	}
+	return v
+}
+
+// riskSummary is the line printed after a build.
+func riskSummary(path string, s riskStats) string {
+	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d skipped)",
+		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.skipped)
+}
+
 // parseRiskRow checks one row; ok is false for a row to skip.
 func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.TrimSpace(value)
+	if kind != "botnet" {
+		value = strings.ToLower(value)
+	}
 	p, err := netip.ParsePrefix(strings.TrimSpace(prefixText))
 	if err != nil || p.Addr().Is4In6() || p.Masked() != p || !publicPrefix(p) {
 		return riskRow{}, false
@@ -207,6 +244,11 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 		if (is4 && bits < 16) || (!is4 && bits < 24) {
 			return riskRow{}, false
 		}
+	case "botnet":
+		if bits != p.Addr().BitLen() {
+			return riskRow{}, false
+		}
+		value = botnetFamily(value)
 	default:
 		return riskRow{}, false
 	}
@@ -272,7 +314,7 @@ func readRisk(path string) ([]riskRow, int, error) {
 
 // buildRisk builds the risk MMDB from the input file and writes it to outPath atomically.
 // Network rows go first, broadest first, each replacing what is below it (an empty value
-// clears); tor and relay rows then merge their flag into the flags already there.
+// clears); tor, relay and botnet rows then merge their flag into the flags already there.
 func buildRisk(inPath, outPath string) (riskStats, error) {
 	rows, skipped, err := readRisk(inPath)
 	stats := riskStats{skipped: skipped}
@@ -282,7 +324,7 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "relay": 1, "tor": 2}
+	kindOrder := map[string]int{"network": 0, "relay": 1, "tor": 2, "botnet": 3}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -304,25 +346,39 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 	if err != nil {
 		return stats, err
 	}
-	// At most 2^4 distinct records: each is built once and shared.
-	cache := map[riskFlags]mmdbtype.Map{}
-	record := func(f riskFlags) mmdbtype.DataType {
+	// Each distinct (flags, family) record is built once and shared.
+	type recKey struct {
+		f      riskFlags
+		family string
+	}
+	cache := map[recKey]mmdbtype.Map{}
+	record := func(f riskFlags, family string) mmdbtype.DataType {
 		if f&flagTorExit != 0 {
 			f |= flagTor
 		}
-		m, ok := cache[f]
+		if f&flagBotnet == 0 {
+			family = ""
+		}
+		k := recKey{f, family}
+		m, ok := cache[k]
 		if !ok {
-			m = riskRecord(f)
-			cache[f] = m
+			m = riskRecord(f, family)
+			cache[k] = m
 		}
 		if m == nil {
 			return nil
 		}
 		return m
 	}
-	merge := func(add riskFlags) inserter.Func {
+	// merge adds a flag (and a family) to the record there; the smallest known family wins.
+	merge := func(add riskFlags, family string) inserter.Func {
 		return func(existing mmdbtype.DataType) (mmdbtype.DataType, error) {
-			return record(recordFlags(existing) | add), nil
+			f, old := recordFlags(existing)
+			fam := family
+			if old != "" && (fam == "" || old < fam) {
+				fam = old
+			}
+			return record(f|add, fam), nil
 		}
 	}
 	for _, row := range rows {
@@ -330,13 +386,13 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		switch row.kind {
 		case "network":
 			if row.value == "hosting" {
-				fn = inserter.ReplaceWith(record(flagHosting))
+				fn = inserter.ReplaceWith(record(flagHosting, ""))
 				stats.hosting++
 			} else {
 				fn = inserter.Remove
 			}
 		case "relay":
-			fn = merge(flagRelay)
+			fn = merge(flagRelay, "")
 			stats.relay++
 		case "tor":
 			add := flagTor
@@ -344,8 +400,11 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 				add |= flagTorExit
 				stats.exits++
 			}
-			fn = merge(add)
+			fn = merge(add, "")
 			stats.tor++
+		case "botnet":
+			fn = merge(flagBotnet, row.value)
+			stats.botnet++
 		}
 		if err := writer.InsertFunc(ipNet(row.prefix), fn); err != nil {
 			return stats, fmt.Errorf("insert %s: %w", row.prefix, err)

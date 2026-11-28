@@ -74,6 +74,7 @@ The morning chain runs PeeringDB → domains → ASN build, so the 06:03 ASN bui
 | :19, :49 | `sync-arin-whois` | `arin` |
 | hourly :25 | `sync-tor` | `tor` |
 | hourly :50 | `build-risk-data` | `risk` |
+| every 6 h at :10 | `sync-threatfox` | `threatfox` |
 | by hand (about monthly) | `import-mlab` | `mlab` |
 | by hand (about monthly) | `import-mlab-sites` | `mlab-sites` |
 | daily 05:17 | `learn-rdns-rules` | `rdns-rules` |
@@ -93,7 +94,8 @@ Each workflow lives in its own folder of `hatchet/` and runs as task chains on t
 | `import-mlab` | `import` → `resolve-names` → `locate` → `upload` | `public.mlab_hop_names`; layer `36-mlab` to private R2 (`internal/layers/36-mlab.csv.gz`) | nothing |
 | `import-mlab-sites` | `site-layer` | layer `35-speedtest-site` to private R2 (`internal/layers/35-speedtest-site.csv.gz`) and the reply times for the RTT country check (`internal/mlab/speedtest-rtt.csv.gz`) | nothing |
 | `sync-tor` | `sync` | `public.tor_relays` (Onionoo relay addresses, first/last seen, last seen as exit) | nothing |
-| `build-risk-data` | `collect` → `build-mmdb` | `ip2risk.mmdb` on the VM only (hosting, Tor, iCloud Private Relay flags and a risk score) | nothing yet |
+| `sync-threatfox` | `sync` | `public.botnet_c2_servers` (ThreatFox botnet C2 addresses, replaced each run) | nothing |
+| `build-risk-data` | `collect` → `build-mmdb` → `upload` | `ip2risk.mmdb` (hosting, Tor, iCloud Private Relay and botnet flags and a risk score) to private R2 (`internal/risk/ip2risk.mmdb`), for the website | nothing |
 | `build-geo-data` | `download` → `build-mmdb` → `evaluate` → `publish` | `public.geo_eval` | `openipdata-org-ip2geo.mmdb` (converted in `publish`) |
 | `resolve-ips` | `pick-networks` → `trace` → `resolve-names` → `sample-names` → `locate` | `public.network_traces`, `public.ip_ptr_names`, `public.customer_name_networks`, `public.rdns_geo_layer` (replaced in one transaction; refuses a >10% shrink of the sticky traced rows; candidate, wide and named rows are only counted) | — |
 | `learn-rdns-rules` | `learn` → `import-hoiho` → `propose-codes` (they share the dictionary cache files) | `public.rdns_city_rules` (ranks 1-3 by `learn`, atomic; rank 4 and scoped overrides by `propose-codes`), `public.rdns_hoiho_rules` and `public.rdns_hoiho_rejected_domains` (`import-hoiho`, `-reject-hoiho`), `public.rdns_llm_answers` | — |

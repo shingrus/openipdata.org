@@ -346,3 +346,29 @@ func TestEnsureLeavesOutTor(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureBotnetC2OnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureBotnetC2(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, botnetC2Statements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.botnet_c2_servers") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+}
+
+func TestEnsureLeavesOutBotnetC2(t *testing.T) {
+	r := &recorder{}
+	if err := Ensure(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r.sqls {
+		if strings.Contains(sql, "botnet_c2_servers") {
+			t.Fatalf("Ensure touches botnet_c2_servers: %s", sql)
+		}
+	}
+}

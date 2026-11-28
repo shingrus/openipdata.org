@@ -28,6 +28,7 @@ type CollectOutput struct {
 	TorAddresses    int            `json:"tor_addresses"`
 	TorExits        int            `json:"tor_exits"`
 	RelayPrefixes   int            `json:"relay_prefixes"`
+	BotnetAddresses int            `json:"botnet_addresses"`
 	RelayBad        int            `json:"relay_bad"`
 	RelayStatus     string         `json:"relay_status"`
 	SkippedFlags    []string       `json:"skipped_flags,omitempty"`
@@ -38,12 +39,12 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, relay or tor
-	value  string // hosting (network), exit (tor), else empty
+	kind   string // network, relay, tor or botnet
+	value  string // hosting (network), exit (tor), the malware name (botnet), else empty
 }
 
-// sortRows orders rows by kind, then address, then prefix length, so the same data gives the
-// same file.
+// sortRows orders rows by kind, then address, then prefix length, then value, so the same data
+// gives the same file.
 func sortRows(rows []inputRow) {
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -53,7 +54,10 @@ func sortRows(rows []inputRow) {
 		if c := a.prefix.Addr().Compare(b.prefix.Addr()); c != 0 {
 			return c < 0
 		}
-		return a.prefix.Bits() < b.prefix.Bits()
+		if a.prefix.Bits() != b.prefix.Bits() {
+			return a.prefix.Bits() < b.prefix.Bits()
+		}
+		return a.value < b.value
 	})
 }
 
@@ -135,7 +139,41 @@ func readTor(ctx context.Context, conn *pgx.Conn, now time.Time) (data torData, 
 	return data, len(data.rows) > 0, nil
 }
 
-// Collect reads the three inputs and writes risk-input.csv.gz. Only the announced prefixes are
+// readBotnet reads the botnet command-and-control addresses seen within botnetWindow before now
+// with a confidence of at least botnetMinConfidence. ok is false when the table is missing or has
+// no such row; the caller then skips the flag.
+func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, ok bool, err error) {
+	var table *string
+	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.botnet_c2_servers')::text`).Scan(&table); err != nil {
+		return nil, false, err
+	}
+	if table == nil {
+		return nil, false, nil
+	}
+	res, err := conn.Query(ctx, `SELECT host(ip), COALESCE(malware, '') FROM public.botnet_c2_servers WHERE last_seen_at > $1 AND confidence >= $2`,
+		now.Add(-botnetWindow), botnetMinConfidence)
+	if err != nil {
+		return nil, false, err
+	}
+	defer res.Close()
+	for res.Next() {
+		var text, malware string
+		if err := res.Scan(&text, &malware); err != nil {
+			return nil, false, err
+		}
+		addr, perr := netip.ParseAddr(text)
+		if perr != nil {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "botnet", value: malware})
+	}
+	if err := res.Err(); err != nil {
+		return nil, false, err
+	}
+	return rows, len(rows) > 0, nil
+}
+
+// Collect reads the inputs and writes risk-input.csv.gz. Only the announced prefixes are
 // required: Tor and the relay file only skip their flag when they cannot be used.
 func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	var out CollectOutput
@@ -182,6 +220,18 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: tor: no recent relay addresses, the flag is skipped")
 	}
 
+	botnet, ok, err := readBotnet(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read botnet servers: %w", err)
+	}
+	if ok {
+		rows = append(rows, botnet...)
+		out.BotnetAddresses = len(botnet)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "botnet")
+		p.log("collect: botnet: no recent command-and-control addresses, the flag is skipped")
+	}
+
 	relay, err := p.readRelay(ctx)
 	if err != nil {
 		return out, err
@@ -200,6 +250,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, relay %d prefixes, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.RelayPrefixes, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, relay %d prefixes, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.RelayPrefixes, out.SkippedFlags)
 	return out, nil
 }
