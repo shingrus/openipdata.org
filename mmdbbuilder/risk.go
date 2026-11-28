@@ -164,30 +164,43 @@ type riskStats struct {
 	rows, hosting, tor, exits, relay, botnet, skipped int
 }
 
+// riskNonPublic is a copy of hatchet/ipdata's NonPublicV4 and nonPublicV6 (mmdbbuilder must not
+// import hatchet), so the builder never drops a row the collector wrote; TestRiskNonPublicList
+// pins it.
+var riskNonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/23"),     // IETF protocol assignments, Teredo included
+	netip.MustParsePrefix("2001:db8::/32"), // documentation
+	netip.MustParsePrefix("3fff::/20"),     // documentation
+	netip.MustParsePrefix("2002::/16"),     // 6to4: stands for IPv4 addresses
+}
+
 // publicPrefix reports whether the first address of p is a public global unicast address.
 func publicPrefix(p netip.Prefix) bool {
 	a := p.Addr()
-	if !a.IsGlobalUnicast() || a.IsPrivate() {
+	// The tree keeps IPv4 at ::/96, so an IPv6 row must stay inside global unicast space.
+	if a.Is6() && !globalV6.Contains(a) {
 		return false
 	}
-	if a.Is4() {
-		b := a.As4()
-		switch {
-		case b[0] == 0, b[0] >= 240: // this network, reserved and broadcast
-			return false
-		case b[0] == 100 && b[1]&0xc0 == 64: // CGNAT 100.64.0.0/10
-			return false
-		case b[0] == 192 && b[1] == 0 && b[2] <= 2: // 192.0.0.0/24 and 192.0.2.0/24
-			return false
-		case b[0] == 198 && (b[1] == 18 || b[1] == 19): // benchmarking
-			return false
-		case b[0] == 198 && b[1] == 51 && b[2] == 100, b[0] == 203 && b[1] == 0 && b[2] == 113: // documentation
+	for _, n := range riskNonPublic {
+		if n.Contains(a) {
 			return false
 		}
-		return true
 	}
-	// The tree keeps IPv4 at ::/96, so an IPv6 row must stay inside global unicast space.
-	return globalV6.Contains(a) && !netip.MustParsePrefix("2001:db8::/32").Contains(a) && !netip.MustParsePrefix("3fff::/20").Contains(a)
+	return true
 }
 
 // botnetFamily returns the trimmed family when it is 1 to 48 bytes of ASCII letters,

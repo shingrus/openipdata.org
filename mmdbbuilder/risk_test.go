@@ -374,3 +374,30 @@ func TestRiskSummaryLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// TestRiskNonPublicList pins the copy of hatchet/ipdata's list: the address just inside and
+// just outside each edge that tripped the first version (192.0.1.0/24 is real address space).
+func TestRiskNonPublicList(t *testing.T) {
+	for text, want := range map[string]bool{
+		"192.0.0.0/24":    false,
+		"192.0.1.0/24":    true,
+		"192.0.2.0/24":    false,
+		"192.0.3.0/24":    true,
+		"100.63.255.0/24": true,
+		"100.64.0.0/24":   false,
+		"100.128.0.0/24":  true,
+		"198.17.0.0/24":   true,
+		"198.18.0.0/24":   false,
+		"198.20.0.0/24":   true,
+		"8.8.8.0/24":      true,
+		"2001::/32":       false,
+		"2001:200::/32":   true,
+		"2002::/16":       false,
+		"2606:4700::/32":  true,
+		"fc00::/7":        false,
+	} {
+		if got := publicPrefix(netip.MustParsePrefix(text)); got != want {
+			t.Errorf("publicPrefix(%s) = %v, want %v", text, got, want)
+		}
+	}
+}
