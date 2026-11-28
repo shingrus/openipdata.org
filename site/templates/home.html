@@ -15,10 +15,10 @@
 <span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span>
 <div><span class="num">{{.Score}}<i>/100</i></span><span class="lab">{{.Line}}</span></div>
 </div>
-<dl>
+{{if .Rows}}<dl>
 {{range .Rows}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>
 {{end}}</dl>
-</section>
+{{end}}</section>
 {{end}}{{with .API}}<section class="panel">
 <div class="head"><h2>API</h2></div>
 <div class="apip">

@@ -71,20 +71,13 @@ func (s *server) riskCheck(a netip.Addr) (rec riskRecord, st riskState) {
 }
 
 // riskPanel is the Risk panel: one traffic light (Lit is the lamp that is on,
-// 0 red, 1 orange, 2 green), the score, the level line and four rows.
+// 0 red, 1 orange, 2 green), the score, the level line and a row for each flag that is set.
 type riskPanel struct {
 	Class string // h, m or l: the colour of the lit lamp and the score
 	Lit   int
 	Score string
 	Line  string
 	Rows  []kv
-}
-
-func yesOrDash(v bool) string {
-	if v {
-		return "Yes"
-	}
-	return dash
 }
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
@@ -109,17 +102,25 @@ func (s *server) riskPanelFor(a netip.Addr) *riskPanel {
 			p.Class, p.Lit, p.Line = "l", 2, "Low risk"
 		}
 	}
-	tor := dash
+	// Only the flags that are set are rows; an address on no list has none.
 	switch {
 	case rec.TorExit:
-		tor = "Exit relay"
+		p.Rows = append(p.Rows, kv{K: "Tor", V: "Exit relay"})
 	case rec.Tor:
-		tor = "Relay"
+		p.Rows = append(p.Rows, kv{K: "Tor", V: "Relay"})
 	}
-	botnet := yesOrDash(rec.Botnet)
-	if rec.Botnet && rec.BotnetFamily != "" {
-		botnet = rec.BotnetFamily
+	if rec.Hosting {
+		p.Rows = append(p.Rows, kv{K: "Hosting", V: "Yes"})
 	}
-	p.Rows = []kv{{K: "Tor", V: tor}, {K: "Hosting", V: yesOrDash(rec.Hosting)}, {K: "Botnet", V: botnet}, {K: "Private Relay", V: yesOrDash(rec.Relay)}}
+	if rec.Botnet {
+		v := "Yes"
+		if rec.BotnetFamily != "" {
+			v = rec.BotnetFamily
+		}
+		p.Rows = append(p.Rows, kv{K: "Botnet", V: v})
+	}
+	if rec.Relay {
+		p.Rows = append(p.Rows, kv{K: "Private Relay", V: "Yes"})
+	}
 	return p
 }

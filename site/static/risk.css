@@ -3,6 +3,7 @@
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--red:#d1242f}}
 :root[data-theme="light"]{--red:#d1242f}
 .rk{display:flex;align-items:center;gap:20px;padding:20px;border-bottom:1px solid var(--line)}
+.rk:last-child{border-bottom:0} /* no rows below: the panel border is the edge */
 .rk.h{--c:var(--red)}
 .rk.m{--c:var(--accent)}
 .rk.l{--c:#1d9e75} /* the gain green of acc.css (.up) */

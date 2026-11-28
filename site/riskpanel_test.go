@@ -107,8 +107,15 @@ func TestRiskPanel(t *testing.T) {
 		}
 		return `<span class="tl" aria-hidden="true">` + strings.Join(l, "") + `</span>`
 	}
-	rows := func(tor, hosting, botnet, relay string) string {
-		return "<dl>\n<div><dt>Tor</dt><dd>" + tor + "</dd></div>\n<div><dt>Hosting</dt><dd>" + hosting + "</dd></div>\n<div><dt>Botnet</dt><dd>" + botnet + "</dd></div>\n<div><dt>Private Relay</dt><dd>" + relay + "</dd></div>\n</dl>"
+	rows := func(kv ...string) string {
+		if len(kv) == 0 {
+			return ""
+		}
+		r := "<dl>\n"
+		for i := 0; i < len(kv); i += 2 {
+			r += "<div><dt>" + kv[i] + "</dt><dd>" + kv[i+1] + "</dd></div>\n"
+		}
+		return r + "</dl>"
 	}
 	for _, c := range []struct {
 		ip, class string
@@ -117,12 +124,12 @@ func TestRiskPanel(t *testing.T) {
 		line      string
 		rows      string
 	}{
-		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Exit relay", "Yes", "—", "—")},
-		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("—", "Yes", "Cobalt Strike", "—")},
-		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Relay", "Yes", "—", "—")},
-		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "—")},
-		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "Yes")},
-		{"198.51.100.200", "l", 2, `0<i>/100</i>`, "No risk found", rows("—", "—", "—", "—")},
+		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Tor", "Exit relay", "Hosting", "Yes")},
+		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("Hosting", "Yes", "Botnet", "Cobalt Strike")},
+		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Tor", "Relay", "Hosting", "Yes")},
+		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("Hosting", "Yes")},
+		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("Hosting", "Yes", "Private Relay", "Yes")},
+		{"198.51.100.200", "l", 2, `0<i>/100</i>`, "No risk found", rows()},
 	} {
 		for name, b := range map[string]string{
 			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
@@ -137,6 +144,16 @@ func TestRiskPanel(t *testing.T) {
 			if !strings.Contains(b, want) {
 				t.Errorf("%s %s: no panel head with %q", name, c.ip, c.score)
 				continue
+			}
+			if strings.Contains(b[strings.Index(b, "<h2>Risk</h2>"):], "<dd>—</dd>") && c.rows != "" {
+				t.Errorf("%s %s: a dash row", name, c.ip)
+			}
+			if c.rows == "" {
+				r := b[strings.Index(b, "<h2>Risk</h2>"):]
+				r = r[:strings.Index(r, "</section>")]
+				if strings.Contains(r, "<dl>") {
+					t.Errorf("%s %s: rows in the no-record panel: %s", name, c.ip, r)
+				}
 			}
 			for _, x := range []string{`<span class="lab">` + c.line + `</span>`, c.rows} {
 				if !strings.Contains(b, x) {
