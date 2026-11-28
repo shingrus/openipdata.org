@@ -1,0 +1,243 @@
+package risk
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Connection strings pgx cannot parse well enough to redact the password.
+func TestConnectErrorHidesDSN(t *testing.T) {
+	for _, dsn := range []string{"s3cr3t-password", "host=h pass=s3cr3t-password x"} {
+		p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn}
+		_, err := p.Collect(context.Background())
+		if err == nil || strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("%q: err = %v", dsn, err)
+		}
+	}
+}
+
+func TestParseRelayPrefixes(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < minRelayRows; i++ {
+		fmt.Fprintf(&b, "%d.%d.%d.0/24,US,US-CA,Los Angeles,\n", 20+i/65536, (i/256)%256, i%256)
+	}
+	extra := strings.Join([]string{
+		"2a02:26f7:b3c0:4000::/64,DE,DE-BE,Berlin,", // valid IPv6 /64
+		"20.0.0.0/24,US,US-CA,Dup,",                 // duplicate of the first
+		"20.0.1.5/24,US,,,",                         // not masked
+		"10.0.0.0/24,US,,,",                         // private
+		"20.1.0.0/15,US,,,",                         // too wide (IPv4 /16 minimum)
+		"2a02::/16,DE,,,",                           // too wide (IPv6 /24 minimum)
+		"not a prefix",
+		"",
+		"198.51.100.0/24,US,,,", // documentation
+		"::ffff:20.5.5.0/120,US,,,",
+		strings.Repeat("x", 2000) + ",US,,,", // over 1 KB
+		"20.9.9.9/32,US,,,",                  // valid /32, last line without newline
+	}, "\n")
+	got, bad, err := parseRelayPrefixes(strings.NewReader(b.String() + extra))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != minRelayRows+2 {
+		t.Errorf("prefixes = %d, want %d", len(got), minRelayRows+2)
+	}
+	if bad != 8 { // unmasked, private, /15, /16 v6, text, documentation, mapped, long
+		t.Errorf("bad = %d, want 8", bad)
+	}
+	if got[0] != netip.MustParsePrefix("20.0.0.0/24") || got[len(got)-1] != netip.MustParsePrefix("20.9.9.9/32") {
+		t.Errorf("order: first %v last %v", got[0], got[len(got)-1])
+	}
+}
+
+func TestParseRelayPrefixesTooFew(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < minRelayRows-1; i++ {
+		fmt.Fprintf(&b, "%d.%d.%d.0/24,US,,,\n", 20+i/65536, (i/256)%256, i%256)
+	}
+	if _, _, err := parseRelayPrefixes(strings.NewReader(b.String() + "20.0.0.0/24,US,,,\n")); err != errNotRelayFile {
+		t.Errorf("duplicates do not count: err = %v", err)
+	}
+	if _, _, err := parseRelayPrefixes(strings.NewReader("")); err != errNotRelayFile {
+		t.Errorf("empty: err = %v", err)
+	}
+}
+
+func TestParseRelayPrefixesTooManyLines(t *testing.T) {
+	r := io.MultiReader(strings.NewReader(strings.Repeat("\n", maxRelayLines+1)))
+	if _, _, err := parseRelayPrefixes(r); err != errNotRelayFile {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSharedPrefixIsHostingOnlyWhenAllAre(t *testing.T) {
+	d := newNetData()
+	d.add("hosting", []string{"20.0.0.0/24", "20.1.0.0/24", "2a00:1::/32"})
+	d.add("isp", []string{"20.0.0.0/24"})      // shared with a non-hosting network
+	d.add("Hosting ", []string{"20.1.0.0/24"}) // shared by two hosting networks (case, space)
+	d.add("", []string{"20.2.0.0/24", "bad"})  // no category
+	d.add("hosting", []string{"20.0.0.0/24"})  // order must not matter: still not hosting
+	d.add("hosting", []string{"10.0.0.0/24", "20.3.0.0/7", "20.3.0.1/24", "2a00::/12", "2a00:1::/49"})
+	want := map[string]bool{"20.0.0.0/24": false, "20.1.0.0/24": true, "2a00:1::/32": true, "20.2.0.0/24": false}
+	if len(d.Prefixes) != len(want) {
+		t.Fatalf("prefixes = %v", d.Prefixes)
+	}
+	for s, h := range want {
+		if got, ok := d.Prefixes[netip.MustParsePrefix(s)]; !ok || got != h {
+			t.Errorf("%s: hosting=%v present=%v, want %v", s, got, ok, h)
+		}
+	}
+	if d.Bad != 6 {
+		t.Errorf("bad = %d, want 6", d.Bad)
+	}
+	if d.Networks != 6 || d.HostingNetworks != 4 || d.hostingPrefixes() != 2 {
+		t.Errorf("networks %d hosting networks %d hosting prefixes %d", d.Networks, d.HostingNetworks, d.hostingPrefixes())
+	}
+	if d.Categories["hosting"] != 4 || d.Categories["none"] != 1 || d.Categories["isp"] != 1 {
+		t.Errorf("categories = %v", d.Categories)
+	}
+}
+
+func TestTopCategories(t *testing.T) {
+	all := map[string]int{}
+	for i := 0; i < 60; i++ {
+		all[fmt.Sprintf("c%02d", i)] = 100 - i
+	}
+	got := topCategories(all, maxCategories)
+	if len(got) != maxCategories || got["c00"] != 100 {
+		t.Fatalf("len %d, %v", len(got), got["c00"])
+	}
+	// c49..c59 are summed: 51+50+...+41
+	if want := (51 + 41) * 11 / 2; got["other"] != want {
+		t.Errorf("other = %d, want %d", got["other"], want)
+	}
+	if len(topCategories(map[string]int{"a": 1}, maxCategories)) != 1 {
+		t.Error("small map changed")
+	}
+}
+
+func TestParseWholeJSON(t *testing.T) {
+	cat, prefixes := parseWholeJSON(`{"metadata":{"category":"hosting"},"prefixes":{"ipv4":["20.0.0.0/24"],"ipv6":["2a00:1::/32"]}}`)
+	if cat != "hosting" || len(prefixes) != 2 {
+		t.Errorf("%q %v", cat, prefixes)
+	}
+	if cat, p := parseWholeJSON(`{"metadata":{"category":3}}`); cat != "" || len(p) != 0 {
+		t.Errorf("number category: %q %v", cat, p)
+	}
+	if cat, p := parseWholeJSON(`junk`); cat != "" || p != nil {
+		t.Errorf("junk: %q %v", cat, p)
+	}
+}
+
+func TestWriteInputIsSortedAndStable(t *testing.T) {
+	rows := []inputRow{
+		{netip.MustParsePrefix("2a00:1::/32"), "network", "hosting"},
+		{netip.MustParsePrefix("20.0.0.0/24"), "network", ""},
+		{netip.MustParsePrefix("20.0.0.0/16"), "network", "hosting"},
+		{netip.MustParsePrefix("9.9.9.9/32"), "tor", "exit"},
+		{netip.MustParsePrefix("2001:4860::1/128"), "tor", ""},
+		{netip.MustParsePrefix("17.0.0.0/16"), "relay", ""},
+		{netip.MustParsePrefix("8.0.0.0/8"), "network", ""},
+	}
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.csv.gz")
+	if _, err := writeInput(a, append([]inputRow(nil), rows...)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		shuffled := append([]inputRow(nil), rows...)
+		rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		b := filepath.Join(dir, "b.csv.gz")
+		if _, err := writeInput(b, shuffled); err != nil {
+			t.Fatal(err)
+		}
+		x, _ := os.ReadFile(a)
+		y, _ := os.ReadFile(b)
+		if !bytes.Equal(x, y) {
+			t.Fatal("same rows, different bytes")
+		}
+	}
+	raw, _ := os.ReadFile(a)
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zr.ModTime.IsZero() || zr.Name != "" {
+		t.Errorf("gzip header has time %v or name %q", zr.ModTime, zr.Name)
+	}
+	text, _ := io.ReadAll(zr)
+	want := `prefix,kind,value
+8.0.0.0/8,network,
+20.0.0.0/16,network,hosting
+20.0.0.0/24,network,
+2a00:1::/32,network,hosting
+17.0.0.0/16,relay,
+9.9.9.9/32,tor,exit
+2001:4860::1/128,tor,
+`
+	if string(text) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", text, want)
+	}
+	if _, err := os.Stat(a + ".tmp"); err == nil {
+		t.Error("temporary file left")
+	}
+}
+
+func TestParseBuilderLine(t *testing.T) {
+	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 40 relay prefixes, 3 skipped)\n")
+	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.RelayPrefixes != 40 || out.Skipped != 3 {
+		t.Errorf("%+v %v", out, ok)
+	}
+	for _, s := range []string{"", "wrote x (1 rows)", "done"} {
+		if _, ok := parseBuilderLine(s); ok {
+			t.Errorf("%q parsed", s)
+		}
+	}
+}
+
+func TestBuildMMDBNeedsInputAndBuilder(t *testing.T) {
+	p := &Pipeline{DataDir: t.TempDir(), MMDBBuilder: "/bin/true"}
+	if _, err := p.BuildMMDB(context.Background()); err != ErrNoInput {
+		t.Errorf("err = %v, want ErrNoInput", err)
+	}
+	p.MMDBBuilder = ""
+	if _, err := p.BuildMMDB(context.Background()); err == nil {
+		t.Error("no builder: no error")
+	}
+}
+
+func TestBuildMMDBRunsBuilder(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-builder")
+	body := `#!/bin/sh
+# args: risk -in IN -out OUT
+echo data > "$5"
+echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay prefixes, 0 skipped)"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := &Pipeline{DataDir: dir, MMDBBuilder: script}
+	if err := os.MkdirAll(p.dir(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.inputPath(), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.BuildMMDB(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Rows != 10 || out.TorExits != 1 || out.RelayPrefixes != 4 || out.Bytes != 5 {
+		t.Errorf("%+v", out)
+	}
+}

@@ -399,6 +399,38 @@ the optional layer `25-bgp`. This workflow reads no database and publishes nothi
   Task input: `{"skip_upload": true}`, `{"force_upload": true}`.
 - It runs at 03:41, well before `build-geo-data` (07:09 and 19:09), which skips the layer when the object is older than 3 days.
 
+### `sync-tor` (`hatchet/tor/`, cron `25 * * * *` UTC)
+
+Keeps the public addresses of the running Tor relays in `public.tor_relays` (`ip`, `first_seen_at`,
+`last_seen_at`, `exit_seen_at`) for `build-risk-data`. One task, `sync`: it downloads the Onionoo relay list
+(`https://onionoo.torproject.org/details?type=relay&running=true&fields=or_addresses,exit_addresses,flags`, CC0,
+conditional request, 64 MB cap) to `/var/lib/openipdata/tor/relays.json`, reads every `or_addresses` and
+`exit_addresses` item (an address is an exit when its relay has the `Exit` flag or it is in `exit_addresses`) and merges
+them in one transaction with the list time (`relays_published`, not the clock) as the seen time; rows not seen for 90
+days are deleted. The same list twice changes nothing. A list with more than 100,000 entries, fewer than 2,000 relays with a
+public address, or a bad or future list time is refused without retries and the saved copy is removed; a list older
+than 6 hours changes nothing (`skipped: stale list`). Own `tor` limit. `run-tor` runs it once locally (needs `PGSQL`).
+
+### `build-risk-data` (`hatchet/risk/`, cron `50 * * * *` UTC)
+
+Builds the IP risk MMDB locally (`/var/lib/openipdata/out/risk/<date>/ip2risk.mmdb`, 3 dirs kept). Nothing is published
+yet. Own `risk` limit; it only reads Postgres and runs no DDL.
+
+| Task | Runs after | Does |
+|---|---|---|
+| `collect` | | writes `/var/lib/openipdata/risk/risk-input.csv.gz` (header `prefix,kind,value`, sorted, no time in the gzip header): every announced prefix of the current `public.asn` rows (IPv4 /8 to /24, IPv6 /16 to /48) as `network`, value `hosting` when the network's `metadata.category` is `hosting` (a prefix several networks announce only when all of them are); the `public.tor_relays` addresses seen within 26 hours as `tor` (value `exit` when also seen as an exit in that window); the prefixes of Apple's iCloud Private Relay egress file (`https://mask-api.icloud.com/egress-ip-ranges.csv`, own copy in `risk/downloads/`, a saved copy is used for 7 days when the fetch fails) as `relay`. Fewer than 100,000 valid announced prefixes fail without retries; a missing or empty Tor table, or an unusable relay file, only skips that flag (`skipped_flags`) |
+| `build-mmdb` | `collect` | runs `mmdbbuilder risk -in <input> -out <dir>/ip2risk.mmdb` and reports its counts and the file size |
+
+- Record keys (each only when true): `hosting`, `tor`, `tor_exit`, `relay`, then `risk_score` (1 to 100),
+  `risk_level` (`low` below 40, `medium` to 69, `high` from 70) and `risk_reasons` (heaviest first). An address with no
+  flag has no record. The score is the highest weight of the record's reasons plus 5 for each further reason, at most 100;
+  the weights are a first guess, not measured: `hosting` 25, `relay` 30, `tor` 40 (70 for an exit). `database_type`
+  `OpenIPData-Risk`.
+- Measured with the builder on the published ASN SQLite file, the live Onionoo list and Apple's file (2026-11-28):
+  522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay prefixes; 5.2 MB, 2.8 s,
+  240 MB of memory; 13.0% of IPv4 is `hosting`.
+- `run-risk` runs both tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker).
+
 ### `import-mlab` (`hatchet/mlab/`, no cron, started by hand)
 
 M-Lab (Measurement Lab) publishes, under CC0, a traceroute from its speed-test server back to every client.
@@ -1077,6 +1109,8 @@ openipdata-worker run-geofeeds -skip-upload -rdap-budget 100 -domain-budget 100 
 openipdata-worker run-bgp              # run sync-bgp once locally, without Hatchet
 openipdata-worker run-bgp -skip-upload # same, without uploading the file
 openipdata-worker run-bgp -mrt dump.gz # read a local MRT dump, write the file, upload nothing
+openipdata-worker run-tor              # run sync-tor once locally, without Hatchet
+openipdata-worker run-risk             # run build-risk-data once locally (builds the risk MMDB, publishes nothing)
 openipdata-worker run-mlab             # run import-mlab once locally (newest file of the inbox)
 openipdata-worker run-mlab -file export.csv -skip-upload # import a local CSV, write the layer, upload nothing
 openipdata-worker run-mlab -sites      # run import-mlab-sites once locally (newest file of the sites inbox)

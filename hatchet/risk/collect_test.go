@@ -1,0 +1,284 @@
+package risk
+
+import (
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"openipdata.org/hatchet/schema"
+)
+
+var testNow = time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)
+
+// testConn makes a throwaway database on the server of OPENIPDATA_TEST_PGSQL.
+func testConn(t *testing.T) (*pgx.Conn, string) {
+	t.Helper()
+	base := os.Getenv("OPENIPDATA_TEST_PGSQL")
+	if base == "" {
+		t.Skip("set OPENIPDATA_TEST_PGSQL to run disposable Postgres integration tests")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatal(schema.HideDSN(err))
+	}
+	name := fmt.Sprintf("risk_it_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, `CREATE DATABASE `+name); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + name
+	dsn := u.String()
+	t.Cleanup(func() {
+		admin.Exec(context.Background(), `DROP DATABASE `+name+` WITH (FORCE)`)
+		admin.Close(context.Background())
+	})
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(schema.HideDSN(err))
+	}
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	return conn, dsn
+}
+
+func insertASN(t *testing.T, conn *pgx.Conn, asn int, json string, seen string) {
+	t.Helper()
+	if _, err := conn.Exec(context.Background(),
+		`INSERT INTO public.asn (asn, json, seen_at) VALUES ($1, $2, `+seen+`)`, asn, json); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadNetworks(t *testing.T) {
+	conn, _ := testConn(t)
+	ctx := context.Background()
+	if err := schema.Ensure(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	insertASN(t, conn, 1, `{"metadata":{"category":"hosting"},"prefixes":{"ipv4":["20.0.0.0/24","20.1.0.0/24"],"ipv6":["2a00:1::/32"]}}`, "now()")
+	insertASN(t, conn, 2, `{"metadata":{"category":"isp"},"prefixes":{"ipv4":["20.0.0.0/24"],"ipv6":[]}}`, "now()")
+	insertASN(t, conn, 3, `{"metadata":{"category":null},"prefixes":{"ipv4":["20.2.0.0/24","10.0.0.0/8"]}}`, "now()")
+	insertASN(t, conn, 4, ``, "now()")
+	insertASN(t, conn, 5, `{"metadata":{"category":"hosting"},"prefixes":{"ipv4":["30.0.0.0/24"]}}`, "now() - interval '30 days'") // not current
+	insertASN(t, conn, 6, `{"metadata":{"category":"Hosting"},"prefixes":{"ipv4":"nope"}}`, "now()")
+
+	check := func(d *netData) {
+		t.Helper()
+		if d.Networks != 5 || d.HostingNetworks != 2 || d.Bad != 1 {
+			t.Errorf("networks %d hosting %d bad %d", d.Networks, d.HostingNetworks, d.Bad)
+		}
+		if len(d.Prefixes) != 4 || d.Prefixes[mustPrefix("20.0.0.0/24")] || !d.Prefixes[mustPrefix("20.1.0.0/24")] || !d.Prefixes[mustPrefix("2a00:1::/32")] {
+			t.Errorf("prefixes = %v", d.Prefixes)
+		}
+		if d.Categories["hosting"] != 2 || d.Categories["isp"] != 1 || d.Categories["none"] != 2 {
+			t.Errorf("categories = %v", d.Categories)
+		}
+	}
+	d, err := readNetworks(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(d)
+
+	// a document Postgres cannot cast to jsonb sends the read through the whole-json query
+	insertASN(t, conn, 7, `{"metadata":{"category":"x\u0000"}`, "now()")
+	insertASN(t, conn, 8, "{\"metadata\":{\"category\":\"x\\u0000\"},\"prefixes\":{\"ipv4\":[\"20.5.0.0/24\"]}}", "now()")
+	d, err = readNetworks(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Networks != 7 || len(d.Prefixes) != 5 {
+		t.Errorf("fallback read: networks %d prefixes %d", d.Networks, len(d.Prefixes))
+	}
+}
+
+func TestReadTor(t *testing.T) {
+	conn, _ := testConn(t)
+	ctx := context.Background()
+	if _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
+		t.Fatalf("missing table: ok=%v err=%v", ok, err)
+	}
+	if err := schema.EnsureTor(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
+		t.Fatalf("empty table: ok=%v err=%v", ok, err)
+	}
+	h := func(hours float64) time.Time { return testNow.Add(-time.Duration(hours * float64(time.Hour))) }
+	for _, r := range []struct {
+		ip   string
+		last time.Time
+		exit *time.Time
+	}{
+		{"45.1.1.1", h(1), ptr(h(1))},   // exit now
+		{"45.1.1.2", h(1), ptr(h(30))},  // was an exit, not within the window
+		{"45.1.1.3", h(25), nil},        // inside the window
+		{"45.1.1.4", h(27), ptr(h(27))}, // outside the window
+		{"2a00:1::7", h(2), nil},        // IPv6
+	} {
+		if _, err := conn.Exec(ctx, `INSERT INTO public.tor_relays (ip, first_seen_at, last_seen_at, exit_seen_at) VALUES ($1::inet, $2, $2, $3)`, r.ip, r.last, r.exit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, ok, err := readTor(ctx, conn, testNow)
+	if err != nil || !ok || len(data.rows) != 4 || data.exits != 1 {
+		t.Fatalf("ok=%v err=%v rows=%d exits=%d", ok, err, len(data.rows), data.exits)
+	}
+	got := map[string]string{}
+	for _, r := range data.rows {
+		got[r.prefix.String()] = r.value
+	}
+	if got["45.1.1.1/32"] != "exit" || got["45.1.1.2/32"] != "" || got["2a00:1::7/128"] != "" || len(got) != 4 {
+		t.Errorf("rows = %v", got)
+	}
+	// everything older than the window: skipped
+	if _, ok, err := readTor(ctx, conn, testNow.Add(48*time.Hour)); err != nil || ok {
+		t.Errorf("old table: ok=%v err=%v", ok, err)
+	}
+}
+
+func ptr(t time.Time) *time.Time { return &t }
+
+func TestCollect(t *testing.T) {
+	conn, dsn := testConn(t)
+	ctx := context.Background()
+	if err := schema.Ensure(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	// 100,000 valid IPv4 /24 prefixes in a few networks, one of them hosting
+	for n := 0; n < 4; n++ {
+		var b strings.Builder
+		for i := 0; i < minPrefixes/4; i++ {
+			j := n*(minPrefixes/4) + i
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `"%d.%d.%d.0/24"`, 20+j/65536, (j/256)%256, j%256)
+		}
+		cat := "isp"
+		if n == 0 {
+			cat = "hosting"
+		}
+		insertASN(t, conn, 100+n, fmt.Sprintf(`{"metadata":{"category":%q},"prefixes":{"ipv4":[%s]}}`, cat, b.String()), "now()")
+	}
+
+	relayBody := ""
+	{
+		var b strings.Builder
+		for i := 0; i < minRelayRows; i++ {
+			fmt.Fprintf(&b, "%d.%d.%d.0/24,US,US-CA,Los Angeles,\n", 60+i/65536, (i/256)%256, i%256)
+		}
+		relayBody = b.String()
+	}
+	fail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte(relayBody))
+	}))
+	defer srv.Close()
+
+	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, Now: func() time.Time { return testNow }}
+	out, err := p.Collect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
+		t.Errorf("networks: %+v", out)
+	}
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor"}) {
+		t.Errorf("flags: %+v", out)
+	}
+	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
+		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
+	}
+	text := readInput(t, p.inputPath())
+	if !strings.HasPrefix(text, "prefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+		t.Errorf("input starts %q", text[:80])
+	}
+
+	// the relay server fails: the saved copy stands in while it is young, then the flag is skipped
+	fail = true
+	if out, err = p.Collect(ctx); err != nil || out.RelayStatus != "saved copy" || out.RelayPrefixes != minRelayRows {
+		t.Fatalf("saved copy: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(relayMaxAge + time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.RelayStatus != "skipped" || !slices.Contains(out.SkippedFlags, "relay") {
+		t.Fatalf("old copy: %+v %v", out, err)
+	}
+	// a file that is not Apple's is removed and the flag is skipped
+	fail = false
+	relayBody = "<html>\n"
+	os.Remove(p.relayPath() + ".etag")
+	if out, err = p.Collect(ctx); err != nil || out.RelayStatus != "skipped" {
+		t.Fatalf("bad file: %+v %v", out, err)
+	}
+	if _, err := os.Stat(p.relayPath()); err == nil {
+		t.Error("bad relay file kept")
+	}
+
+	// Tor addresses, once the table has fresh rows
+	p.Now = func() time.Time { return testNow }
+	if err := schema.EnsureTor(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.tor_relays VALUES ('45.1.1.1', $1, $1, $1), ('45.1.1.2', $1, $1, NULL)`, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.TorAddresses != 2 || out.TorExits != 1 || slices.Contains(out.SkippedFlags, "tor") {
+		t.Fatalf("tor: %+v %v", out, err)
+	}
+	if text = readInput(t, p.inputPath()); !strings.Contains(text, "\n45.1.1.1/32,tor,exit\n45.1.1.2/32,tor,\n") {
+		t.Error("tor rows missing")
+	}
+
+	// too few announced prefixes: not the data, the old input stays
+	before, _ := os.ReadFile(p.inputPath())
+	if _, err := conn.Exec(ctx, `DELETE FROM public.asn WHERE asn <> 100`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.Collect(ctx); err == nil || !strings.Contains(err.Error(), "too small") {
+		t.Fatalf("small data: %v", err)
+	}
+	after, _ := os.ReadFile(p.inputPath())
+	if string(before) != string(after) {
+		t.Error("input file changed after a failed collect")
+	}
+}
+
+func mustPrefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
+
+func readInput(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

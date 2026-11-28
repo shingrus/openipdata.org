@@ -3,6 +3,7 @@
 //	mmdbbuilder version
 //	mmdbbuilder asn -in <asn-ip/as> -out <ip2asn.mmdb> [-debug]
 //	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...
+//	mmdbbuilder risk -in <risk-input.csv.gz> -out <risk.mmdb>
 //	mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]
 //	mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]
 //	mmdbbuilder gaps -db <ip2geo.mmdb> -out <gaps.txt>
@@ -99,6 +100,8 @@ func main() {
 		runGaps(os.Args[2:])
 	case "convert":
 		runConvert(os.Args[2:])
+	case "risk":
+		runRisk(os.Args[2:])
 	default:
 		usage()
 	}
@@ -108,6 +111,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mmdbbuilder version")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder asn -in <asn-ip/as> -out <file.mmdb> [-debug]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...")
+	fmt.Fprintln(os.Stderr, "       mmdbbuilder risk -in <risk-input.csv.gz> -out <file.mmdb>")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder gaps -db <ip2geo.mmdb> -out <gaps.txt>")
@@ -326,6 +330,28 @@ func runASN(args []string) {
 	if stats.duplicates > 0 {
 		fmt.Printf("%d prefixes announced by several ASNs; the lowest ASN kept each\n", stats.duplicates)
 	}
+}
+
+func runRisk(args []string) {
+	flags := flag.NewFlagSet("risk", flag.ExitOnError)
+	in := flags.String("in", "", "risk input, gzipped CSV prefix,kind,value")
+	out := flags.String("out", "", "output MMDB path")
+	flags.Parse(args)
+
+	if *in == "" || *out == "" || flags.NArg() > 0 {
+		usage()
+	}
+	if _, err := os.Stat(*in); err != nil {
+		fmt.Fprintf(os.Stderr, "error: input not found: %s\n", *in)
+		os.Exit(2)
+	}
+	stats, err := buildRisk(*in, *out)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d skipped)\n",
+		*out, stats.rows, stats.hosting, stats.tor, stats.exits, stats.relay, stats.skipped)
 }
 
 func runGaps(args []string) {

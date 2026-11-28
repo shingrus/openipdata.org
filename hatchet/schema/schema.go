@@ -1,9 +1,9 @@
 // Package schema creates and upgrades the Postgres tables the workflows share:
 // public.asn, public.asn_domain, public.asn_geo_pdb, public.geo_ix_pdb, public.geo_eval,
 // public.geofeed_urls, public.visitor_ips, public.network_traces, public.traced_networks,
-// public.ip_ptr_names, and public.rdns_geo_layer. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
+// public.ip_ptr_names, public.rdns_geo_layer and public.tor_relays. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
 // tables it writes (Ensure, EnsureGeoEval for the read-only build-geo-data, EnsureGeofeedURLs
-// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, or EnsureMLab for import-mlab).
+// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, or EnsureTor for sync-tor).
 package schema
 
 import (
@@ -274,6 +274,29 @@ var mlabStatements = []string{
 // its resolve-names task (CREATE TABLE IF NOT EXISTS, no ALTER).
 func EnsureMLab(ctx context.Context, db Execer) error {
 	for _, stmt := range mlabStatements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// torStatements create public.tor_relays (EnsureTor). sync-tor is the only writer: one row per
+// public Tor relay address of the Onionoo list, with the list times it was last seen at and last
+// seen as an exit. build-risk-data reads it. Rows not seen for 90 days are deleted.
+var torStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.tor_relays (
+		ip inet PRIMARY KEY,
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL,
+		exit_seen_at timestamptz
+	)`,
+}
+
+// EnsureTor creates public.tor_relays only. sync-tor runs it once, at the start of its task
+// (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureTor(ctx context.Context, db Execer) error {
+	for _, stmt := range torStatements {
 		if _, err := db.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("ensure schema: %w", err)
 		}

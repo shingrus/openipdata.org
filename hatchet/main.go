@@ -8,6 +8,8 @@
 //	openipdata-worker run-domains                # update-asn-domains
 //	openipdata-worker run-geofeeds [-skip-upload | -force-upload] [-rdap-budget N] [-domain-budget N] # sync-geofeeds
 //	openipdata-worker run-bgp [-skip-upload | -force-upload] [-mrt file] # sync-bgp (-mrt: read a local dump, no download, no upload)
+//	openipdata-worker run-tor                    # sync-tor (Tor relay addresses -> public.tor_relays)
+//	openipdata-worker run-risk                   # build-risk-data (collect, then mmdbbuilder risk; nothing is published)
 //	openipdata-worker run-mlab [-sites] [-file path] [-skip-upload | -force-upload] # import-mlab (-file: any local CSV instead of the newest in the inbox); -sites: import-mlab-sites instead (layer 35-speedtest-site, from the sites inbox or -file)
 //	openipdata-worker run-hosting-ping [-skip-upload | -force-upload] # sync-hosting-ping (the tasks targets, ping and publish in order; needs GCP_PING_KEY)
 //	openipdata-worker run-arin [-skip-upload] [-force-upload] [-force-export] # sync-arin-whois
@@ -24,6 +26,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
+// sync-tor writes public.tor_relays; build-risk-data reads public.asn and public.tor_relays and writes files only;
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -69,6 +72,8 @@ import (
 	"openipdata.org/hatchet/ping"
 	"openipdata.org/hatchet/rdns"
 	"openipdata.org/hatchet/rdnsrules"
+	"openipdata.org/hatchet/risk"
+	"openipdata.org/hatchet/tor"
 )
 
 // BuildASNInput is the build-asn-data input; cron runs use the zero value.
@@ -86,6 +91,12 @@ type BuildASNInput struct {
 type (
 	SyncPeeringDBInput    struct{}
 	UpdateASNDomainsInput struct{}
+)
+
+// The tor and risk workflows take no input options.
+type (
+	SyncTorInput       struct{}
+	BuildRiskDataInput struct{}
 )
 
 // SyncGeofeedsInput is the sync-geofeeds input; cron runs use the zero value.
@@ -225,6 +236,10 @@ func main() {
 		err = runGeofeeds(ctx, os.Args[2:])
 	case "run-bgp":
 		err = runBGP(ctx, os.Args[2:])
+	case "run-tor":
+		err = runTor(ctx, os.Args[2:])
+	case "run-risk":
+		err = runRisk(ctx, os.Args[2:])
 	case "run-mlab":
 		err = runMLab(ctx, os.Args[2:])
 	case "run-hosting-ping":
@@ -238,7 +253,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -267,6 +282,18 @@ func newPipeline(progress func(string)) (*asn.Pipeline, error) {
 // newBGPPipeline reads the environment; progress receives log lines.
 func newBGPPipeline(progress func(string)) *bgp.Pipeline {
 	return &bgp.Pipeline{DataDir: dataDir(), Progress: progress, R2: env("R2"), HCPing: env("HC_PING_BGP")}
+}
+
+// newTorPipeline reads the environment; progress receives log lines.
+func newTorPipeline(progress func(string)) *tor.Pipeline {
+	return &tor.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newRiskPipeline reads the environment; progress receives log lines. mmdbbuilder is the binary
+// next to this one (empty when unknown: build-mmdb then fails).
+func newRiskPipeline(progress func(string)) *risk.Pipeline {
+	builder, _ := mmdbBuilder()
+	return &risk.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), MMDBBuilder: builder, Progress: progress}
 }
 
 // newMLabPipeline reads the environment; progress receives log lines. mmdbbuilder is the binary
@@ -405,6 +432,8 @@ func serve(ctx context.Context) error {
 			updateASNDomainsWorkflow(client),
 			syncGeofeedsWorkflow(client),
 			syncBGPWorkflow(client),
+			syncTorWorkflow(client),
+			buildRiskDataWorkflow(client),
 			importMLabWorkflow(client),
 			importMLabSitesWorkflow(client),
 			syncHostingPingWorkflow(client),
@@ -711,6 +740,51 @@ func syncBGPWorkflow(client *hatchet.Client) *hatchet.Workflow {
 		}
 		return newBGPPipeline(taskLog(ctx)).Upload(ctx, input.ForceUpload)
 	}, taskRetry(hatchet.WithParents(extract), hatchet.WithExecutionTimeout(30*time.Minute))...)
+	return wf
+}
+
+// syncTorWorkflow keeps the public addresses of the running Tor relays (Onionoo) in
+// public.tor_relays for build-risk-data.
+func syncTorWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-tor",
+		hatchet.WithWorkflowDescription("Onionoo Tor relay list -> public.tor_relays (address, first/last seen, last seen as exit)"),
+		hatchet.WithWorkflowCron("25 * * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("tor")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncTorInput) (tor.SyncOutput, error) {
+		out, err := newTorPipeline(taskLog(ctx)).Sync(ctx)
+		// A retry would read the same file; the damaged copy was removed, so the next run fetches again.
+		if errors.Is(err, tor.ErrUnusable) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
+	return wf
+}
+
+// buildRiskDataWorkflow collects the risk inputs (announced prefixes with the network category,
+// Tor relays, iCloud Private Relay ranges) into one CSV and builds the risk MMDB locally with
+// mmdbbuilder risk. It publishes nothing and reads Postgres only.
+func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("build-risk-data",
+		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB (local, not published)"),
+		hatchet.WithWorkflowCron("50 * * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("risk")),
+	)
+	collect := wf.NewTask("collect", func(ctx hatchet.Context, _ BuildRiskDataInput) (risk.CollectOutput, error) {
+		out, err := newRiskPipeline(taskLog(ctx)).Collect(ctx)
+		if errors.Is(err, risk.ErrNotData) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
+	wf.NewTask("build-mmdb", func(ctx hatchet.Context, _ BuildRiskDataInput) (risk.BuildOutput, error) {
+		out, err := newRiskPipeline(taskLog(ctx)).BuildMMDB(ctx)
+		if errors.Is(err, risk.ErrNoInput) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithParents(collect), hatchet.WithExecutionTimeout(20*time.Minute))...)
 	return wf
 }
 
@@ -1280,6 +1354,28 @@ func runBGP(ctx context.Context, args []string) error {
 		return nil
 	}
 	_, err := p.Upload(ctx, *forceUpload)
+	return err
+}
+
+// runTor runs the sync-tor task once, without Hatchet.
+func runTor(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-tor: unexpected argument %q", args[0])
+	}
+	_, err := newTorPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runRisk runs the build-risk-data tasks once, in order, without Hatchet.
+func runRisk(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-risk: unexpected argument %q", args[0])
+	}
+	p := newRiskPipeline(cliLog)
+	if _, err := p.Collect(ctx); err != nil {
+		return err
+	}
+	_, err := p.BuildMMDB(ctx)
 	return err
 }
 

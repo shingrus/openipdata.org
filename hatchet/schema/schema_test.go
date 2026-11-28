@@ -320,3 +320,29 @@ func TestEnsureMLabOnlyCreatesItsTable(t *testing.T) {
 		t.Errorf("unexpected statement: %s", sql)
 	}
 }
+
+func TestEnsureTorOnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureTor(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, torStatements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.tor_relays") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+}
+
+func TestEnsureLeavesOutTor(t *testing.T) {
+	r := &recorder{}
+	if err := Ensure(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r.sqls {
+		if strings.Contains(sql, "tor_relays") {
+			t.Fatalf("Ensure touches tor_relays: %s", sql)
+		}
+	}
+}

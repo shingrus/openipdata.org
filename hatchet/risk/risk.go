@@ -1,0 +1,58 @@
+// Package risk implements the build-risk-data workflow: the collect task reads the announced
+// prefixes of public.asn (with the network's category), the Tor relay addresses of
+// public.tor_relays and Apple's iCloud Private Relay egress ranges into one gzipped CSV, and
+// the build-mmdb task runs "mmdbbuilder risk" on it. Nothing is published. The workflow only
+// reads Postgres and runs no DDL.
+package risk
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"time"
+)
+
+const (
+	relayURL      = "https://mask-api.icloud.com/egress-ip-ranges.csv"
+	maxRelayFile  = 64 << 20
+	relayMaxAge   = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
+	torWindow     = 26 * time.Hour
+	minPrefixes   = 100000 // fewer valid announced prefixes: not the data
+	keepOutputDir = 3
+	maxCategories = 50
+)
+
+// ErrNotData is returned when an input is too small to be the real data. A retry would read the
+// same data, so the task does not retry.
+var ErrNotData = errors.New("input is too small to be the real data")
+
+// Pipeline runs build-risk-data. Each method is one task.
+type Pipeline struct {
+	DataDir     string
+	PGSQL       string
+	MMDBBuilder string
+	Progress    func(string)
+
+	// The fields below are for tests; the zero values are the real source, client and clock.
+	RelayURL string
+	Client   *http.Client
+	Now      func() time.Time
+}
+
+func (p *Pipeline) dir() string       { return filepath.Join(p.DataDir, "risk") }
+func (p *Pipeline) inputPath() string { return filepath.Join(p.dir(), "risk-input.csv.gz") }
+func (p *Pipeline) relayPath() string { return filepath.Join(p.dir(), "downloads", "apple-relay.csv") }
+
+func (p *Pipeline) log(format string, args ...any) {
+	if p.Progress != nil {
+		p.Progress(fmt.Sprintf(format, args...))
+	}
+}
+
+func (p *Pipeline) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}

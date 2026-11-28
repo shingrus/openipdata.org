@@ -1,0 +1,81 @@
+package risk
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"openipdata.org/hatchet/outputs"
+)
+
+// ErrNoInput is returned when the collect task has not written the input file. Only another
+// collect run fixes it, so the task does not retry.
+var ErrNoInput = errors.New("risk-input.csv.gz is missing")
+
+// BuildOutput is the task output: counts only.
+type BuildOutput struct {
+	Bytes           int64 `json:"bytes"`
+	Rows            int   `json:"rows,omitempty"`
+	HostingPrefixes int   `json:"hosting_prefixes,omitempty"`
+	TorAddresses    int   `json:"tor_addresses,omitempty"`
+	TorExits        int   `json:"tor_exits,omitempty"`
+	RelayPrefixes   int   `json:"relay_prefixes,omitempty"`
+	Skipped         int   `json:"skipped,omitempty"`
+}
+
+func (p *Pipeline) outRoot() string { return filepath.Join(p.DataDir, "out", "risk") }
+
+// builderLine is the one line "mmdbbuilder risk" prints on stdout.
+var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) relay prefixes, (\d+) skipped\)\s*$`)
+
+// parseBuilderLine reads the numbers of the builder's stdout line; ok is false for any other text.
+func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
+	m := builderLine.FindStringSubmatch(stdout)
+	if m == nil {
+		return out, false
+	}
+	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
+	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.RelayPrefixes, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6)
+	return out, true
+}
+
+// BuildMMDB runs "mmdbbuilder risk" on the input file; the MMDB goes to out/risk/<date>/ip2risk.mmdb.
+func (p *Pipeline) BuildMMDB(ctx context.Context) (BuildOutput, error) {
+	var out BuildOutput
+	if p.MMDBBuilder == "" {
+		return out, errors.New("mmdbbuilder binary not found next to the worker")
+	}
+	if _, err := os.Stat(p.inputPath()); err != nil {
+		if os.IsNotExist(err) {
+			return out, ErrNoInput
+		}
+		return out, err
+	}
+	dir := filepath.Join(p.outRoot(), p.now().UTC().Format("2006-01-02"))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return out, err
+	}
+	final := filepath.Join(dir, "ip2risk.mmdb")
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, p.MMDBBuilder, "risk", "-in", p.inputPath(), "-out", final)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return out, fmt.Errorf("mmdbbuilder: %w: %s", err, outputs.LastLines(stderr.String(), 5))
+	}
+	p.log("build-mmdb: %s", strings.TrimSpace(stdout.String()))
+	if parsed, ok := parseBuilderLine(stdout.String()); ok {
+		out = parsed
+	}
+	out.Bytes = outputs.FileSize(final)
+	outputs.Prune(p.outRoot(), keepOutputDir)
+	return out, nil
+}

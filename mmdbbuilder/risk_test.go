@@ -1,0 +1,270 @@
+package main
+
+import (
+	"compress/gzip"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/oschwald/maxminddb-golang/v2"
+)
+
+func TestRiskScore(t *testing.T) {
+	cases := []struct {
+		flags   riskFlags
+		score   int
+		level   string
+		reasons []string
+	}{
+		{0, 0, "", nil},
+		{flagHosting, 25, "low", []string{"hosting"}},
+		{flagRelay, 30, "low", []string{"relay"}},
+		{flagTor, 40, "medium", []string{"tor"}},
+		{flagTor | flagTorExit, 70, "high", []string{"tor"}},
+		{flagTor | flagTorExit | flagHosting, 75, "high", []string{"tor", "hosting"}},
+		{flagHosting | flagRelay, 35, "low", []string{"relay", "hosting"}},
+		{flagTor | flagHosting, 45, "medium", []string{"tor", "hosting"}},
+		{flagTor | flagTorExit | flagHosting | flagRelay, 80, "high", []string{"tor", "relay", "hosting"}},
+	}
+	for _, c := range cases {
+		score, level, reasons := riskScore(c.flags)
+		if score != c.score || level != c.level || !reflect.DeepEqual(reasons, c.reasons) {
+			t.Errorf("flags %b: got %d %q %v, want %d %q %v", c.flags, score, level, reasons, c.score, c.level, c.reasons)
+		}
+	}
+}
+
+func TestRiskScoreCap(t *testing.T) {
+	// Not reachable with today's reasons: the formula caps at 100.
+	if got := min(weightBotnet+furtherReason*3, riskScoreLimit); got != 100 {
+		t.Errorf("cap = %d", got)
+	}
+}
+
+func writeRiskCSV(t *testing.T, dir, name string, lines []string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	if _, err := gz.Write([]byte(strings.Join(lines, "\n") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+type riskResult struct {
+	Hosting bool     `maxminddb:"hosting"`
+	Tor     bool     `maxminddb:"tor"`
+	TorExit bool     `maxminddb:"tor_exit"`
+	Relay   bool     `maxminddb:"relay"`
+	Score   uint16   `maxminddb:"risk_score"`
+	Level   string   `maxminddb:"risk_level"`
+	Reasons []string `maxminddb:"risk_reasons"`
+}
+
+// lookupRisk returns the record and whether the address has one.
+func lookupRisk(t *testing.T, r *maxminddb.Reader, ip string) (riskResult, bool) {
+	t.Helper()
+	res := r.Lookup(netip.MustParseAddr(ip))
+	if !res.Found() {
+		return riskResult{}, false
+	}
+	var rec riskResult
+	if err := res.Decode(&rec); err != nil {
+		t.Fatal(err)
+	}
+	return rec, true
+}
+
+var riskLines = []string{
+	"prefix,kind,value",
+	"8.8.0.0/16,network,hosting",
+	"8.8.8.0/24,network,",
+	"8.8.8.8/32,tor,exit",
+	"8.8.9.9/32,tor,exit",
+	"1.1.1.1/32,tor,",
+	"1.1.0.0/16,relay,",
+	"9.9.0.0/16,network,hosting",
+	"9.9.5.0/24,relay,",
+	"2606:4700::/32,network,hosting",
+	"2606:4700:10::5/128,tor,exit",
+}
+
+func TestBuildRisk(t *testing.T) {
+	dir := t.TempDir()
+	in := writeRiskCSV(t, dir, "in.csv.gz", riskLines)
+	out := filepath.Join(dir, "risk.mmdb")
+	stats, err := buildRisk(in, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := riskStats{rows: 10, hosting: 3, tor: 4, exits: 3, relay: 2}
+	if stats != want {
+		t.Errorf("stats = %+v, want %+v", stats, want)
+	}
+	r, err := maxminddb.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if r.Metadata.DatabaseType != "OpenIPData-Risk" {
+		t.Errorf("database type %q", r.Metadata.DatabaseType)
+	}
+
+	// Hosting prefix; a sibling of the cleared /24 keeps it.
+	if rec, ok := lookupRisk(t, r, "8.8.4.4"); !ok || !rec.Hosting || rec.Score != 25 || rec.Level != "low" || !reflect.DeepEqual(rec.Reasons, []string{"hosting"}) || rec.Tor {
+		t.Errorf("8.8.4.4: %+v %v", rec, ok)
+	}
+	// Non-hosting prefix nested in hosting: no record.
+	if _, ok := lookupRisk(t, r, "8.8.8.100"); ok {
+		t.Error("8.8.8.100 has a record")
+	}
+	// Tor exit inside the cleared /24: only tor.
+	if rec, _ := lookupRisk(t, r, "8.8.8.8"); !rec.TorExit || rec.Hosting || rec.Score != 70 {
+		t.Errorf("8.8.8.8: %+v", rec)
+	}
+	// Tor exit inside hosting.
+	rec, ok := lookupRisk(t, r, "8.8.9.9")
+	if !ok || rec.Score != 75 || !rec.Tor || !rec.TorExit || !rec.Hosting || rec.Level != "high" || !reflect.DeepEqual(rec.Reasons, []string{"tor", "hosting"}) {
+		t.Errorf("8.8.9.9: %+v %v", rec, ok)
+	}
+	// Non-exit tor outside hosting, with a relay prefix around it.
+	rec, _ = lookupRisk(t, r, "1.1.1.1")
+	if rec.Score != 45 {
+		t.Errorf("1.1.1.1 score %d", rec.Score)
+	}
+	if rec.TorExit || !rec.Tor || !rec.Relay || !reflect.DeepEqual(rec.Reasons, []string{"tor", "relay"}) {
+		t.Errorf("1.1.1.1: %+v", rec)
+	}
+	// Relay overlapping hosting.
+	if rec, _ := lookupRisk(t, r, "9.9.5.7"); !rec.Relay || !rec.Hosting || rec.Score != 35 {
+		t.Errorf("9.9.5.7: %+v", rec)
+	}
+	if rec, _ := lookupRisk(t, r, "9.9.6.7"); rec.Relay || !rec.Hosting {
+		t.Errorf("9.9.6.7: %+v", rec)
+	}
+	// IPv6.
+	if rec, _ := lookupRisk(t, r, "2606:4700:10::5"); !rec.TorExit || !rec.Hosting || rec.Score != 75 {
+		t.Errorf("v6 exit: %+v", rec)
+	}
+	if rec, _ := lookupRisk(t, r, "2606:4700:20::1"); !rec.Hosting || rec.Score != 25 {
+		t.Errorf("v6 hosting: %+v", rec)
+	}
+	// No flag, no record.
+	for _, ip := range []string{"7.7.7.7", "2a00::1"} {
+		if _, ok := lookupRisk(t, r, ip); ok {
+			t.Errorf("%s has a record", ip)
+		}
+	}
+	// A key that is not true is not written.
+	var raw map[string]any
+	if err := r.Lookup(netip.MustParseAddr("1.1.1.1")).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := raw["tor_exit"]; has {
+		t.Error("tor_exit key written for a non-exit")
+	}
+	if _, has := raw["hosting"]; has {
+		t.Error("hosting key written for a non-hosting address")
+	}
+}
+
+func TestBuildRiskSkipsBadRows(t *testing.T) {
+	dir := t.TempDir()
+	in := writeRiskCSV(t, dir, "in.csv.gz", []string{
+		"Prefix,Kind,Value",
+		"8.8.0.0/16,network,hosting", // valid
+		"8.8.0.0/16,network",         // wrong column count
+		"not-a-prefix,network,hosting",
+		"8.8.0.1/16,network,hosting", // host bits set
+		"::ffff:8.8.0.0/112,network,hosting",
+		"7.0.0.0/7,network,hosting",  // too broad
+		"8.8.8.8/33,network,hosting", // does not parse
+		"2606:4700::/15,network,hosting",
+		"8.8.8.0/24,tor,exit",        // tor needs a single address
+		"8.8.8.8/32,tor,bridge",      // unknown value
+		"8.8.8.8/32,network,vpn",     // unknown value
+		"8.0.0.0/8,relay,",           // too broad for relay
+		"10.0.0.0/8,network,hosting", // private
+		"127.0.0.1/32,tor,",
+		"169.254.0.0/16,network,hosting",
+		"224.0.0.0/8,network,hosting",
+		"0.0.0.0/8,network,hosting",
+		"100.64.0.0/10,network,hosting",
+		"192.0.2.0/24,network,hosting",
+		"198.51.100.0/24,network,hosting",
+		"203.0.113.0/24,network,hosting",
+		"2001:db8::/32,network,hosting",
+		"fe80::/16,network,hosting",
+		"::1/128,tor,",
+		"8.8.8.8/32,botnet,",
+		"8.8.8.8/32,,",
+	})
+	out := filepath.Join(dir, "risk.mmdb")
+	stats, err := buildRisk(in, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.rows != 1 || stats.skipped != 25 {
+		t.Errorf("rows %d skipped %d, want 1 and 25", stats.rows, stats.skipped)
+	}
+}
+
+func TestBuildRiskOrderDoesNotMatter(t *testing.T) {
+	dir := t.TempDir()
+	build := func(name string, lines []string) *maxminddb.Reader {
+		out := filepath.Join(dir, name+".mmdb")
+		if _, err := buildRisk(writeRiskCSV(t, dir, name+".csv.gz", lines), out); err != nil {
+			t.Fatal(err)
+		}
+		r, err := maxminddb.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		return r
+	}
+	shuffled := []string{riskLines[0]}
+	for i := len(riskLines) - 1; i >= 1; i-- {
+		shuffled = append(shuffled, riskLines[i])
+	}
+	a, b := build("a", riskLines), build("b", shuffled)
+	for _, ip := range []string{"8.8.4.4", "8.8.8.100", "8.8.8.8", "8.8.9.9", "1.1.1.1", "1.1.2.2", "9.9.5.7", "9.9.6.7", "2606:4700:10::5", "2606:4700:20::1", "7.7.7.7"} {
+		ra, oka := lookupRisk(t, a, ip)
+		rb, okb := lookupRisk(t, b, ip)
+		if oka != okb || !reflect.DeepEqual(ra, rb) {
+			t.Errorf("%s: %+v %v vs %+v %v", ip, ra, oka, rb, okb)
+		}
+	}
+}
+
+func TestBuildRiskNoValidRowKeepsOutput(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "risk.mmdb")
+	if err := os.WriteFile(out, []byte("previous database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in := writeRiskCSV(t, dir, "in.csv.gz", []string{"prefix,kind,value", "10.0.0.0/8,network,hosting", "junk,tor,"})
+	if _, err := buildRisk(in, out); err == nil {
+		t.Fatal("no error for an input with no valid row")
+	}
+	if got, _ := os.ReadFile(out); string(got) != "previous database" {
+		t.Errorf("output changed: %q", got)
+	}
+	bad := writeRiskCSV(t, dir, "bad.csv.gz", []string{"prefix,kind", "8.8.8.0/24,network"})
+	if _, err := buildRisk(bad, out); err == nil {
+		t.Fatal("no error for a missing column")
+	}
+}
