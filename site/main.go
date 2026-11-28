@@ -215,7 +215,7 @@ func checkURL(v string) error {
 }
 
 func newServer(geoPath, asnPath, realIP string) (*server, error) {
-	tmpl, err := template.ParseFS(templateFiles, "templates/*.html")
+	tmpl, err := template.New("").Funcs(template.FuncMap{"cfBeacon": func() string { return cfToken }}).ParseFS(templateFiles, "templates/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -653,6 +653,16 @@ func main() {
 	}
 	if err := checkRedisAddr(redisAddr); err != nil {
 		fatal("REDIS_ADDR", err)
+	}
+
+	// Before newServer: the page policies and the templates read it.
+	// A bad value only switches the beacon off: a typo in the env file must
+	// never stop the site (a restart of the live instance would loop) or make
+	// the updater mark a good build bad.
+	if v := os.Getenv("CF_ANALYTICS_TOKEN"); tokenRE.MatchString(v) {
+		cfToken = v
+	} else if v != "" {
+		log.Printf("CF_ANALYTICS_TOKEN is not 32 lower-case hex characters: no analytics beacon")
 	}
 
 	shareOn := true

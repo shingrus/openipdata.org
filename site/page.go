@@ -355,6 +355,20 @@ func scriptHash(js string) string {
 	return "'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
 }
 
+// cfToken is the token of Cloudflare Web Analytics (CF_ANALYTICS_TOKEN, set
+// once at start before the server is made; empty = no beacon). It is set on
+// the server only, never in the code; it is public (it is in every page). The beacon is a
+// cookie-free script of Cloudflare's, the one third-party request of the site
+// (owner, 2026-11-28); it is put only on indexable pages ("bottom" in
+// layout.html), so no looked-up address, search term or report id reaches it,
+// and every policy then allows its script and its report origin.
+var cfToken string
+
+const (
+	cfScriptOrigin = "https://static.cloudflareinsights.com"
+	cfReportOrigin = "https://cloudflareinsights.com"
+)
+
 // csp is the policy of every page. With origins (the origins of V4_URL and
 // V6_URL) it is the policy of a page that has the fill script: that script's
 // hash and connect-src for exactly those origins. Without, nothing is added.
@@ -370,10 +384,14 @@ func cspWith(origins []string, zone string) string { return cspFor(origins, zone
 // allows the page's own origin.
 func cspFor(origins []string, zone string, pnl, share bool) string {
 	script := scriptHash(headJS) + " " + scriptHash(themeJS)
+	var connect []string
+	if cfToken != "" {
+		script += " " + cfScriptOrigin
+		connect = append(connect, cfReportOrigin)
+	}
 	if pnl {
 		script += " " + scriptHash(panelJS)
 	}
-	var connect []string
 	if share {
 		script += " " + scriptHash(shareJS)
 		connect = append(connect, "'self'")

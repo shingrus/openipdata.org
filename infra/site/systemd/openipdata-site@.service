@@ -11,7 +11,12 @@ Wants=network-online.target
 Type=simple
 User=openipdata-site
 Group=openipdata-site
-# No env file: the site needs no secrets.
+# The fixed wiring is set here; the operator's settings (CF_ANALYTICS_TOKEN, SHARE,
+# SITE_ORIGIN) go in the one env file of the site, which the timers read too. A value
+# there wins over a line here and over the drop-ins, so never put LISTEN, GEO_MMDB,
+# ASN_MMDB, ASN_SQLITE, REAL_IP_HEADER, V4_URL, V6_URL, BEACON_ZONE or REDIS_ADDR there.
+# A missing file is fine (the "-").
+EnvironmentFile=-/etc/openipdata-site/openipdata-site.env
 Environment=LISTEN=127.0.0.1:%i
 Environment=GEO_MMDB=/var/lib/openipdata-site/data/openipdata-org-ip2geo.mmdb
 Environment=ASN_MMDB=/var/lib/openipdata-site/data/openipdata-org-ip2asn.mmdb

@@ -54,6 +54,7 @@
 {{end}}{{if .Res}}<script>{{.ResJS}}</script>
 {{end}}{{if .Pnl}}<script>{{.PnlJS}}</script>
 {{end}}{{if .Share}}<script>{{.ShareJS}}</script>
-{{end}}</body>
+{{end}}{{if not .NoIndex}}{{with cfBeacon}}<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.}}"}'></script>
+{{end}}{{end}}</body>
 </html>
 {{end}}
