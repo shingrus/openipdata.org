@@ -3,7 +3,7 @@ package main
 // The risk data: a record of the ip2risk MMDB for an address (flags, a score, a
 // level and the reasons), the fields it adds to the JSON API and the Risk panel
 // of the visitor's page and of a lookup page. An address with no flag has no
-// record, and no record is never "safe": the panel then says "None known".
+// record: it is shown as score 0, "No risk found" (0 = no risk, 100 = highest).
 
 import (
 	"net/netip"
@@ -45,22 +45,37 @@ func (r *riskRecord) valid() bool {
 	return r.Level == "low" || r.Level == "medium" || r.Level == "high"
 }
 
-// riskOf returns the risk record of a public address; ok is false with no risk
-// file, no record or an unusable one.
-func (s *server) riskOf(a netip.Addr) (rec riskRecord, ok bool) {
-	if _, found := s.risk.lookup(a, &rec); !found || !rec.valid() {
-		return riskRecord{}, false
+// riskState is what one look at the risk file says about an address.
+type riskState int
+
+const (
+	riskUnknown riskState = iota // no file, a lookup or decode error, or an unusable record
+	riskNone                     // the file is loaded and the address is not in it
+	riskFound                    // a usable record
+)
+
+// riskCheck reads the risk file once, under one lock, for a public address.
+// Only a real miss in a loaded file is riskNone; anything that went wrong is
+// riskUnknown, never "no risk".
+func (s *server) riskCheck(a netip.Addr) (rec riskRecord, st riskState) {
+	_, ls := s.risk.find(a, &rec)
+	switch ls {
+	case lookupMiss:
+		return riskRecord{}, riskNone
+	case lookupHit:
+		if rec.valid() {
+			return rec, riskFound
+		}
 	}
-	return rec, true
+	return riskRecord{}, riskUnknown
 }
 
 // riskPanel is the Risk panel: one traffic light (Lit is the lamp that is on,
-// 0 red, 1 orange, 2 green, -1 none), the score, the level line and four rows.
+// 0 red, 1 orange, 2 green), the score, the level line and four rows.
 type riskPanel struct {
-	Class string // h, m or l: the colour of the lit lamp and the score; empty = none known
+	Class string // h, m or l: the colour of the lit lamp and the score
 	Lit   int
-	Score string // the number, or a dash
-	Of    bool   // "/100" follows the score
+	Score string
 	Line  string
 	Rows  []kv
 }
@@ -73,15 +88,18 @@ func yesOrDash(v bool) string {
 }
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
-// is not loaded.
+// is not loaded or the lookup gave nothing usable.
 func (s *server) riskPanelFor(a netip.Addr) *riskPanel {
-	if !s.risk.status().Loaded || !s.public(a) {
+	if !s.public(a) {
 		return nil
 	}
-	rec, ok := s.riskOf(a)
-	p := &riskPanel{Lit: -1, Score: dash, Line: "None known"}
-	if ok {
-		p.Score, p.Of = strconv.Itoa(int(rec.Score)), true
+	rec, st := s.riskCheck(a)
+	if st == riskUnknown {
+		return nil
+	}
+	p := &riskPanel{Class: "l", Lit: 2, Score: "0", Line: "No risk found"}
+	if st == riskFound {
+		p.Score = strconv.Itoa(int(rec.Score))
 		switch rec.Level {
 		case "high":
 			p.Class, p.Lit, p.Line = "h", 0, "High risk"

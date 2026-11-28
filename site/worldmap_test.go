@@ -593,7 +593,7 @@ func TestMapSizes(t *testing.T) {
 			Domain: "example-network-domain.net", DomainHref: "https://example-network-domain.net/?utm_source=openipdata.org",
 			Prefix: "2001:db8:1234::/48", PrefixHref: "/prefix/2001:db8:1234::/48", Addr: "12,402,688"} // a long Network panel
 		v.API = s.apiPanelFor("/json", netip.MustParseAddr("203.0.113.9"))
-		v.Risk = &riskPanel{Class: "h", Lit: 0, Score: "100", Of: true, Line: "High risk", Rows: []kv{{K: "Tor", V: "Exit relay"}, {K: "Hosting", V: "Yes"}, {K: "Botnet", V: "Cobalt Strike"}, {K: "Private Relay", V: "Yes"}}} // the fullest Risk panel
+		v.Risk = &riskPanel{Class: "h", Lit: 0, Score: "100", Line: "High risk", Rows: []kv{{K: "Tor", V: "Exit relay"}, {K: "Hosting", V: "Yes"}, {K: "Botnet", V: "Cobalt Strike"}, {K: "Private Relay", V: "Yes"}}} // the fullest Risk panel
 		v.CSS = v.homeCSS()
 		page, err := render(s.tmpl, "home.html", v)
 		if err != nil {

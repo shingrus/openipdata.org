@@ -56,8 +56,8 @@ func TestRiskJSON(t *testing.T) {
 		{"203.0.113.11", []string{"hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
 		{"203.0.113.12", []string{"hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
 		{"203.0.113.18", []string{"hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
-		{"2001:db8::5", nil, ``}, // a network but no record
-		{"198.51.100.200", nil, ``},
+		{"2001:db8::5", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`}, // a network but no record
+		{"198.51.100.200", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`},
 	} {
 		w := get(s, "GET", "/json/"+c.ip)
 		if w.Code != 200 {
@@ -71,16 +71,8 @@ func TestRiskJSON(t *testing.T) {
 				i = j
 			}
 		}
-		if i < 0 && c.keys != nil {
-			t.Fatalf("%s: no prefix key in %v", c.ip, keys)
-		}
-		if i < 0 { // no network: no record either
-			for _, k := range keys {
-				if strings.Contains(k, "risk") || k == "hosting" || strings.HasPrefix(k, "tor") || k == "botnet" {
-					t.Errorf("%s: key %s", c.ip, k)
-				}
-			}
-			continue
+		if i < 0 { // no network: the risk keys still come last
+			i = len(keys) - len(c.keys) - 1
 		}
 		if got := keys[i+1:]; strings.Join(got, ",") != strings.Join(c.keys, ",") {
 			t.Errorf("%s: keys after prefix %v, want %v", c.ip, got, c.keys)
@@ -91,7 +83,7 @@ func TestRiskJSON(t *testing.T) {
 	}
 	// A list and a POST use the same lookup.
 	w := get(s, "GET", "/json/203.0.113.9,198.51.100.200")
-	if !strings.Contains(w.Body.String(), `"tor_exit":true`) || strings.Count(w.Body.String(), "risk_score") != 1 {
+	if !strings.Contains(w.Body.String(), `"tor_exit":true`) || strings.Count(w.Body.String(), "risk_score") != 2 {
 		t.Errorf("list: %s", w.Body.String())
 	}
 	// No risk file: no key.
@@ -130,16 +122,13 @@ func TestRiskPanel(t *testing.T) {
 		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Relay", "Yes", "—", "—")},
 		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "—")},
 		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "Yes")},
-		{"198.51.100.200", "", -1, `—</span>`, "None known", rows("—", "—", "—", "—")},
+		{"198.51.100.200", "l", 2, `0<i>/100</i>`, "No risk found", rows("—", "—", "—", "—")},
 	} {
 		for name, b := range map[string]string{
 			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
 			"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", c.ip).Body.String(),
 		} {
-			cls := "rk"
-			if c.class != "" {
-				cls += " " + c.class
-			}
+			cls := "rk " + c.class
 			want := `<section class="panel">
 <div class="head"><h2>Risk</h2></div>
 <div class="` + cls + `">
@@ -153,9 +142,6 @@ func TestRiskPanel(t *testing.T) {
 				if !strings.Contains(b, x) {
 					t.Errorf("%s %s lacks %s", name, c.ip, x)
 				}
-			}
-			if c.class == "" && strings.Contains(b, "/100") {
-				t.Errorf("%s %s: /100 with no record", name, c.ip)
 			}
 			// after the connection panel, before the API panel
 			if i, j := strings.Index(b, "<h2>Risk</h2>"), strings.Index(b, "<h2>API</h2>"); i < 0 || j < i {
@@ -242,7 +228,12 @@ func TestRiskFileSwap(t *testing.T) {
 		t.Error("the file that appeared is not used")
 	}
 	// A broken file keeps the open one.
-	if err := os.WriteFile(path, []byte("not a database"), 0o644); err != nil {
+	// (written beside it and renamed, as the puller does: writing into the open
+	// file would change the memory the reader maps)
+	if err := os.WriteFile(path+".tmp", []byte("not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(time.Hour)
@@ -258,5 +249,49 @@ func TestRiskRecordIgnoredWhenUnusable(t *testing.T) {
 		if r.valid() {
 			t.Errorf("%+v is valid", r)
 		}
+	}
+}
+
+// A file whose records do not decode into a usable risk record (here the geo
+// fixture, whose records have no score or level) gives no panel and no risk
+// keys: an unusable record is unknown, never "no risk".
+func TestRiskUnusableRecordIsUnknown(t *testing.T) {
+	s := fixtureServer(t)
+	s.useRisk("testdata/lookup-geo.mmdb")
+	if !s.risk.status().Loaded {
+		t.Fatal("fixture not loaded")
+	}
+	var found netip.Addr
+	for _, ip := range []string{"203.0.113.9", "203.0.113.5", "198.51.100.200"} {
+		a := netip.MustParseAddr(ip)
+		var rec riskRecord
+		if _, st := s.risk.find(a, &rec); st == lookupHit {
+			found = a
+			if _, rs := s.riskCheck(a); rs != riskUnknown {
+				t.Errorf("%s: state %d, want unknown", ip, rs)
+			}
+		}
+	}
+	if !found.IsValid() {
+		t.Fatal("no address with a record in the fixture")
+	}
+	if b := get(s, "GET", "/json/"+found.String()).Body.String(); strings.Contains(b, "risk") {
+		t.Errorf("risk keys: %s", b)
+	}
+	if b := get(s, "GET", "/?"+found.String()).Body.String(); strings.Contains(b, "<h2>Risk</h2>") {
+		t.Error("risk panel for an unusable record")
+	}
+}
+
+func TestRiskCheckStates(t *testing.T) {
+	s := riskServer(t)
+	if _, st := s.riskCheck(netip.MustParseAddr("203.0.113.9")); st != riskFound {
+		t.Errorf("record: %d", st)
+	}
+	if _, st := s.riskCheck(netip.MustParseAddr("198.51.100.200")); st != riskNone {
+		t.Errorf("miss: %d", st)
+	}
+	if _, st := fixtureServer(t).riskCheck(netip.MustParseAddr("203.0.113.9")); st != riskUnknown {
+		t.Errorf("no file: %d", st)
 	}
 }

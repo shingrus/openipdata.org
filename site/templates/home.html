@@ -11,9 +11,9 @@
 </section>
 {{end}}{{with .Risk}}<section class="panel">
 <div class="head"><h2>Risk</h2></div>
-<div class="rk{{with .Class}} {{.}}{{end}}">
+<div class="rk {{.Class}}">
 <span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span>
-<div><span class="num">{{.Score}}{{if .Of}}<i>/100</i>{{end}}</span><span class="lab">{{.Line}}</span></div>
+<div><span class="num">{{.Score}}<i>/100</i></span><span class="lab">{{.Line}}</span></div>
 </div>
 <dl>
 {{range .Rows}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>

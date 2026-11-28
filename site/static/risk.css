@@ -9,5 +9,5 @@
 .tl{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line-2);border-radius:14px;background:var(--bg)}
 .tl i{width:18px;height:18px;border-radius:50%;background:var(--line-2)}
 .tl i.on{background:var(--c)}
-.rk .num{font-size:56px;color:var(--c,var(--faint))}
+.rk .num{font-size:56px;color:var(--c)}
 .rk .lab{color:var(--text);font-weight:500}

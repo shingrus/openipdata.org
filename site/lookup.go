@@ -304,22 +304,45 @@ func (f *mmdbFile) fail(err error) {
 	}
 }
 
-// lookup decodes the record of a into v and returns the network that matched.
-// ok is false when there is no reader, no record or the record cannot be read.
-func (f *mmdbFile) lookup(a netip.Addr, v any) (prefix netip.Prefix, ok bool) {
+// lookupState says how a lookup ended.
+type lookupState int
+
+const (
+	lookupNoFile lookupState = iota // no file is open
+	lookupError                     // the reader or the decoder failed
+	lookupMiss                      // the file is open and has no record for the address
+	lookupHit                       // the record is decoded into v
+)
+
+// find decodes the record of a into v under one read lock and says how it
+// went; lookup and the risk lookup are built on it.
+func (f *mmdbFile) find(a netip.Addr, v any) (prefix netip.Prefix, st lookupState) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	if f.r == nil {
-		return netip.Prefix{}, false
+		return netip.Prefix{}, lookupNoFile
 	}
 	res := f.r.Lookup(a)
-	if res.Err() != nil || !res.Found() || res.Decode(v) != nil {
-		return netip.Prefix{}, false
+	if res.Err() != nil {
+		return netip.Prefix{}, lookupError
+	}
+	if !res.Found() {
+		return netip.Prefix{}, lookupMiss
+	}
+	if res.Decode(v) != nil {
+		return netip.Prefix{}, lookupError
 	}
 	if n, ok := v.(interface{ norm() }); ok {
 		n.norm()
 	}
-	return res.Prefix(), true
+	return res.Prefix(), lookupHit
+}
+
+// lookup decodes the record of a into v and returns the network that matched.
+// ok is false when there is no reader, no record or the record cannot be read.
+func (f *mmdbFile) lookup(a netip.Addr, v any) (prefix netip.Prefix, ok bool) {
+	p, st := f.find(a, v)
+	return p, st == lookupHit
 }
 
 // geoRecord is a record of the ip2geo MMDB in either layout: the GeoLite2-City
