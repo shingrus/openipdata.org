@@ -52,14 +52,14 @@ var pageBudgets = []pageBudget{
 	{"/asn-huge-net", 125700, 14100, 2440000, 41000 * time.Microsecond},                    // 114294, 12808, 1947549, 4481µs (name band and cells, no map, 2026-11-17; limits were 131800 raw, 17000 gz, 2530000 alloc; before 119843, 15460, 2092884)
 	{"/prefix/203.0.113.0/24", 15800, 5240, 130000, 2000 * time.Microsecond},               // 14395, 4767, 102611, 67µs (name band and cells, no map, 2026-11-17; limits were 17000 raw, 6000 gz, 150000 alloc; before 15685, 5546, 97560)
 	{"/prefix/198.18.0.0/24", 16200, 5320, 130000, 2000 * time.Microsecond},                // 14767, 4834, 106093, 71µs (name band and cells, no map, 2026-11-17; limits were 15500 raw, 5200 gz; before 13769, 4652, 86304; the Places table grew with the new cells)
-	{"/?203.0.113.5", 20700, 7100, 190000, 2000 * time.Microsecond},                        // 18801, 6489, 130668, 70µs (API head link removed 2026-11-20; 19099, 6550, 125837, 65µs before; lowered with the coarse land of the map)
+	{"/?203.0.113.5", 22850, 7100, 190000, 2000 * time.Microsecond},                        // Risk panel, owner-approved 2026-11-28: raw limit 20700 -> 22850 for 20770 (19589 before; gz 7046, 6756 before; alloc 158813, 138901 before); 18801, 6489, 130668, 70µs (API head link removed 2026-11-20; 19099, 6550, 125837, 65µs before; lowered with the coarse land of the map)
 	{"/top-asn-by-ip-address", 30200, 6200, 50000, 2000 * time.Microsecond},                // 27444, 5634, 35018, 2µs (organizations linked, 2026-11-17; raw limit was 27000)
 	{"/list-of-countries-by-ipv4-allocation", 14500, 4900, 30000, 2000 * time.Microsecond}, // 12884, 4377, 19946, 2µs
 	{"/as64500/prefixes.txt", 100, 100, 30000, 2000 * time.Microsecond},                    // 45, 60, 16020, 7µs
 	{"/asn-huge-net/prefixes.txt", 100, 70, 60000, 2000 * time.Microsecond},                // 13, 34, 35956, 24µs
 	{"/sitemap.xml", 1800, 420, 20000, 2000 * time.Microsecond},                            // 1635, 371, 8208, 1µs (the blog list and six posts, 2026-11-22; was 990/320 for 896, 288); 896, 288, 8233, 12µs (main pages with lastmod, 2026-11-21; was the index: 550, 250)
 	{"/sitemap-networks-1.xml", 38000, 2000, 80000, 2000 * time.Microsecond},               // 34295, 1812, 47277, 3µs
-	{"/llms.txt", 3600, 1420, 20000, 2000 * time.Microsecond},                              // 3078, 1190, 9392, 1µs; raised 2026-11-18 for the agent Quick start (owner); 3483, 1359 with the GeoLite2 page line, 2026-11-21
+	{"/llms.txt", 4050, 1590, 20000, 2000 * time.Microsecond},                              // the nine risk field names of /json, Risk data, owner-approved 2026-11-28: limits 3600/1420 -> 4050/1590 for 3686, 1441; 3078, 1190, 9392, 1µs; raised 2026-11-18 for the agent Quick start (owner); 3483, 1359 with the GeoLite2 page line, 2026-11-21
 	{"/status", 18800, 5920, 114000, 2000 * time.Microsecond},                              // 17170, 5412, 103938, 43µs (with a score history chart of 3 points, 2026-11-22; new line)
 	{"/robots.txt", 200, 150, 10000, 2000 * time.Microsecond},                              // 124, 107, 6319, 1µs
 }
@@ -68,8 +68,9 @@ func TestPageBudgets(t *testing.T) {
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	main, _ := asnServer(t)
-	pfx := prefixServer(t)   // the fixture with prefix pages; documentation addresses count as public there
-	hist := historyServer(t) // /status with a score history
+	pfx := prefixServer(t)                   // the fixture with prefix pages; documentation addresses count as public there
+	pfx.useRisk("testdata/lookup-risk.mmdb") // /?203.0.113.5 carries the Risk panel (hosting, low)
+	hist := historyServer(t)                 // /status with a score history
 	const runs = 40
 	for _, c := range pageBudgets {
 		s := main

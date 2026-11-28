@@ -259,6 +259,7 @@ func TestScriptTextRejectsEmpty(t *testing.T) {
 // (19849 and 17967, 7212 and 6314 gzipped, before).
 func TestVisitorPageSize(t *testing.T) {
 	s := fillServer(t, u4, u6)
+	s.useRisk("testdata/lookup-risk.mmdb") // the Risk panel is on the page
 	for _, c := range []struct {
 		addr     string
 		max, gzm int

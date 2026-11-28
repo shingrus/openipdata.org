@@ -1,0 +1,262 @@
+package main
+
+import (
+	"encoding/json"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+// riskServer is the lookup fixture with the risk fixture (testdata/lookup-risk.mmdb):
+// 203.0.113.0/24 is hosting, .9 a Tor exit, .10 a botnet server (Cobalt Strike), .12 a
+// Tor relay that is no exit, .16 to .23 Private Relay; 2001:db8::5 and 198.51.100.200 have no record.
+func riskServer(t *testing.T) *server {
+	t.Helper()
+	s := fixtureServer(t)
+	s.useRisk("testdata/lookup-risk.mmdb")
+	if !s.risk.status().Loaded {
+		t.Fatal("risk fixture not loaded")
+	}
+	return s
+}
+
+// jsonKeys returns the keys of the top-level object in order.
+func jsonKeys(t *testing.T, body string) []string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	if _, err := dec.Token(); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k.(string))
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return keys
+}
+
+func TestRiskJSON(t *testing.T) {
+	s := riskServer(t)
+	for _, c := range []struct {
+		ip   string
+		keys []string
+		want string
+	}{
+		{"203.0.113.9", []string{"hosting", "tor", "tor_exit", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":75,"risk_level":"high","risk_reasons":["tor","hosting"]`},
+		{"203.0.113.10", []string{"hosting", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}, `"botnet_family":"Cobalt Strike","risk_score":100,"risk_level":"high","risk_reasons":["botnet","hosting"]`},
+		{"203.0.113.11", []string{"hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
+		{"203.0.113.12", []string{"hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
+		{"203.0.113.18", []string{"hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
+		{"2001:db8::5", nil, ``}, // a network but no record
+		{"198.51.100.200", nil, ``},
+	} {
+		w := get(s, "GET", "/json/"+c.ip)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", c.ip, w.Code)
+		}
+		keys := jsonKeys(t, w.Body.String())
+		// the risk keys come right after prefix, in this order
+		i := -1
+		for j, k := range keys {
+			if k == "prefix" {
+				i = j
+			}
+		}
+		if i < 0 && c.keys != nil {
+			t.Fatalf("%s: no prefix key in %v", c.ip, keys)
+		}
+		if i < 0 { // no network: no record either
+			for _, k := range keys {
+				if strings.Contains(k, "risk") || k == "hosting" || strings.HasPrefix(k, "tor") || k == "botnet" {
+					t.Errorf("%s: key %s", c.ip, k)
+				}
+			}
+			continue
+		}
+		if got := keys[i+1:]; strings.Join(got, ",") != strings.Join(c.keys, ",") {
+			t.Errorf("%s: keys after prefix %v, want %v", c.ip, got, c.keys)
+		}
+		if c.want != "" && !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%s: %s lacks %s", c.ip, w.Body.String(), c.want)
+		}
+	}
+	// A list and a POST use the same lookup.
+	w := get(s, "GET", "/json/203.0.113.9,198.51.100.200")
+	if !strings.Contains(w.Body.String(), `"tor_exit":true`) || strings.Count(w.Body.String(), "risk_score") != 1 {
+		t.Errorf("list: %s", w.Body.String())
+	}
+	// No risk file: no key.
+	nf := fixtureServer(t)
+	if b := get(nf, "GET", "/json/203.0.113.9").Body.String(); strings.Contains(b, "risk") || strings.Contains(b, "hosting") || strings.Contains(b, "tor") {
+		t.Errorf("no file: %s", b)
+	}
+	// The key names are in the order of the struct, which llms.txt lists.
+	want := "hosting,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-9:], ","); got != want {
+		t.Errorf("fields %s", got)
+	}
+}
+
+func TestRiskPanel(t *testing.T) {
+	s := riskServer(t)
+	lamps := func(on int) string {
+		l := []string{"<i></i>", "<i></i>", "<i></i>"}
+		if on >= 0 {
+			l[on] = `<i class="on"></i>`
+		}
+		return `<span class="tl" aria-hidden="true">` + strings.Join(l, "") + `</span>`
+	}
+	rows := func(tor, hosting, botnet, relay string) string {
+		return "<dl>\n<div><dt>Tor</dt><dd>" + tor + "</dd></div>\n<div><dt>Hosting</dt><dd>" + hosting + "</dd></div>\n<div><dt>Botnet</dt><dd>" + botnet + "</dd></div>\n<div><dt>Private Relay</dt><dd>" + relay + "</dd></div>\n</dl>"
+	}
+	for _, c := range []struct {
+		ip, class string
+		on        int
+		score     string
+		line      string
+		rows      string
+	}{
+		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Exit relay", "Yes", "—", "—")},
+		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("—", "Yes", "Cobalt Strike", "—")},
+		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Relay", "Yes", "—", "—")},
+		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "—")},
+		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("—", "Yes", "—", "Yes")},
+		{"198.51.100.200", "", -1, `—</span>`, "None known", rows("—", "—", "—", "—")},
+	} {
+		for name, b := range map[string]string{
+			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
+			"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", c.ip).Body.String(),
+		} {
+			cls := "rk"
+			if c.class != "" {
+				cls += " " + c.class
+			}
+			want := `<section class="panel">
+<div class="head"><h2>Risk</h2></div>
+<div class="` + cls + `">
+` + lamps(c.on) + `
+<div><span class="num">` + c.score
+			if !strings.Contains(b, want) {
+				t.Errorf("%s %s: no panel head with %q", name, c.ip, c.score)
+				continue
+			}
+			for _, x := range []string{`<span class="lab">` + c.line + `</span>`, c.rows} {
+				if !strings.Contains(b, x) {
+					t.Errorf("%s %s lacks %s", name, c.ip, x)
+				}
+			}
+			if c.class == "" && strings.Contains(b, "/100") {
+				t.Errorf("%s %s: /100 with no record", name, c.ip)
+			}
+			// after the connection panel, before the API panel
+			if i, j := strings.Index(b, "<h2>Risk</h2>"), strings.Index(b, "<h2>API</h2>"); i < 0 || j < i {
+				t.Errorf("%s %s: panel order", name, c.ip)
+			}
+			if !strings.Contains(b[:strings.Index(b, "<h2>Risk</h2>")], "<dl>") {
+				t.Errorf("%s %s: Risk before the connection panel", name, c.ip)
+			}
+		}
+	}
+}
+
+func TestRiskPanelAfterNetworkPanel(t *testing.T) {
+	s, _ := asnServer(t)
+	s.public = func(a netip.Addr) bool { return !a.IsLoopback() && !a.IsPrivate() }
+	s.useRisk("testdata/lookup-risk.mmdb")
+	b := get(s, "GET", "/?203.0.113.9").Body.String()
+	n, r, a := strings.Index(b, "<h2>Network</h2>"), strings.Index(b, "<h2>Risk</h2>"), strings.Index(b, "<h2>API</h2>")
+	if n < 0 || r < n || a < r {
+		t.Errorf("order: network %d, risk %d, api %d", n, r, a)
+	}
+}
+
+func TestNoRiskPanel(t *testing.T) {
+	// No risk file: no panel and no style.
+	nf := fixtureServer(t)
+	for name, b := range map[string]string{
+		"lookup":  get(nf, "GET", "/?203.0.113.9").Body.String(),
+		"visitor": fromPeer(nf, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9").Body.String(),
+	} {
+		if strings.Contains(b, "<h2>Risk</h2>") || strings.Contains(b, ".tl{") {
+			t.Errorf("no file, %s: risk panel or style", name)
+		}
+	}
+	// A missing file is not an error: the same.
+	mf := fixtureServer(t)
+	mf.useRisk("testdata/none.mmdb")
+	if b := get(mf, "GET", "/?203.0.113.9").Body.String(); strings.Contains(b, "<h2>Risk</h2>") {
+		t.Error("missing file: risk panel")
+	}
+	s := riskServer(t)
+	for name, b := range map[string]string{
+		"non-public":  get(s, "GET", "/?10.0.0.1").Body.String(),
+		"bad query":   get(s, "GET", "/?1.2.3").Body.String(),
+		"bulk":        post(s, "/bulk-ip-lookup", "ips=203.0.113.9+203.0.113.10").Body.String(),
+		"download":    get(s, "GET", "/download").Body.String(),
+		"status":      get(s, "GET", "/status").Body.String(),
+		"asn page":    get(s, "GET", "/as64500").Body.String(),
+		"prefix page": get(s, "GET", "/prefix/203.0.113.0/24").Body.String(),
+	} {
+		if strings.Contains(b, "<h2>Risk</h2>") {
+			t.Errorf("%s: has the Risk panel", name)
+		}
+	}
+	// Not on a shared report.
+	rs, m := shareServer(t)
+	rs.useRisk("testdata/lookup-risk.mmdb")
+	_ = m
+	id := share(t, rs, "203.0.113.9", "")
+	if b := get(rs, "GET", "/report/"+id).Body.String(); strings.Contains(b, "<h2>Risk</h2>") || strings.Contains(b, ".tl{") {
+		t.Error("report has the Risk panel")
+	}
+}
+
+func TestRiskStatusPanel(t *testing.T) {
+	s := riskServer(t)
+	b := get(s, "GET", "/status").Body.String()
+	if !strings.Contains(b, "<h2>lookup-risk.mmdb</h2>") {
+		t.Errorf("status has no risk file panel")
+	}
+}
+
+func TestRiskFileSwap(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/ip2risk.mmdb"
+	s := fixtureServer(t)
+	s.useRisk(path)
+	if s.risk.status().Loaded || strings.Contains(get(s, "GET", "/?203.0.113.9").Body.String(), "<h2>Risk</h2>") {
+		t.Fatal("loaded without a file")
+	}
+	copyFile(t, "testdata/lookup-risk.mmdb", path)
+	s.check()
+	if !strings.Contains(get(s, "GET", "/?203.0.113.9").Body.String(), "<h2>Risk</h2>") {
+		t.Error("the file that appeared is not used")
+	}
+	// A broken file keeps the open one.
+	if err := os.WriteFile(path, []byte("not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(time.Hour)
+	os.Chtimes(path, future, future)
+	s.check()
+	if !strings.Contains(get(s, "GET", "/?203.0.113.9").Body.String(), "<h2>Risk</h2>") {
+		t.Error("a broken file removed the data")
+	}
+}
+
+func TestRiskRecordIgnoredWhenUnusable(t *testing.T) {
+	for _, r := range []riskRecord{{}, {Score: 0, Level: "low"}, {Score: 101, Level: "high"}, {Score: 50, Level: "bad"}} {
+		if r.valid() {
+			t.Errorf("%+v is valid", r)
+		}
+	}
+}

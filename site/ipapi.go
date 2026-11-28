@@ -35,6 +35,17 @@ type ipJSON struct {
 	ASName        string   `json:"as_name,omitempty"`
 	Org           string   `json:"org,omitempty"`
 	Prefix        string   `json:"prefix,omitempty"`
+	// The risk file (ip2risk.mmdb); each key only when true or known, none for an
+	// address with no record or without the file.
+	Hosting      bool     `json:"hosting,omitempty"`
+	Tor          bool     `json:"tor,omitempty"`
+	TorExit      bool     `json:"tor_exit,omitempty"`
+	Relay        bool     `json:"relay,omitempty"`
+	Botnet       bool     `json:"botnet,omitempty"`
+	BotnetFamily string   `json:"botnet_family,omitempty"`
+	RiskScore    uint16   `json:"risk_score,omitempty"`
+	RiskLevel    string   `json:"risk_level,omitempty"`
+	RiskReasons  []string `json:"risk_reasons,omitempty"`
 }
 
 // ipJSONFields are the JSON field names of ipJSON in struct order (for llms.txt),
@@ -56,6 +67,10 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	g, n, info := s.addrData(a)
 	out := ipJSON{IP: a.String(), ContinentCode: g.Continent.Code, ContinentName: g.Continent.Names.EN, TimeZone: g.Location.TimeZone, CountryCode: g.CountryCode, CountryName: g.CountryName, CityName: g.CityName,
 		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix}
+	if r, ok := s.riskOf(a); ok {
+		out.Hosting, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Tor, r.TorExit, r.Relay, r.Botnet
+		out.BotnetFamily, out.RiskScore, out.RiskLevel, out.RiskReasons = r.BotnetFamily, r.Score, r.Level, r.Reasons
+	}
 	if g.newLayout && g.CountryCode != "" {
 		eu := g.Country.EU
 		out.InEU = &eu

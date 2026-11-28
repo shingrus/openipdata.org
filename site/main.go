@@ -8,6 +8,10 @@
 //	          /var/lib/openipdata-site/data/openipdata-org-ip2geo.mmdb)
 //	ASN_MMDB  path of the ip2asn MMDB: network, AS number and announced prefix
 //	          (default /var/lib/openipdata-site/data/openipdata-org-ip2asn.mmdb)
+//	RISK_MMDB  path of the ip2risk MMDB: Tor, hosting, Private Relay and botnet
+//	          flags, a score and the reasons (default
+//	          /var/lib/openipdata-site/data/ip2risk.mmdb); without it there is no
+//	          Risk panel and no risk fields in the JSON
 //	ASN_SQLITE  path of the SQLite file with the ASN data, published by the
 //	          worker as asn-openipdata.sqlite3 (default
 //	          /var/lib/openipdata-site/data/asn-openipdata.sqlite3)
@@ -36,7 +40,7 @@
 //	          sitemaps (default https://openipdata.org; an absolute https URL
 //	          without path).
 //
-// Both MMDBs are opened again when their file changes; a missing file only
+// The MMDBs are opened again when their file changes; a missing file only
 // means unknown values on the page. The ASN SQLite file is loaded again when
 // it changes; without it the ASN pages answer 503 and the rest works.
 // Addresses are never logged.
@@ -97,6 +101,7 @@ type server struct {
 	deltas atomic.Pointer[deltaCache] // the Accuracy change marks of the loaded stamp and history (cardMarks)
 
 	geo, asn    *mmdbFile // kept open for lookups
+	risk        *mmdbFile // the risk MMDB; no path or no file = no risk data
 	asnf        *asnFile  // the ASN data (SQLite), loaded into memory; nothing loaded until useASN
 	realIP      string    // header that holds the visitor address, or ""
 	familyHosts []string  // host names of V4_URL and V6_URL: /ip answers command-line clients there with JSON
@@ -226,7 +231,7 @@ func newServer(geoPath, asnPath, realIP string) (*server, error) {
 	s := &server{
 		world: w, placeLimit: placeRecords,
 		tmpl: tmpl, csp: csp(), fonts: map[string][]byte{},
-		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, asnf: &asnFile{},
+		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, risk: &mmdbFile{}, asnf: &asnFile{},
 		realIP: realIP, public: isPublic, share: true, origin: defaultOrigin,
 		started: time.Now(), now: time.Now,
 	}
@@ -256,7 +261,14 @@ func (s *server) useASN(path string) {
 	s.asnf.reload()
 }
 
-// check opens the two MMDBs again when their files changed and takes the
+// useRisk sets the risk MMDB and opens it. A missing or unreadable file is not
+// fatal: there is then no risk data until check finds a readable file.
+func (s *server) useRisk(path string) {
+	s.risk.path = path
+	s.risk.reload()
+}
+
+// check opens the MMDBs again when their files changed and takes the
 // scores from the new ip2geo file. A failed reload keeps what is in use (the
 // readers and the scores) and logs one line per distinct error.
 func (s *server) check() {
@@ -265,6 +277,7 @@ func (s *server) check() {
 		s.scores.Store(&sc)
 	}
 	s.asn.reload()
+	s.risk.reload()
 	s.asnf.reload()
 }
 
@@ -479,6 +492,11 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 			v.Net = s.netPanelFor(r.Context(), na)
 		}
 	}
+	if p.Msg == "" && (q.kind == "lookup" || q.kind == "visitor") {
+		if na, ok := netAddr(q, r, s.realIP); ok {
+			v.Risk = s.riskPanelFor(na)
+		}
+	}
 	if p.Msg == "" {
 		switch q.kind {
 		case "lookup":
@@ -608,6 +626,13 @@ func main() {
 	if info, err := os.Stat(asnDB); err == nil && info.IsDir() {
 		fatal("ASN_MMDB", errors.New("is a directory"))
 	}
+	riskDB := os.Getenv("RISK_MMDB")
+	if riskDB == "" {
+		riskDB = "/var/lib/openipdata-site/data/ip2risk.mmdb"
+	}
+	if info, err := os.Stat(riskDB); err == nil && info.IsDir() {
+		fatal("RISK_MMDB", errors.New("is a directory"))
+	}
 	asnSQLite := os.Getenv("ASN_SQLITE")
 	if asnSQLite == "" {
 		asnSQLite = "/var/lib/openipdata-site/data/asn-openipdata.sqlite3"
@@ -690,6 +715,7 @@ func main() {
 	s.useURLs(urls["V4_URL"], urls["V6_URL"])
 	s.useBeacon(zone, redisAddr)
 	s.useASN(asnSQLite)
+	s.useRisk(riskDB)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.watch(ctx)
@@ -707,7 +733,7 @@ func main() {
 	if err != nil {
 		fatal("LISTEN", err)
 	}
-	log.Printf("openipdata-site %s listening on %s, geo %s, asn %s, asn data %s, real ip header %q", version, listen, mmdb, asnDB, asnSQLite, realIP)
+	log.Printf("openipdata-site %s listening on %s, geo %s, asn %s, risk %s, asn data %s, real ip header %q", version, listen, mmdb, asnDB, riskDB, asnSQLite, realIP)
 	done := make(chan struct{})
 	go func() {
 		<-ctx.Done()

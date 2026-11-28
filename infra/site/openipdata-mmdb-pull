@@ -5,8 +5,19 @@
 # from the saved one (<name>.key): the asset digest when GitHub gives one, else updated_at|size.
 # Pings: HC_PING_MMDB on success, HC_PING_MMDB/fail on failure (the URL is never printed).
 #
-# Overrides for tests only (a real run needs none): API_URL, DATA_DIR.
+# Risk file (optional step, runs after the release part): ip2risk.mmdb is NOT on the release. When R2_SITE is set in the env file (the
+# worker's R2 URL form, https://<key-id>:<secret>@<account-id>.r2.cloudflarestorage.com/<bucket>, a read-only token) the file is pulled
+# from the private bucket at internal/risk/ip2risk.mmdb with a conditional, SigV4-signed GET (ETag in ip2risk.mmdb.etag). R2_SITE is a
+# secret in the shared env file (unset from the environment at the top of the script, so no child gets it). It never
+# reaches a command line, a log line or another file: curl reads it from a config on stdin. Unset or empty = the step is skipped
+# silently. Any failure of the step pings /fail but never stops the release part from being saved.
+#
+# Overrides for tests only (a real run needs none): API_URL, DATA_DIR, R2_ENDPOINT_OVERRIDE (http://127.0.0.1:<port>, replaces the R2 host).
 set -euo pipefail
+
+# Taken out of the environment at once, so no child process (curl, jq) ever gets it; a plain shell variable is not exported.
+risk_url="${R2_SITE:-}"
+unset R2_SITE
 
 GITHUB_REPO="${GITHUB_REPO:-shingrus/openipdata.org}"
 API_URL="${API_URL:-https://api.github.com/repos/$GITHUB_REPO/releases/tags/latest}"
@@ -33,9 +44,102 @@ sha256_of() {
     fi
 }
 
+risk_cleanup() {
+    rm -f "$DATA_DIR/ip2risk.mmdb.tmp" "$DATA_DIR/ip2risk.mmdb.etag.tmp" "$DATA_DIR/.ip2risk.hdr" 2>/dev/null || true
+}
+
+# Returns 0 (done, nothing to do, or skipped) or 1 (failed); runs in a subshell with errexit (see the call below).
+pull_risk() {
+    local raw="$risk_url" key_id secret account bucket endpoint code failed=0
+    risk_url=""
+    raw="${raw//[[:space:]]/}"
+    [[ -n "$raw" ]] || return 0
+    risk_cleanup
+    if [[ "$raw" =~ ^https://([A-Za-z0-9._~+=-]+):([A-Za-z0-9._~+/=-]+)@([A-Za-z0-9.-]+)\.r2\.cloudflarestorage\.com/([A-Za-z0-9._-]+)/?$ ]]; then
+        key_id="${BASH_REMATCH[1]}"
+        secret="${BASH_REMATCH[2]}"
+        account="${BASH_REMATCH[3]}"
+        bucket="${BASH_REMATCH[4]}"
+    else
+        log "error: R2_SITE is invalid"
+        return 1
+    fi
+    raw=""
+    endpoint="https://$account.r2.cloudflarestorage.com"
+    if [[ -n "${R2_ENDPOINT_OVERRIDE:-}" ]]; then
+        if [[ "$R2_ENDPOINT_OVERRIDE" =~ ^http://127\.0\.0\.1:[0-9]+$ ]]; then
+            endpoint="$R2_ENDPOINT_OVERRIDE"
+        else
+            log "error: R2_ENDPOINT_OVERRIDE is invalid"
+            return 1
+        fi
+    fi
+    local file="$DATA_DIR/ip2risk.mmdb" hdr_r="$DATA_DIR/.ip2risk.hdr" etag_r="$DATA_DIR/ip2risk.mmdb.etag"
+    local url="$endpoint/$bucket/internal/risk/ip2risk.mmdb"
+    local cond=() saved=""
+    if [[ -s "$file" && -s "$etag_r" ]]; then
+        read -r saved <"$etag_r" || true
+        [[ -n "$saved" ]] && cond=(-H "If-None-Match: $saved")
+    fi
+    # The credentials go to curl on stdin (a config), never into argv.
+    code="$(printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:auto:s3"\n' "$key_id" "$secret" |
+        curl -sS -K - --connect-timeout 10 -m 120 --retry 2 ${cond[@]+"${cond[@]}"} -D "$hdr_r" -o "$file.tmp" -w '%{http_code}' "$url" 2>/dev/null || true)"
+    key_id=""
+    secret=""
+    case "$code" in
+        304)
+            ;;
+        200)
+            local new_etag want
+            # --retry makes -D append the headers of every attempt: the last ones are the answer that was kept.
+            new_etag="$(tr -d '\r' <"$hdr_r" | awk 'tolower($1)=="etag:"{sub(/^[^:]*:[ \t]*/,""); sub(/[ \t]+$/,""); v=$0} END{print v}')"
+            want="$(tr -d '\r' <"$hdr_r" | awk 'tolower($1)=="x-amz-meta-sha256:"{sub(/^[^:]*:[ \t]*/,""); sub(/[ \t]+$/,""); v=$0} END{print v}')"
+            if [[ ! "$want" =~ ^[0-9a-f]{64}$ ]]; then
+                log "error: risk file has no valid sha256 in its metadata; keeping the old file"
+                failed=1
+            elif [[ ! -s "$file.tmp" ]]; then
+                log "error: risk file is empty; keeping the old file"
+                failed=1
+            elif [[ "$(sha256_of "$file.tmp")" != "$want" ]]; then
+                log "error: risk file does not match its sha256; keeping the old file"
+                failed=1
+            elif ! LC_ALL=C grep -q -a -F $'\xab\xcd\xef''MaxMind.com' "$file.tmp"; then
+                log "error: risk file is not an MMDB; keeping the old file"
+                failed=1
+            else
+                chmod 0644 "$file.tmp"
+                mv -f "$file.tmp" "$file"
+                if [[ -n "$new_etag" ]]; then
+                    printf '%s\n' "$new_etag" >"$etag_r.tmp"
+                    mv -f "$etag_r.tmp" "$etag_r"
+                else
+                    rm -f "$etag_r"
+                fi
+                log "updated ip2risk.mmdb"
+            fi
+            ;;
+        404)
+            if [[ -e "$file" ]]; then
+                log "error: risk file is gone from the bucket (HTTP 404); keeping the old file"
+                failed=1
+            else
+                log "risk file: not uploaded yet"
+            fi
+            ;;
+        *)
+            log "error: risk file download failed (HTTP ${code:-none})"
+            failed=1
+            ;;
+    esac
+    risk_cleanup
+    return "$failed"
+}
+
+lock_held=0
 handled=0
 on_exit() {
     local rc=$?
+    ((lock_held == 1)) && risk_cleanup
     if ((rc != 0 && handled == 0)); then
         log "error: unexpected failure (exit $rc)"
         ping_hc /fail
@@ -49,6 +153,7 @@ if ! flock -n 9; then
     handled=1
     exit 0
 fi
+lock_held=1
 
 # Conditional call: the saved ETag and body are used when both exist (If-None-Match, 304 = unchanged).
 # They are replaced only after the whole run succeeded, so a failed run retries in full.
@@ -143,6 +248,17 @@ for name in "${ASSETS[@]}"; do
     log "updated $name"
 done
 
+# The risk file (after the release part, so a slow R2 cannot starve it). Errexit is ignored inside `if` and `||`, so the step runs in a
+# subshell with set -e: any command that fails stops the step and counts as one risk failure; the release part is not affected.
+set +e
+(
+    set -e
+    pull_risk
+)
+risk_rc=$?
+set -e
+risk_cleanup
+
 handled=1
 if ((failures > 0)); then
     ping_hc /fail
@@ -153,5 +269,9 @@ if [[ "$code" == "200" && -n "$new_etag" ]]; then
     printf '%s\n' "$new_etag" >"$etag_file.tmp"
     mv -f "$json_file.tmp" "$json_file"
     mv -f "$etag_file.tmp" "$etag_file"
+fi
+if ((risk_rc != 0)); then
+    ping_hc /fail
+    exit 1
 fi
 ping_hc

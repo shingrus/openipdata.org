@@ -292,7 +292,7 @@ func TestGoExampleImports(t *testing.T) {
 }
 
 func TestIPJSONFieldsMatchStruct(t *testing.T) {
-	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix"}
+	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "hosting", "tor", "tor_exit", "relay", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}
 	if strings.Join(ipJSONFields, ",") != strings.Join(want, ",") {
 		t.Errorf("fields %v", ipJSONFields)
 	}

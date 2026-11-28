@@ -88,7 +88,7 @@ func TestStatusNothingLoaded(t *testing.T) {
 	s.useASN(filepath.Join(dir, "x.sqlite3"))
 	w := get(s, "GET", "/status")
 	body := w.Body.String()
-	if w.Code != 200 || strings.Count(body, `<dd class="none">not loaded</dd>`) != 3 {
+	if w.Code != 200 || strings.Count(body, `<dd class="none">not loaded</dd>`) != 4 {
 		t.Fatalf("code %d, body %s", w.Code, body)
 	}
 	if strings.Contains(body, dir) || !strings.Contains(body, "<h2>g.mmdb</h2>") || !strings.Contains(body, `<dt>Devices</dt><dd class="none">—</dd>`) {

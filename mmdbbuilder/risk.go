@@ -203,6 +203,10 @@ func publicPrefix(p netip.Prefix) bool {
 	return true
 }
 
+// riskPublic decides whether a row's prefix is kept; a test replaces it to build a fixture
+// from documentation addresses.
+var riskPublic = publicPrefix
+
 // botnetFamily returns the trimmed family when it is 1 to 48 bytes of ASCII letters,
 // digits, space and . _ - + ( ), else "".
 func botnetFamily(v string) string {
@@ -233,7 +237,7 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 		value = strings.ToLower(value)
 	}
 	p, err := netip.ParsePrefix(strings.TrimSpace(prefixText))
-	if err != nil || p.Addr().Is4In6() || p.Masked() != p || !publicPrefix(p) {
+	if err != nil || p.Addr().Is4In6() || p.Masked() != p || !riskPublic(p) {
 		return riskRow{}, false
 	}
 	bits, is4 := p.Bits(), p.Addr().Is4()

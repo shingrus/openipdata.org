@@ -91,7 +91,8 @@ func (s *server) statusFacts() []fact {
 
 	facts = append(facts,
 		fact{Title: baseName(s.geo.path, "ip2geo MMDB"), Rows: fileRows(s.geo.status(), now)},
-		fact{Title: baseName(s.asn.path, "ip2asn MMDB"), Rows: fileRows(s.asn.status(), now)})
+		fact{Title: baseName(s.asn.path, "ip2asn MMDB"), Rows: fileRows(s.asn.status(), now)},
+		fact{Title: baseName(s.risk.path, "ip2risk MMDB"), Rows: fileRows(s.risk.status(), now)})
 	st, d := s.asnf.status()
 	rows := fileRows(st, now)
 	if d != nil {

@@ -1,0 +1,13 @@
+/* The Risk panel (home and lookup pages): the traffic light and the score; the rows are dl (rows.css), the score is .num and its line .lab (acc.css). */
+:root{--red:#e5484d}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--red:#d1242f}}
+:root[data-theme="light"]{--red:#d1242f}
+.rk{display:flex;align-items:center;gap:20px;padding:20px;border-bottom:1px solid var(--line)}
+.rk.h{--c:var(--red)}
+.rk.m{--c:var(--accent)}
+.rk.l{--c:#1d9e75} /* the gain green of acc.css (.up) */
+.tl{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line-2);border-radius:14px;background:var(--bg)}
+.tl i{width:18px;height:18px;border-radius:50%;background:var(--line-2)}
+.tl i.on{background:var(--c)}
+.rk .num{font-size:56px;color:var(--c,var(--faint))}
+.rk .lab{color:var(--text);font-weight:500}

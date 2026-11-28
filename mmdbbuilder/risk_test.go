@@ -401,3 +401,32 @@ func TestRiskNonPublicList(t *testing.T) {
 		}
 	}
 }
+
+// TestWriteSiteRiskFixture writes site/testdata/lookup-risk.mmdb. It does nothing unless
+// RISK_FIXTURE names the output path (see site/README.md). Documentation addresses are not
+// public, so the check is switched off for it.
+func TestWriteSiteRiskFixture(t *testing.T) {
+	out := os.Getenv("RISK_FIXTURE")
+	if out == "" {
+		t.Skip("RISK_FIXTURE not set")
+	}
+	old := riskPublic
+	riskPublic = func(netip.Prefix) bool { return true }
+	defer func() { riskPublic = old }()
+	dir := t.TempDir()
+	in := writeRiskCSV(t, dir, "in.csv.gz", []string{
+		"prefix,kind,value",
+		"203.0.113.0/24,network,hosting",
+		"203.0.113.9/32,tor,exit",
+		"203.0.113.10/32,botnet,Cobalt Strike",
+		"203.0.113.12/32,tor,",
+		"203.0.113.16/29,relay,",
+	})
+	abs, err := filepath.Abs(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildRisk(in, abs); err != nil {
+		t.Fatal(err)
+	}
+}

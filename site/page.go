@@ -55,6 +55,9 @@ var rowsSrc string
 //go:embed static/pf.css
 var pfSrc string
 
+//go:embed static/risk.css
+var riskSrc string
+
 var (
 	styleCSS   = cssText(styleSrc)
 	liveCSS    = cssText(liveSrc)
@@ -68,6 +71,7 @@ var (
 	placeCSS   = cssText(placeSrc)
 	rowsCSS    = cssText(rowsSrc)
 	pfCSS      = cssText(pfSrc)
+	riskCSS    = cssText(riskSrc)
 )
 
 // homeCSS is the style of a home or lookup page: only the parts this view
@@ -91,6 +95,9 @@ func (v *view) homeCSS() template.CSS {
 	css += accCSS
 	if v.Net != nil || v.Home {
 		css += netCSS // .cells: the Network panel and the Database panel
+	}
+	if v.Risk != nil {
+		css += riskCSS
 	}
 	if v.API != nil {
 		css += apiCSS
@@ -214,8 +221,9 @@ type view struct {
 	Latest      *blogPost // the newest blog post: the last line of the Database panel; nil = none
 	Rebuilt     string    // age of the loaded geo database ("5 hours ago") or a dash: the Database panel
 	Panel       *panel
-	Net         *netPanel // the Network panel (visitor and lookup pages with the network in the ASN data)
-	API         *apiPanel // the API panel below the Network panel; nil = none
+	Net         *netPanel  // the Network panel (visitor and lookup pages with the network in the ASN data)
+	Risk        *riskPanel // the Risk panel, after the Network panel; nil = none
+	API         *apiPanel  // the API panel below the Network panel; nil = none
 }
 
 // fmtPct returns the number with one decimal, or false when v is missing,
