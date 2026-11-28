@@ -112,6 +112,7 @@ type Pipeline struct {
 	minSiteRows      int
 	minSiteLayerRows int
 	geoURL           string
+	airURL           string
 	dlClient         *http.Client
 }
 
