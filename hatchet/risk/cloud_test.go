@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -259,9 +260,9 @@ func TestAzureRegionOrder(t *testing.T) {
 }
 
 func TestReadCloudBudgetAndInterval(t *testing.T) {
-	hits := 0
+	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits++
+		hits.Add(1)
 		if r.URL.Path == "/slow" {
 			select {
 			case <-time.After(3 * time.Second):
@@ -288,12 +289,12 @@ func TestReadCloudBudgetAndInterval(t *testing.T) {
 	if res, err = p.readCloud(context.Background()); err != nil || res.ByID["cloudflare"] != 5 {
 		t.Fatalf("%v %v", res, err)
 	}
-	before := hits
-	if res, err = p.readCloud(context.Background()); err != nil || res.ByID["cloudflare"] != 5 || hits != before {
-		t.Errorf("fresh copy fetched again: hits %d -> %d", before, hits)
+	before := hits.Load()
+	if res, err = p.readCloud(context.Background()); err != nil || res.ByID["cloudflare"] != 5 || hits.Load() != before {
+		t.Errorf("fresh copy fetched again: hits %d -> %d", before, hits.Load())
 	}
 	now = now.Add(13 * time.Hour)
-	if _, err = p.readCloud(context.Background()); err != nil || hits == before {
+	if _, err = p.readCloud(context.Background()); err != nil || hits.Load() == before {
 		t.Errorf("stale copy not fetched: %v", err)
 	}
 }

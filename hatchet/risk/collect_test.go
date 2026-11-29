@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,21 +200,21 @@ func TestCollect(t *testing.T) {
 		insertASN(t, conn, 100+n, fmt.Sprintf(`{"metadata":{"category":%q},"prefixes":{"ipv4":[%s]}}`, cat, b.String()), "now()")
 	}
 
-	relayBody := ""
+	var relayBody atomic.Value
 	{
 		var b strings.Builder
 		for i := 0; i < minRelayRows; i++ {
 			fmt.Fprintf(&b, "%d.%d.%d.0/24,US,US-CA,Los Angeles,\n", 60+i/65536, (i/256)%256, i%256)
 		}
-		relayBody = b.String()
+		relayBody.Store(b.String())
 	}
-	fail := false
+	var fail atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fail {
+		if fail.Load() {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
-		w.Write([]byte(relayBody))
+		w.Write([]byte(relayBody.Load().(string)))
 	}))
 	defer srv.Close()
 
@@ -237,7 +238,7 @@ func TestCollect(t *testing.T) {
 	}
 
 	// the relay server fails: the saved copy stands in while it is young, then the flag is skipped
-	fail = true
+	fail.Store(true)
 	if out, err = p.Collect(ctx); err != nil || out.RelayStatus != "saved copy" || out.RelayPrefixes != minRelayRows {
 		t.Fatalf("saved copy: %+v %v", out, err)
 	}
@@ -246,8 +247,8 @@ func TestCollect(t *testing.T) {
 		t.Fatalf("old copy: %+v %v", out, err)
 	}
 	// a file that is not Apple's is removed and the flag is skipped
-	fail = false
-	relayBody = "<html>\n"
+	fail.Store(false)
+	relayBody.Store("<html>\n")
 	os.Remove(p.relayPath() + ".etag")
 	if out, err = p.Collect(ctx); err != nil || out.RelayStatus != "skipped" {
 		t.Fatalf("bad file: %+v %v", out, err)

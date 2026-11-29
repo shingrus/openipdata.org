@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,10 +78,18 @@ func count(t *testing.T, conn *pgx.Conn, where string) int {
 func TestSync(t *testing.T) {
 	conn, dsn := testConn(t)
 	ctx := context.Background()
+	var mu sync.Mutex
 	var gotAuth []string
+	var down atomic.Bool // feed A answers 503
 	good := `{"counts":[{"ip":"47.1.1.1","hits":4,"lastSeen":"2026-11-29T10:00:00Z","paths":["/.env"]},{"ip":"47.1.1.2","hits":"2","lastSeen":"2026-11-29T10:00:00Z"}]}`
 	feedA := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		if down.Load() {
+			w.WriteHeader(503)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer sekrit" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -87,13 +97,16 @@ func TestSync(t *testing.T) {
 		w.Write([]byte(good))
 	}))
 	defer feedA.Close()
-	bodyB, statusB := `{"counts":[{"ip":"47.2.2.2","hits":1,"lastSeen":"2026-11-29T10:00:00Z"}]}`, 200
+	var bodyB atomic.Value
+	var statusB atomic.Int32
+	bodyB.Store(`{"counts":[{"ip":"47.2.2.2","hits":1,"lastSeen":"2026-11-29T10:00:00Z"}]}`)
+	statusB.Store(200)
 	feedB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			t.Error("a token was sent to a feed without one")
 		}
-		w.WriteHeader(statusB)
-		w.Write([]byte(bodyB))
+		w.WriteHeader(int(statusB.Load()))
+		w.Write([]byte(bodyB.Load().(string)))
 	}))
 	defer feedB.Close()
 
@@ -108,22 +121,23 @@ func TestSync(t *testing.T) {
 	}
 
 	// feed B fails: its old row stays and the failure is reported by index
-	statusB = 500
+	statusB.Store(500)
 	out, err = p.Sync(ctx)
 	if err != nil || out.Failed != 1 || out.Results[1].Status != "http 500" || count(t, conn, "true") != 3 {
 		t.Fatalf("failing feed: %+v %v", out, err)
 	}
 	// not a feed, zero valid entries: also kept
-	statusB, bodyB = 200, `<html>`
+	statusB.Store(200)
+	bodyB.Store(`<html>`)
 	if out, _ = p.Sync(ctx); out.Results[1].Status != "not a feed" || count(t, conn, "true") != 3 {
 		t.Fatalf("not a feed: %+v", out)
 	}
-	bodyB = `{"counts":[{"ip":"10.0.0.1","hits":1,"lastSeen":"2026-11-29T10:00:00Z"}]}`
+	bodyB.Store(`{"counts":[{"ip":"10.0.0.1","hits":1,"lastSeen":"2026-11-29T10:00:00Z"}]}`)
 	if out, _ = p.Sync(ctx); out.Results[1].Status != "no valid entries" || out.Results[1].Bad != 1 || count(t, conn, "true") != 3 {
 		t.Fatalf("no valid entries: %+v", out)
 	}
 	// a feed that works replaces its rows as a whole
-	bodyB = `{"counts":[{"ip":"47.3.3.3","hits":9,"lastSeen":"2026-11-29T10:00:00Z"}]}`
+	bodyB.Store(`{"counts":[{"ip":"47.3.3.3","hits":9,"lastSeen":"2026-11-29T10:00:00Z"}]}`)
 	if out, _ = p.Sync(ctx); out.Failed != 0 || count(t, conn, "ip = '47.3.3.3'") != 1 || count(t, conn, "ip = '47.2.2.2'") != 0 {
 		t.Fatalf("replace: %+v", out)
 	}
@@ -147,12 +161,11 @@ func TestSync(t *testing.T) {
 	if _, err := conn.Exec(ctx, `UPDATE public.honeypot_hits SET last_seen_at = $1 WHERE ip = '47.1.1.2'`, testNow.Add(-61*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	statusA := feedA.Config.Handler
-	feedA.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) })
+	down.Store(true)
 	if out, err = p.Sync(ctx); err != nil || out.Pruned != 1 || out.Failed != 1 {
 		t.Fatalf("pruned: %+v %v", out, err)
 	}
-	feedA.Config.Handler = statusA
+	down.Store(false)
 
 	// no log line or output holds a URL, a host, a token or an address
 	var logged []string
@@ -164,6 +177,8 @@ func TestSync(t *testing.T) {
 			t.Errorf("log holds %q: %s", bad, all)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, a := range gotAuth {
 		if a != "Bearer sekrit" && a != "" {
 			t.Errorf("auth %q", a)
