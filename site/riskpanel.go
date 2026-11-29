@@ -12,7 +12,7 @@ import (
 
 // connLabel is the Connection row of the Risk panel, for the types that are a
 // positive signal (hosting is already the Hosting row).
-var connLabel = map[string]string{"isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network"}
+var connLabel = map[string]string{"residential": "Home connection", "mobile": "Mobile network", "isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network"}
 
 // riskRecord is a record of the ip2risk MMDB. A key is present only when true
 // or known.
@@ -26,11 +26,22 @@ type riskRecord struct {
 	Score        uint16   `maxminddb:"risk_score"`
 	Level        string   `maxminddb:"risk_level"`
 	Reasons      []string `maxminddb:"risk_reasons"`
+	Connection   string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
+	hasConn      bool     // set by norm: the record had a connection key, whatever its value
 }
 
 // norm trims what a page or the API repeats: the strings are short in a good
 // file and are cut here in a bad one.
 func (r *riskRecord) norm() {
+	r.hasConn = r.Connection != ""
+	if r.Hosting {
+		r.Connection = "" // hosting wins: the network category is shown instead
+	}
+	switch r.Connection {
+	case "residential", "mobile", "business", "education":
+	default:
+		r.Connection = ""
+	}
 	r.BotnetFamily = clip(r.BotnetFamily, 48)
 	if len(r.Reasons) > 8 {
 		r.Reasons = r.Reasons[:8]
@@ -47,6 +58,11 @@ func (r *riskRecord) valid() bool {
 		return false
 	}
 	return r.Level == "low" || r.Level == "medium" || r.Level == "high"
+}
+
+// flags says the record has any flag set.
+func (r *riskRecord) flags() bool {
+	return r.Hosting || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -67,11 +83,31 @@ func (s *server) riskCheck(a netip.Addr) (rec riskRecord, st riskState) {
 	case lookupMiss:
 		return riskRecord{}, riskNone
 	case lookupHit:
-		if rec.valid() {
-			return rec, riskFound
-		}
+		return riskDecide(rec)
 	}
 	return riskRecord{}, riskUnknown
+}
+
+// riskDecide classifies a decoded record. A usable score and level is riskFound.
+// A record with only a connection (no flag, no score, no level) means "no flag;
+// connection known": riskNone, carrying the connection. Anything else is unusable.
+func riskDecide(rec riskRecord) (riskRecord, riskState) {
+	if rec.valid() {
+		return rec, riskFound
+	}
+	if rec.Score == 0 && rec.Level == "" && !rec.flags() && rec.hasConn {
+		return riskRecord{Connection: rec.Connection}, riskNone
+	}
+	return riskRecord{}, riskUnknown
+}
+
+// connectionOf is the connection shown: on a hosting record always "hosting"
+// (hosting wins), else the /24 value of the risk file, else the network category.
+func connectionOf(rec riskRecord, st riskState, category string) string {
+	if st == riskFound && rec.Hosting {
+		return "hosting"
+	}
+	return firstNonEmpty(rec.Connection, category)
 }
 
 // riskPanel is the Risk panel: one traffic light (Lit is the lamp that is on,
@@ -108,7 +144,7 @@ func (s *server) riskPanelFor(a netip.Addr, conn string) *riskPanel {
 		}
 	}
 	// Information only: the score never reads it. Hosting has no positive row.
-	p.Conn = connLabel[conn]
+	p.Conn = connLabel[connectionOf(rec, st, conn)]
 	// Only the flags that are set are rows; an address on no list has none.
 	switch {
 	case rec.TorExit:

@@ -184,7 +184,7 @@ To see the map, build your own tiny geo MMDB with a real prefix and `-geonames` 
     mmdbbuilder asn -in as -out site/testdata/lookup-asn-flat.mmdb
     mmdbbuilder convert -db site/testdata/lookup-asn-flat.mmdb -out site/testdata/lookup-asn.mmdb
 
-`testdata/lookup-risk.mmdb` is the risk fixture (documentation addresses: 203.0.113.0/24 hosting, .9 a Tor exit, .10 a botnet server `Cobalt Strike`, .12 a Tor relay, .16 to .23 Private Relay; no other address has a record). The builder drops documentation addresses, so a test hook builds it (`TestWriteSiteRiskFixture` skips unless `RISK_FIXTURE` is set):
+`testdata/lookup-risk.mmdb` is the risk fixture (documentation addresses: 203.0.113.0/24 hosting, .9 a Tor exit, .10 a botnet server `Cobalt Strike`, .12 a Tor relay, .16 to .23 Private Relay; 203.0.113.128/25 has only a `residential` connection, .32 is a Tor relay in the hosting /24 whose `mobile` row the builder drops (hosting wins); 203.0.113.64/26 is a non-hosting `mobile` /24 part with a Tor relay at .70; no other address has a record). The builder drops documentation addresses, so a test hook builds it (`TestWriteSiteRiskFixture` skips unless `RISK_FIXTURE` is set):
 
     cd mmdbbuilder && RISK_FIXTURE=../site/testdata/lookup-risk.mmdb go test -run TestWriteSiteRiskFixture .
 

@@ -174,3 +174,50 @@ func TestZipLimits(t *testing.T) {
 		t.Errorf("stream too large: %v", err)
 	}
 }
+
+func TestFamilyAndFutureTime(t *testing.T) {
+	body := strings.Join([]string{
+		line("2026-11-28 20:31:18", "1.2.3.4:443", "ip:port", "botnet_cc", "Cobalt\x00Strike", "2026-11-28 20:40:00", "75"),
+		line("2026-11-28 20:31:18", "1.2.3.5:443", "ip:port", "botnet_cc", "Caf\xe9", "2026-11-28 20:40:00", "75"),
+		line("2026-11-28 20:31:18", "1.2.3.6:443", "ip:port", "botnet_cc", strings.Repeat("a", 49), "2026-11-28 20:40:00", "75"),
+		line("2026-11-28 20:31:18", "1.2.3.7:443", "ip:port", "botnet_cc", "Cobalt Strike", "2026-11-28 20:40:00", "75"),
+		line("2026-11-28 20:31:18", "1.2.3.8:443", "ip:port", "botnet_cc", "X", "2099-01-01 00:00:00", "75"),
+	}, "\n") + "\n"
+	res := parseText(t, body)
+	for _, ip := range []string{"1.2.3.4", "1.2.3.5", "1.2.3.6"} {
+		if r := find(res, ip); r == nil || r.Malware != "" {
+			t.Errorf("%s: %+v", ip, r)
+		}
+	}
+	if r := find(res, "1.2.3.7"); r == nil || r.Malware != "Cobalt Strike" {
+		t.Errorf("good family: %+v", r)
+	}
+	if res.FamilyDropped != 3 || res.Bad["bad_time"] != 1 || find(res, "1.2.3.8") != nil {
+		t.Errorf("dropped %d bad %v", res.FamilyDropped, res.Bad)
+	}
+}
+
+func TestStreamReadErrorIsUnusable(t *testing.T) {
+	p := &Pipeline{DataDir: t.TempDir()}
+	os.MkdirAll(p.dir(), 0o750)
+	makeZip(t, p.zipPath(), map[string]string{"full.csv": hdr + "\n" + fill(minAddrs)})
+	b, _ := os.ReadFile(p.zipPath())
+	// flip bytes in the middle of the deflated data: the entry opens but cannot be read to its end
+	for i := len(b) / 2; i < len(b)/2+40; i++ {
+		b[i] ^= 0xff
+	}
+	os.WriteFile(p.zipPath(), b, 0o640)
+	if _, err := p.parseSaved(); !errors.Is(err, ErrUnusable) {
+		t.Errorf("damaged stream: %v", err)
+	}
+}
+
+func TestFirstSeenInTheFuture(t *testing.T) {
+	// no last_seen: the first seen time is used as the seen time and must not be in the future
+	body := line("2099-01-01 00:00:00", "1.2.3.9:443", "ip:port", "botnet_cc", "X", "", "75") + "\n" +
+		line("2026-11-28 20:31:18", "1.2.3.10:443", "ip:port", "botnet_cc", "X", "", "75") + "\n"
+	res := parseText(t, body)
+	if find(res, "1.2.3.9") != nil || find(res, "1.2.3.10") == nil || res.Bad["bad_time"] != 1 {
+		t.Errorf("bad %v", res.Bad)
+	}
+}

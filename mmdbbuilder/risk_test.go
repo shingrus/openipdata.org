@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -213,6 +214,8 @@ func TestBuildRiskSkipsBadRows(t *testing.T) {
 		"8.8.8.8/32,,",
 	})
 	out := filepath.Join(dir, "risk.mmdb")
+	defer func(v float64) { riskMaxBadShare = v }(riskMaxBadShare)
+	riskMaxBadShare = 1 // this file is bad on purpose
 	stats, err := buildRisk(in, out)
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +282,8 @@ type botnetResult struct {
 
 func buildBotnet(t *testing.T, lines []string) (*maxminddb.Reader, riskStats) {
 	t.Helper()
+	defer func(v float64) { riskMaxBadShare = v }(riskMaxBadShare)
+	riskMaxBadShare = 1 // some of these files hold bad rows on purpose
 	dir := t.TempDir()
 	out := filepath.Join(dir, "risk.mmdb")
 	stats, err := buildRisk(writeRiskCSV(t, dir, "in.csv.gz", append([]string{"prefix,kind,value"}, lines...)), out)
@@ -368,8 +373,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, connection: 7, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 7 connection prefixes, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -395,6 +400,11 @@ func TestRiskNonPublicList(t *testing.T) {
 		"2002::/16":       false,
 		"2606:4700::/32":  true,
 		"fc00::/7":        false,
+		"100.0.0.0/8":     false, // holds 100.64.0.0/10
+		"172.0.0.0/8":     false, // holds 172.16.0.0/12
+		"100.0.0.0/16":    true,
+		"2001::/16":       false, // holds 2001::/23
+		"2000::/2":        false,
 	} {
 		if got := publicPrefix(netip.MustParsePrefix(text)); got != want {
 			t.Errorf("publicPrefix(%s) = %v, want %v", text, got, want)
@@ -421,6 +431,13 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"203.0.113.10/32,botnet,Cobalt Strike",
 		"203.0.113.12/32,tor,",
 		"203.0.113.16/29,relay,",
+		"203.0.113.128/25,network,",
+		"203.0.113.128/25,connection,residential",
+		"203.0.113.32/32,tor,",
+		"203.0.113.32/32,connection,mobile",
+		"203.0.113.64/26,network,",
+		"203.0.113.64/26,connection,mobile",
+		"203.0.113.70/32,tor,",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -428,5 +445,110 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 	}
 	if _, err := buildRisk(in, abs); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConnection(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.8.0/24,network,hosting",
+		"8.8.8.0/24,connection,mobile",
+		"1.1.1.0/24,connection,residential",
+		"9.9.9.0/24,connection,business",
+		"9.9.9.9/32,tor,exit",
+		"4.4.4.0/24,connection,education",
+		"4.4.4.0/24,connection,Fancy",
+		"4.4.5.0/24,connection,",
+		"4.4.6.0/24,connection,mobile",
+		"4.4.6.0/24,network,",
+		"4.4.7.0/32,connection,mobile",
+	})
+	if stats.connectionOnHosting != 1 {
+		t.Errorf("on hosting %d", stats.connectionOnHosting)
+	}
+	if stats.connection != 6 || stats.skipped != 2 {
+		t.Errorf("stats %+v", stats)
+	}
+	// connection only: no score keys
+	raw := lookupRaw(t, r, "1.1.1.7")
+	if raw["connection"] != "residential" || len(raw) != 1 {
+		t.Errorf("connection only: %v", raw)
+	}
+	// hosting wins: a residential /24 inside a hosting prefix gets no connection
+	raw = lookupRaw(t, r, "8.8.8.8")
+	if raw["connection"] != nil || raw["hosting"] != true || raw["risk_score"] == nil {
+		t.Errorf("hosting: %v", raw)
+	}
+	// connection then tor merge keeps both
+	raw = lookupRaw(t, r, "9.9.9.9")
+	if raw["connection"] != "business" || raw["tor_exit"] != true || raw["risk_score"] == nil {
+		t.Errorf("tor: %v", raw)
+	}
+	if raw = lookupRaw(t, r, "9.9.9.10"); raw["connection"] != "business" || raw["tor"] != nil {
+		t.Errorf("neighbour: %v", raw)
+	}
+	if raw = lookupRaw(t, r, "4.4.4.4"); raw["connection"] != "education" {
+		t.Errorf("education: %v", raw)
+	}
+	// a non-hosting network row comes first and clears nothing of the connection row
+	if raw = lookupRaw(t, r, "4.4.6.6"); raw["connection"] != "mobile" {
+		t.Errorf("after network: %v", raw)
+	}
+	if raw = lookupRaw(t, r, "4.4.5.5"); len(raw) != 0 {
+		t.Errorf("empty value: %v", raw)
+	}
+}
+
+// TestConnectionDeterministic guards the sort in buildRisk: the input order never matters, because
+// the rows are sorted before they are inserted.
+func TestConnectionDeterministic(t *testing.T) {
+	lines := []string{"1.1.1.0/24,connection,residential", "2.2.2.0/24,connection,mobile", "2.2.2.2/32,tor,exit", "3.3.3.0/24,network,hosting", "3.3.3.0/25,connection,business"}
+	rev := []string{lines[4], lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	for _, ip := range []string{"1.1.1.1", "2.2.2.1", "2.2.2.2", "3.3.3.1", "3.3.3.200", "4.4.4.4"} {
+		if x, y := lookupRaw(t, a, ip), lookupRaw(t, b, ip); !reflect.DeepEqual(x, y) {
+			t.Errorf("%s: %v vs %v", ip, x, y)
+		}
+	}
+	if raw := lookupRaw(t, a, "3.3.3.1"); raw["connection"] != nil || raw["hosting"] != true {
+		t.Errorf("3.3.3.1: %v", raw)
+	}
+}
+
+func TestRiskInputCaps(t *testing.T) {
+	good := func(n int) []string {
+		l := []string{"prefix,kind,value"}
+		for i := 0; i < n; i++ {
+			l = append(l, fmt.Sprintf("8.8.%d.0/24,network,hosting", i))
+		}
+		return l
+	}
+	build := func(lines []string) error {
+		dir := t.TempDir()
+		_, err := buildRisk(writeRiskCSV(t, dir, "in.csv.gz", lines), filepath.Join(dir, "r.mmdb"))
+		return err
+	}
+	// 2 bad of 20 rows is 10%: allowed; 3 bad is over
+	if err := build(append(good(18), "bad,network,hosting", "bad2,network,hosting")); err != nil {
+		t.Errorf("10%% bad: %v", err)
+	}
+	if err := build(append(good(17), "bad,network,hosting", "bad2,network,hosting", "bad3,network,hosting")); err == nil {
+		t.Error("15% bad: no error")
+	}
+	// a quoted field that swallows many lines counts as all of them
+	swallow := append(good(8), "\"8.8.99.0/24,network,hosting")
+	swallow = append(swallow, good(3)[1:]...)
+	if err := build(swallow); err == nil {
+		t.Error("swallowed lines: no error")
+	}
+	defer func(r int, b int64) { riskMaxRows, riskMaxBytes = r, b }(riskMaxRows, riskMaxBytes)
+	riskMaxRows = 5
+	if err := build(good(6)); err == nil || !strings.Contains(err.Error(), "too many rows") {
+		t.Errorf("row cap: %v", err)
+	}
+	riskMaxRows = 100
+	riskMaxBytes = 50
+	if err := build(good(6)); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("byte cap: %v", err)
 	}
 }

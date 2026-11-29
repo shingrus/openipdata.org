@@ -110,13 +110,13 @@ func TestReadNetworks(t *testing.T) {
 func TestReadTor(t *testing.T) {
 	conn, _ := testConn(t)
 	ctx := context.Background()
-	if _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
+	if _, _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
 		t.Fatalf("missing table: ok=%v err=%v", ok, err)
 	}
 	if err := schema.EnsureTor(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
+	if _, _, ok, err := readTor(ctx, conn, testNow); err != nil || ok {
 		t.Fatalf("empty table: ok=%v err=%v", ok, err)
 	}
 	h := func(hours float64) time.Time { return testNow.Add(-time.Duration(hours * float64(time.Hour))) }
@@ -135,7 +135,7 @@ func TestReadTor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, ok, err := readTor(ctx, conn, testNow)
+	data, _, ok, err := readTor(ctx, conn, testNow)
 	if err != nil || !ok || len(data.rows) != 4 || data.exits != 1 {
 		t.Fatalf("ok=%v err=%v rows=%d exits=%d", ok, err, len(data.rows), data.exits)
 	}
@@ -146,9 +146,31 @@ func TestReadTor(t *testing.T) {
 	if got["45.1.1.1/32"] != "exit" || got["45.1.1.2/32"] != "" || got["2a00:1::7/128"] != "" || len(got) != 4 {
 		t.Errorf("rows = %v", got)
 	}
-	// everything older than the window: skipped
-	if _, ok, err := readTor(ctx, conn, testNow.Add(48*time.Hour)); err != nil || ok {
+	// a collector outage of 3 days: the window counts back from the newest time, the flag stays
+	data, age, ok, err := readTor(ctx, conn, testNow.Add(72*time.Hour))
+	if err != nil || !ok || len(data.rows) != 4 || age != 73*time.Hour {
+		t.Errorf("outage: ok=%v err=%v rows=%d age=%v", ok, err, len(data.rows), age)
+	}
+	// the newest time older than the hard limit: skipped
+	if _, _, ok, err := readTor(ctx, conn, testNow.Add(8*24*time.Hour)); err != nil || ok {
 		t.Errorf("old table: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestNewestSeenIgnoresTheFuture(t *testing.T) {
+	conn, _ := testConn(t)
+	ctx := context.Background()
+	if err := schema.EnsureTor(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	for ip, at := range map[string]time.Time{"45.1.1.1": testNow.Add(-time.Hour), "45.1.1.2": testNow.Add(400 * 24 * time.Hour)} {
+		if _, err := conn.Exec(ctx, `INSERT INTO public.tor_relays (ip, first_seen_at, last_seen_at) VALUES ($1::inet, $2, $2)`, ip, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newest, ok, err := newestSeen(ctx, conn, "public.tor_relays", testNow, torMaxAge)
+	if err != nil || !ok || !newest.Equal(testNow) {
+		t.Errorf("newest %v ok %v err %v", newest, ok, err)
 	}
 }
 
@@ -203,7 +225,7 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet", "connection"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
@@ -264,6 +286,16 @@ func TestCollect(t *testing.T) {
 	if text = readInput(t, p.inputPath()); !strings.Contains(text, "\n46.1.1.1/32,botnet,Cobalt Strike\n46.1.1.2/32,botnet,\n") {
 		t.Error("botnet rows missing")
 	}
+	// an outage of 20 days: the window counts back from the newest time
+	p.Now = func() time.Time { return testNow.Add(20 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 2 || out.BotnetNewestAgeDays != 20 || slices.Contains(out.SkippedFlags, "botnet") {
+		t.Fatalf("botnet outage: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(61 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 0 || !slices.Contains(out.SkippedFlags, "botnet") {
+		t.Fatalf("botnet too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
 
 	// too few announced prefixes: not the data, the old input stays
 	before, _ := os.ReadFile(p.inputPath())

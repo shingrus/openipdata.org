@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/netip"
 	"os"
 	"strings"
@@ -51,11 +52,11 @@ func TestRiskJSON(t *testing.T) {
 		keys []string
 		want string
 	}{
-		{"203.0.113.9", []string{"hosting", "tor", "tor_exit", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":75,"risk_level":"high","risk_reasons":["tor","hosting"]`},
-		{"203.0.113.10", []string{"hosting", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}, `"botnet_family":"Cobalt Strike","risk_score":100,"risk_level":"high","risk_reasons":["botnet","hosting"]`},
-		{"203.0.113.11", []string{"hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
-		{"203.0.113.12", []string{"hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
-		{"203.0.113.18", []string{"hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
+		{"203.0.113.9", []string{"connection", "hosting", "tor", "tor_exit", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":75,"risk_level":"high","risk_reasons":["tor","hosting"]`},
+		{"203.0.113.10", []string{"connection", "hosting", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}, `"botnet_family":"Cobalt Strike","risk_score":100,"risk_level":"high","risk_reasons":["botnet","hosting"]`},
+		{"203.0.113.11", []string{"connection", "hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
+		{"203.0.113.12", []string{"connection", "hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
+		{"203.0.113.18", []string{"connection", "hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
 		{"2001:db8::5", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`}, // a network but no record
 		{"198.51.100.200", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`},
 	} {
@@ -274,6 +275,7 @@ func TestRiskRecordIgnoredWhenUnusable(t *testing.T) {
 // keys: an unusable record is unknown, never "no risk".
 func TestRiskUnusableRecordIsUnknown(t *testing.T) {
 	s := fixtureServer(t)
+	s.risk.wantType = "" // the type check would refuse this file; here the records are the point
 	s.useRisk("testdata/lookup-geo.mmdb")
 	if !s.risk.status().Loaded {
 		t.Fatal("fixture not loaded")
@@ -310,5 +312,68 @@ func TestRiskCheckStates(t *testing.T) {
 	}
 	if _, st := fixtureServer(t).riskCheck(netip.MustParseAddr("203.0.113.9")); st != riskUnknown {
 		t.Errorf("no file: %d", st)
+	}
+}
+
+func TestRiskDecideConnection(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rec  riskRecord
+		st   riskState
+		conn string
+	}{
+		{"connection only", riskRecord{Connection: "residential"}, riskNone, "residential"},
+		{"empty", riskRecord{}, riskUnknown, ""},
+		{"reasons only", riskRecord{Reasons: []string{"tor"}, Connection: "mobile"}, riskUnknown, ""},
+		{"unknown value only", riskRecord{Connection: "satellite"}, riskNone, ""},
+		{"flag, no score", riskRecord{Hosting: true, Connection: "mobile"}, riskUnknown, ""},
+		{"bad score", riskRecord{Score: 150, Level: "high", Connection: "mobile"}, riskUnknown, ""},
+		{"score only, no level", riskRecord{Score: 30, Connection: "mobile"}, riskUnknown, ""},
+		{"hosting wins", riskRecord{Hosting: true, Score: 25, Level: "low", Connection: "residential"}, riskFound, ""},
+		{"found", riskRecord{Hosting: true, Score: 25, Level: "low", Connection: "business"}, riskFound, ""},
+		{"found, no hosting", riskRecord{Tor: true, Score: 40, Level: "medium", Connection: "business"}, riskFound, "business"},
+	} {
+		c.rec.norm()
+		r, st := riskDecide(c.rec)
+		if st != c.st || r.Connection != c.conn {
+			t.Errorf("%s: got %v %q, want %v %q", c.name, st, r.Connection, c.st, c.conn)
+		}
+	}
+	// an unknown value is dropped by norm: the record is then riskNone with no connection
+	if c := connectionOf(riskRecord{Hosting: true, Connection: ""}, riskFound, "isp"); c != "hosting" {
+		t.Errorf("hosting record under an isp network: %q", c)
+	}
+	if c := connectionOf(riskRecord{Connection: "mobile"}, riskNone, "isp"); c != "mobile" {
+		t.Errorf("file value: %q", c)
+	}
+	for k, v := range map[string]string{"residential": "Home connection", "mobile": "Mobile network", "business": "Business network", "education": "Education network", "isp": "ISP network", "government": "Government network"} {
+		if connLabel[k] != v {
+			t.Errorf("label %s = %q", k, connLabel[k])
+		}
+	}
+	if connLabel["hosting"] != "" {
+		t.Error("hosting has no row")
+	}
+}
+
+func TestRiskFileWrongType(t *testing.T) {
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	s := fixtureServer(t)
+	s.useRisk("testdata/lookup-geo.mmdb") // a valid MMDB, but not a risk file
+	if s.risk.status().Loaded {
+		t.Fatal("wrong database_type was loaded")
+	}
+	if s.risk.sig == (fileSig{}) {
+		t.Fatal("signature not saved on a refusal")
+	}
+	s.risk.lastErr = "" // a reopen would log again; the saved signature must stop it
+	s.risk.reload()
+	if n := strings.Count(buf.String(), "RISK_MMDB"); n != 1 {
+		t.Errorf("log lines %d: %q", n, buf.String())
+	}
+	if s.riskPanelFor(netip.MustParseAddr("203.0.113.9"), "") != nil {
+		t.Error("panel without a risk file")
 	}
 }

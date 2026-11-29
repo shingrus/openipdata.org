@@ -1,9 +1,9 @@
 // Package schema creates and upgrades the Postgres tables the workflows share:
 // public.asn, public.asn_domain, public.asn_geo_pdb, public.geo_ix_pdb, public.geo_eval,
 // public.geofeed_urls, public.visitor_ips, public.network_traces, public.traced_networks,
-// public.ip_ptr_names, public.rdns_geo_layer and public.tor_relays. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
+// public.ip_ptr_names, public.rdns_geo_layer, public.tor_relays and public.botnet_c2_servers. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
 // tables it writes (Ensure, EnsureGeoEval for the read-only build-geo-data, EnsureGeofeedURLs
-// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, or EnsureTor for sync-tor).
+// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox).
 package schema
 
 import (

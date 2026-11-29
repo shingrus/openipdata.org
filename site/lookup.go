@@ -4,6 +4,7 @@ package main
 // two MMDBs know about it, and how that is shown. Nothing here logs an address.
 
 import (
+	"fmt"
 	"html/template"
 	"log"
 	"math"
@@ -232,6 +233,9 @@ func cut(s string) string {
 // lookup uses it.
 type mmdbFile struct {
 	path string
+	// wantType, when set, is the database_type the file must have (the setting
+	// names it in the log line); another file is not used, as if it failed to open.
+	wantType, setting string
 
 	mu sync.RWMutex
 	r  *maxminddb.Reader // nil until a file opened
@@ -261,6 +265,12 @@ func (f *mmdbFile) reload() bool {
 	r, err := maxminddb.Open(f.path)
 	if err != nil {
 		f.fail(err)
+		return false
+	}
+	if f.wantType != "" && r.Metadata.DatabaseType != f.wantType {
+		r.Close()
+		f.sig = sig // the same file is not opened again until it changes
+		f.fail(fmt.Errorf("%s is not a %s file (database_type %q)", f.setting, f.wantType, r.Metadata.DatabaseType))
 		return false
 	}
 	st := fileStatus{Loaded: true, LoadedAt: time.Now(), Size: info.Size()}

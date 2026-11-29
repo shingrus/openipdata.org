@@ -21,20 +21,21 @@ var ErrNoInput = errors.New("risk-input.csv.gz is missing")
 
 // BuildOutput is the task output: counts only.
 type BuildOutput struct {
-	Bytes           int64 `json:"bytes"`
-	Rows            int   `json:"rows,omitempty"`
-	HostingPrefixes int   `json:"hosting_prefixes,omitempty"`
-	TorAddresses    int   `json:"tor_addresses,omitempty"`
-	TorExits        int   `json:"tor_exits,omitempty"`
-	BotnetAddresses int   `json:"botnet_addresses,omitempty"`
-	RelayPrefixes   int   `json:"relay_prefixes,omitempty"`
-	Skipped         int   `json:"skipped,omitempty"`
+	Bytes              int64 `json:"bytes"`
+	Rows               int   `json:"rows,omitempty"`
+	HostingPrefixes    int   `json:"hosting_prefixes,omitempty"`
+	TorAddresses       int   `json:"tor_addresses,omitempty"`
+	TorExits           int   `json:"tor_exits,omitempty"`
+	BotnetAddresses    int   `json:"botnet_addresses,omitempty"`
+	RelayPrefixes      int   `json:"relay_prefixes,omitempty"`
+	ConnectionPrefixes int   `json:"connection_prefixes,omitempty"`
+	Skipped            int   `json:"skipped,omitempty"`
 }
 
 func (p *Pipeline) outRoot() string { return filepath.Join(p.DataDir, "out", "risk") }
 
 // builderLine is the one line "mmdbbuilder risk" prints on stdout.
-var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) relay prefixes, (\d+) botnet addresses, (\d+) skipped\)\s*$`)
+var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) relay prefixes, (\d+) botnet addresses, (\d+) connection prefixes, (\d+) skipped\)\s*$`)
 
 // parseBuilderLine reads the numbers of the builder's stdout line; ok is false for any other text.
 func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
@@ -43,7 +44,7 @@ func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 		return out, false
 	}
 	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
-	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.RelayPrefixes, out.BotnetAddresses, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7)
+	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.RelayPrefixes, out.BotnetAddresses, out.ConnectionPrefixes, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8)
 	return out, true
 }
 

@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"openipdata.org/hatchet/publish"
 )
@@ -196,8 +199,8 @@ func TestWriteInputIsSortedAndStable(t *testing.T) {
 }
 
 func TestParseBuilderLine(t *testing.T) {
-	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 40 relay prefixes, 6 botnet addresses, 3 skipped)\n")
-	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.Skipped != 3 {
+	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 40 relay prefixes, 6 botnet addresses, 9 connection prefixes, 3 skipped)\n")
+	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.ConnectionPrefixes != 9 || out.Skipped != 3 {
 		t.Errorf("%+v %v", out, ok)
 	}
 	for _, s := range []string{"", "wrote x (1 rows)", "done"} {
@@ -224,7 +227,7 @@ func TestBuildMMDBRunsBuilder(t *testing.T) {
 	body := `#!/bin/sh
 # args: risk -in IN -out OUT
 echo data > "$5"
-echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay prefixes, 7 botnet addresses, 0 skipped)"
+echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 4 relay prefixes, 7 botnet addresses, 5 connection prefixes, 0 skipped)"
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -291,5 +294,51 @@ func TestUploadMMDB(t *testing.T) {
 	}
 	if gotKey != "internal/risk/ip2risk.mmdb" || !strings.Contains(gotPath, "2026-11-28") || gotOpts != (publish.PutOptions{}) {
 		t.Errorf("put(%q, %q, %+v)", gotKey, gotPath, gotOpts)
+	}
+}
+
+func TestPublicPrefixEdges(t *testing.T) {
+	for _, s := range []string{"100.0.0.0/8", "172.0.0.0/8", "2001::/16"} {
+		if _, ok := parseNetworkPrefix(s); ok {
+			t.Errorf("network %s accepted", s)
+		}
+	}
+	for _, s := range []string{"100.0.0.0/16", "100.128.0.0/9", "2001:200::/23"} {
+		if _, ok := parseNetworkPrefix(s); !ok {
+			t.Errorf("network %s rejected", s)
+		}
+	}
+	if _, ok := parseRelayPrefix("100.0.0.0/16"); !ok {
+		t.Error("relay 100.0.0.0/16 rejected")
+	}
+	if _, ok := parseRelayPrefix("172.0.0.0/8"); ok {
+		t.Error("relay 172.0.0.0/8 accepted")
+	}
+	if _, ok := parseRelayPrefix("100.0.0.0/10"); ok {
+		t.Error("relay /10 over 100.64/10 accepted")
+	}
+}
+
+func TestParseWholeJSONOddEntries(t *testing.T) {
+	_, p := parseWholeJSON(`{"prefixes":{"ipv4":["20.0.0.0/24", 5, null, {"a":1}, "21.0.0.0/24"],"ipv6":"x"}}`)
+	if len(p) != 2 || p[0] != "20.0.0.0/24" || p[1] != "21.0.0.0/24" {
+		t.Errorf("%v", p)
+	}
+	if _, p := parseWholeJSON(" \n{\"prefixes\":{\"ipv4\":[\"20.0.0.0/24\"]}}"); len(p) != 1 {
+		t.Errorf("leading space: %v", p)
+	}
+}
+
+func TestFetchWithinStampErrorIsLocal(t *testing.T) {
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("x")) }))
+	defer srv.Close()
+	// the stamp path is a directory: writing it fails
+	path := filepath.Join(dir, "f.csv")
+	os.Mkdir(path+".checked", 0o750)
+	_, err := fetchWithin(context.Background(), srv.Client(), srv.URL, path, time.Now(), time.Hour, func(string, ...any) {})
+	var le *localError
+	if !errors.As(err, &le) {
+		t.Errorf("err = %v", err)
 	}
 }

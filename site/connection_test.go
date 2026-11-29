@@ -21,34 +21,24 @@ func TestConnectionJSON(t *testing.T) {
 		{"hosting", "hosting"}, {"cable_dsl_isp", ""}, {"", ""},
 	} {
 		s := connServer(t, c.cat)
-		// 203.0.113.11 is hosting in the risk file, .9 a Tor exit.
+		// A hosting record is always "hosting", whatever the category; the category
+		// shows on an address with no record.
 		for _, ip := range []string{"203.0.113.11", "203.0.113.9"} {
 			b := get(s, "GET", "/json/"+ip).Body.String()
-			keys := jsonKeys(t, b)
-			i := -1
-			for j, k := range keys {
-				if k == "prefix" {
-					i = j
-				}
-			}
-			if i < 0 {
-				t.Fatalf("%s: no prefix key: %s", ip, b)
-			}
-			if c.want == "" {
-				if strings.Contains(b, `"connection"`) {
-					t.Errorf("%s %q: connection present: %s", ip, c.cat, b)
-				}
-				continue
-			}
-			if keys[i+1] != "connection" || keys[i+2] != "hosting" {
-				t.Errorf("%s %q: keys after prefix %v", ip, c.cat, keys[i+1:])
-			}
-			if !strings.Contains(b, `"prefix":"203.0.113.0/24","connection":"`+c.want+`","hosting":true`) {
+			if !strings.Contains(b, `"prefix":"203.0.113.0/24","connection":"hosting","hosting":true`) {
 				t.Errorf("%s %q: %s", ip, c.cat, b)
 			}
 		}
+		b := get(s, "GET", "/json/2001:db8::5").Body.String()
+		if c.want == "" {
+			if strings.Contains(b, `"connection"`) {
+				t.Errorf("%q: connection present: %s", c.cat, b)
+			}
+		} else if !strings.Contains(b, `"connection":"`+c.want+`","risk_score":0,"risk_level":"none"`) {
+			t.Errorf("%q: %s", c.cat, b)
+		}
 		// the risk keys do not depend on it
-		b := get(s, "GET", "/json/203.0.113.9").Body.String()
+		b = get(s, "GET", "/json/203.0.113.9").Body.String()
 		if !strings.Contains(b, `"risk_score":75,"risk_level":"high","risk_reasons":["tor","hosting"]`) {
 			t.Errorf("%q: risk keys changed: %s", c.cat, b)
 		}
@@ -64,12 +54,19 @@ func TestConnectionJSON(t *testing.T) {
 	if b := get(nr, "GET", "/json/203.0.113.9").Body.String(); !strings.Contains(b, `"connection":"business"`) || strings.Contains(b, "risk") {
 		t.Errorf("no risk file: %s", b)
 	}
-	// Without ASN data there is none.
-	if b := get(riskServer(t), "GET", "/json/203.0.113.9").Body.String(); strings.Contains(b, "connection") {
+	// Without ASN data the connection comes only from the risk file.
+	rs := riskServer(t)
+	if b := get(rs, "GET", "/json/2001:db8::5").Body.String(); strings.Contains(b, "connection") {
 		t.Errorf("no ASN data: %s", b)
 	}
+	if b := get(rs, "GET", "/json/203.0.113.11").Body.String(); !strings.Contains(b, `"connection":"hosting"`) {
+		t.Errorf("no ASN data, hosting: %s", b)
+	}
+	if b := get(rs, "GET", "/json/203.0.113.130").Body.String(); !strings.Contains(b, `"connection":"residential"`) {
+		t.Errorf("no ASN data, residential: %s", b)
+	}
 	// A list uses the same lookup.
-	if b := get(s, "GET", "/json/203.0.113.9,2001:db8::5").Body.String(); strings.Count(b, `"connection":"isp"`) != 2 {
+	if b := get(s, "GET", "/json/203.0.113.9,2001:db8::5").Body.String(); strings.Count(b, `"connection":"isp"`) != 1 || strings.Count(b, `"connection":"hosting"`) != 1 {
 		t.Errorf("list: %s", b)
 	}
 }
@@ -90,7 +87,10 @@ func TestConnectionRow(t *testing.T) {
 		} {
 			r := b[strings.Index(b, "<h2>Risk</h2>"):]
 			r = r[:strings.Index(r, "</section>")]
-			if c.label == "" {
+			if name == "hosted" && !strings.Contains(r, "<dt>Hosting</dt>") {
+				t.Errorf("hosted row missing")
+			}
+			if c.label == "" || name == "hosted" { // hosting wins: no positive row beside Hosting
 				if strings.Contains(r, "Connection") {
 					t.Errorf("%s %q: row present", name, c.cat)
 				}
@@ -99,15 +99,64 @@ func TestConnectionRow(t *testing.T) {
 			if !strings.Contains(r, "<dl>\n"+row(c.label)+"\n") {
 				t.Errorf("%s %q: no first row in\n%s", name, c.cat, r)
 			}
-			if name == "hosted" && !strings.Contains(r, "<dt>Hosting</dt>") {
-				t.Errorf("hosted row missing")
-			}
 			if name != "hosted" && (strings.Count(r, "<dt>") != 1 || !strings.Contains(r, `<span class="lab">No risk found</span>`)) {
 				t.Errorf("%s %q: on no list: %s", name, c.cat, r)
+			}
+			if name == "hosted" {
+				continue
 			}
 			if !strings.Contains(b, `<symbol id="i-ck"`) || !strings.Contains(b, `<use href="#i-ck"/>`) {
 				t.Errorf("%s: no i-ck symbol", name)
 			}
 		}
+	}
+}
+
+func TestConnectionPerSlash24(t *testing.T) {
+	s := connServer(t, "isp")
+	// connection-only record: residential overrides isp, score 0
+	b := get(s, "GET", "/json/203.0.113.130").Body.String()
+	if !strings.Contains(b, `"connection":"residential","risk_score":0,"risk_level":"none"`) || strings.Contains(b, `"hosting"`) {
+		t.Errorf("residential: %s", b)
+	}
+	// hosting wins: the fixture's .32 is hosting with a mobile record, which is ignored
+	b = get(s, "GET", "/json/203.0.113.32").Body.String()
+	if !strings.Contains(b, `"connection":"hosting","hosting":true,"tor":true`) || !strings.Contains(b, `"risk_score":45,"risk_level":"medium"`) {
+		t.Errorf("hosting wins: %s", b)
+	}
+	// flagged mobile outside hosting: the connection, the score kept
+	b = get(s, "GET", "/json/203.0.113.70").Body.String()
+	if !strings.Contains(b, `"connection":"mobile","tor":true`) || strings.Contains(b, `"hosting"`) || !strings.Contains(b, `"risk_score":40,"risk_level":"medium"`) {
+		t.Errorf("flagged mobile: %s", b)
+	}
+	h0 := get(s, "GET", "/?203.0.113.70").Body.String()
+	i, j := strings.Index(h0, "Mobile network"), strings.Index(h0, "<dt>Tor</dt>")
+	if i < 0 || j < 0 || i > j || strings.Contains(h0, "ISP network") {
+		t.Errorf("mobile panel: %d %d", i, j)
+	}
+	// hosting record under an isp network: still "hosting", no positive row
+	if h := get(s, "GET", "/?203.0.113.32").Body.String(); strings.Contains(h, "<dt>Connection</dt>") {
+		t.Error("positive row beside Hosting")
+	}
+	// hosting network: no connection from the file, no positive row
+	hs := connServer(t, "hosting")
+	if b := get(hs, "GET", "/json/203.0.113.32").Body.String(); !strings.Contains(b, `"connection":"hosting"`) {
+		t.Errorf("hosting category: %s", b)
+	}
+	if h := get(hs, "GET", "/?203.0.113.32").Body.String(); strings.Contains(h, "<dt>Connection</dt>") {
+		t.Error("positive row for hosting")
+	}
+	// the network category still shows where the file has none
+	if b := get(s, "GET", "/json/2001:db8::5").Body.String(); !strings.Contains(b, `"connection":"isp"`) {
+		t.Errorf("fallback: %s", b)
+	}
+	// panels
+	h := get(s, "GET", "/?203.0.113.130").Body.String()
+	if !strings.Contains(h, "Home connection") || !strings.Contains(h, "No risk found") || strings.Contains(h, "ISP network") {
+		t.Errorf("residential panel missing")
+	}
+	h = get(s, "GET", "/?203.0.113.32").Body.String()
+	if strings.Contains(h, "Mobile network") || !strings.Contains(h, "<dt>Tor</dt>") {
+		t.Errorf("hosting panel shows the mobile row")
 	}
 }

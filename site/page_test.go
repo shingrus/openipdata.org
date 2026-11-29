@@ -120,8 +120,8 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`class="dbp"`, ".dbp{"},                          // db.css: the Database panel
 		{`class="pb"`, ".pb{"},                            // blog.css: a post page
 		{`class="bl"`, ".bl{"},                            // blog.css: the list
-		{`<div class="chart">`, ".pw svg{"},
-		{`class="tl"`, ".tl{"}, // risk.css: the Risk panel               // chart.css: the score history of the status page
+		{`<div class="chart">`, ".pw svg{"},               // chart.css: the score history of the status page
+		{`class="tl"`, ".tl{"},                            // risk.css: the Risk panel
 	}
 	rs := fixtureServer(t)
 	rs.useRisk("testdata/lookup-risk.mmdb")

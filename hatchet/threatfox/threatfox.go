@@ -67,16 +67,17 @@ func (p *Pipeline) log(format string, args ...any) {
 
 // SyncOutput is the task output: counts only.
 type SyncOutput struct {
-	Status     string         `json:"status,omitempty"` // downloaded or cached
-	Rows       int            `json:"rows"`             // data lines read
-	IPPortRows int            `json:"ip_port_rows"`     // ip:port botnet_cc rows
-	Addresses  int            `json:"addresses"`
-	WithFamily int            `json:"with_family"`
-	Bad        map[string]int `json:"bad,omitempty"`
-	Previous   int            `json:"previous"`
-	Stored     int            `json:"stored"`
-	NewestSeen string         `json:"newest_seen,omitempty"`
-	Skipped    string         `json:"skipped,omitempty"`
+	Status        string         `json:"status,omitempty"` // downloaded or cached
+	Rows          int            `json:"rows"`             // data lines read
+	IPPortRows    int            `json:"ip_port_rows"`     // ip:port botnet_cc rows
+	Addresses     int            `json:"addresses"`
+	WithFamily    int            `json:"with_family"`
+	Bad           map[string]int `json:"bad,omitempty"`
+	FamilyDropped int            `json:"family_dropped,omitempty"`
+	Previous      int            `json:"previous"`
+	Stored        int            `json:"stored"`
+	NewestSeen    string         `json:"newest_seen,omitempty"`
+	Skipped       string         `json:"skipped,omitempty"`
 }
 
 // downloadError is the only error a failed download shows: it never quotes the URL or the key.
@@ -87,6 +88,9 @@ func downloadError(ctx context.Context, err error) error {
 	var se *download.StatusError
 	if errors.As(err, &se) {
 		return fmt.Errorf("ThreatFox download failed: HTTP %d", se.Code)
+	}
+	if errors.Is(err, download.ErrTooLarge) {
+		return errors.New("ThreatFox download failed: too large")
 	}
 	return errors.New("ThreatFox download failed")
 }
@@ -150,6 +154,7 @@ func (p *Pipeline) Sync(ctx context.Context, force bool) (SyncOutput, error) {
 		return out, err
 	}
 	out.Rows, out.IPPortRows, out.Addresses, out.WithFamily, out.Bad = res.Lines, res.IPPortRows, len(res.Rows), res.withFamily(), res.Bad
+	out.FamilyDropped = res.FamilyDropped
 	out.NewestSeen = res.newest().UTC().Format(time.RFC3339)
 
 	out.Previous, err = store(ctx, conn, res.Rows, force)
@@ -195,7 +200,12 @@ func (p *Pipeline) parseSaved() (*Result, error) {
 		return nil, fmt.Errorf("%w: csv entry cannot be opened", ErrUnusable)
 	}
 	defer rc.Close()
-	return parseCSV(&capReader{r: rc, left: maxCSV})
+	res, err := parseCSV(&capReader{r: rc, left: maxCSV})
+	if err != nil && !errors.Is(err, ErrUnusable) {
+		// a read error inside the zip stream: the saved file is bad
+		return nil, fmt.Errorf("%w: csv stream cannot be read", ErrUnusable)
+	}
+	return res, err
 }
 
 // capReader fails once more than the allowed number of bytes has been read.

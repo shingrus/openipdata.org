@@ -19,28 +19,36 @@ import (
 
 // CollectOutput is the task output: counts only.
 type CollectOutput struct {
-	Networks        int            `json:"networks"`
-	Prefixes        int            `json:"prefixes"`
-	HostingNetworks int            `json:"hosting_networks"`
-	HostingPrefixes int            `json:"hosting_prefixes"`
-	BadPrefixes     int            `json:"bad_prefixes"`
-	Categories      map[string]int `json:"categories"`
-	TorAddresses    int            `json:"tor_addresses"`
-	TorExits        int            `json:"tor_exits"`
-	RelayPrefixes   int            `json:"relay_prefixes"`
-	BotnetAddresses int            `json:"botnet_addresses"`
-	RelayBad        int            `json:"relay_bad"`
-	RelayStatus     string         `json:"relay_status"`
-	SkippedFlags    []string       `json:"skipped_flags,omitempty"`
-	Rows            int            `json:"rows"`
-	Bytes           int64          `json:"bytes"`
+	Networks            int            `json:"networks"`
+	Prefixes            int            `json:"prefixes"`
+	HostingNetworks     int            `json:"hosting_networks"`
+	HostingPrefixes     int            `json:"hosting_prefixes"`
+	BadPrefixes         int            `json:"bad_prefixes"`
+	Categories          map[string]int `json:"categories"`
+	TorAddresses        int            `json:"tor_addresses"`
+	TorExits            int            `json:"tor_exits"`
+	TorNewestAgeHours   int            `json:"tor_newest_age_hours"`
+	BotnetNewestAgeDays int            `json:"botnet_newest_age_days"`
+	RelayPrefixes       int            `json:"relay_prefixes"`
+	BotnetAddresses     int            `json:"botnet_addresses"`
+	RelayBad            int            `json:"relay_bad"`
+	ConnectionNets      int            `json:"connection_nets"`
+	ConnByWords         int            `json:"connection_by_words"`
+	ConnByDomain        int            `json:"connection_by_domain"`
+	ConnDomains         int            `json:"connection_domains_learned"`
+	ConnKinds           map[string]int `json:"connection_kinds,omitempty"`
+	ConnBad             int            `json:"connection_bad"`
+	RelayStatus         string         `json:"relay_status"`
+	SkippedFlags        []string       `json:"skipped_flags,omitempty"`
+	Rows                int            `json:"rows"`
+	Bytes               int64          `json:"bytes"`
 }
 
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, relay, tor or botnet
-	value  string // hosting (network), exit (tor), the malware name (botnet), else empty
+	kind   string // network, connection, relay, tor or botnet
+	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -100,27 +108,46 @@ type torData struct {
 	exits int
 }
 
-// readTor reads the Tor addresses seen within torWindow before now. ok is false when the
-// table is missing or has no such row; the caller then skips the flag.
-func readTor(ctx context.Context, conn *pgx.Conn, now time.Time) (data torData, ok bool, err error) {
-	var table *string
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.tor_relays')::text`).Scan(&table); err != nil {
-		return data, false, err
+// newestSeen returns the newest last_seen_at of a table (never later than now) (a fixed name, never input). ok is false
+// when the table is missing or empty, or when that time is older than maxAge before now.
+func newestSeen(ctx context.Context, conn *pgx.Conn, table string, now time.Time, maxAge time.Duration) (newest time.Time, ok bool, err error) {
+	var reg *string
+	if err := conn.QueryRow(ctx, `SELECT to_regclass($1)::text`, table).Scan(&reg); err != nil {
+		return newest, false, err
 	}
-	if table == nil {
-		return data, false, nil
+	if reg == nil {
+		return newest, false, nil
 	}
-	cutoff := now.Add(-torWindow)
+	var t *time.Time
+	if err := conn.QueryRow(ctx, `SELECT LEAST(max(last_seen_at), $1) FROM `+table, now).Scan(&t); err != nil {
+		return newest, false, err
+	}
+	if t == nil || now.Sub(*t) > maxAge {
+		return newest, false, nil
+	}
+	return *t, true, nil
+}
+
+// readTor reads the Tor addresses seen within torWindow before the newest seen time of the
+// table. ok is false when the table is missing or empty or its newest time is older than
+// torMaxAge; the caller then skips the flag. age is the age of that newest time.
+func readTor(ctx context.Context, conn *pgx.Conn, now time.Time) (data torData, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.tor_relays", now, torMaxAge)
+	if err != nil || !ok {
+		return data, 0, false, err
+	}
+	age = now.Sub(newest)
+	cutoff := newest.Add(-torWindow)
 	rows, err := conn.Query(ctx, `SELECT host(ip), COALESCE(exit_seen_at > $1, false) FROM public.tor_relays WHERE last_seen_at > $1`, cutoff)
 	if err != nil {
-		return data, false, err
+		return data, 0, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var text string
 		var exit bool
 		if err := rows.Scan(&text, &exit); err != nil {
-			return data, false, err
+			return data, 0, false, err
 		}
 		addr, perr := netip.ParseAddr(text)
 		if perr != nil {
@@ -134,32 +161,31 @@ func readTor(ctx context.Context, conn *pgx.Conn, now time.Time) (data torData, 
 		data.rows = append(data.rows, row)
 	}
 	if err := rows.Err(); err != nil {
-		return data, false, err
+		return data, 0, false, err
 	}
-	return data, len(data.rows) > 0, nil
+	return data, age, len(data.rows) > 0, nil
 }
 
-// readBotnet reads the botnet command-and-control addresses seen within botnetWindow before now
-// with a confidence of at least botnetMinConfidence. ok is false when the table is missing or has
-// no such row; the caller then skips the flag.
-func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, ok bool, err error) {
-	var table *string
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.botnet_c2_servers')::text`).Scan(&table); err != nil {
-		return nil, false, err
+// readBotnet reads the botnet command-and-control addresses seen within botnetWindow before the
+// newest seen time of the table with a confidence of at least botnetMinConfidence. ok is false
+// when the table is missing or empty or its newest time is older than botnetMaxAge; the caller
+// then skips the flag. age is the age of that newest time.
+func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.botnet_c2_servers", now, botnetMaxAge)
+	if err != nil || !ok {
+		return nil, 0, false, err
 	}
-	if table == nil {
-		return nil, false, nil
-	}
+	age = now.Sub(newest)
 	res, err := conn.Query(ctx, `SELECT host(ip), COALESCE(malware, '') FROM public.botnet_c2_servers WHERE last_seen_at > $1 AND confidence >= $2`,
-		now.Add(-botnetWindow), botnetMinConfidence)
+		newest.Add(-botnetWindow), botnetMinConfidence)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	defer res.Close()
 	for res.Next() {
 		var text, malware string
 		if err := res.Scan(&text, &malware); err != nil {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		addr, perr := netip.ParseAddr(text)
 		if perr != nil {
@@ -168,9 +194,9 @@ func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inpu
 		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "botnet", value: malware})
 	}
 	if err := res.Err(); err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
-	return rows, len(rows) > 0, nil
+	return rows, age, len(rows) > 0, nil
 }
 
 // Collect reads the inputs and writes risk-input.csv.gz. Only the announced prefixes are
@@ -208,28 +234,43 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	}
 	nets = nil
 
-	tor, ok, err := readTor(ctx, conn, p.now())
+	tor, torAge, ok, err := readTor(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read tor relays: %w", err)
 	}
 	if ok {
 		rows = append(rows, tor.rows...)
 		out.TorAddresses, out.TorExits = len(tor.rows), tor.exits
+		out.TorNewestAgeHours = int(torAge / time.Hour)
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "tor")
-		p.log("collect: tor: no recent relay addresses, the flag is skipped")
+		p.log("collect: tor: no relay address seen within 7 days, the flag is skipped")
 	}
 
-	botnet, ok, err := readBotnet(ctx, conn, p.now())
+	botnet, botnetAge, ok, err := readBotnet(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read botnet servers: %w", err)
 	}
 	if ok {
 		rows = append(rows, botnet...)
 		out.BotnetAddresses = len(botnet)
+		out.BotnetNewestAgeDays = int(botnetAge / (24 * time.Hour))
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "botnet")
-		p.log("collect: botnet: no recent command-and-control addresses, the flag is skipped")
+		p.log("collect: botnet: no command-and-control address seen within 60 days, the flag is skipped")
+	}
+
+	connRes, connBad, ok, err := readConnection(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read customer names: %w", err)
+	}
+	if ok {
+		rows = append(rows, connRes.rows...)
+		out.ConnectionNets, out.ConnByWords, out.ConnByDomain = len(connRes.rows), connRes.byWords, connRes.byDomain
+		out.ConnDomains, out.ConnKinds, out.ConnBad = connRes.domainsLearned, connRes.kinds, connBad
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "connection")
+		p.log("collect: connection: no recent customer names, the connection type is skipped")
 	}
 
 	relay, err := p.readRelay(ctx)
@@ -250,6 +291,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, relay %d prefixes, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.RelayPrefixes, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

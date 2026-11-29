@@ -20,7 +20,7 @@ const networksQuery = `SELECT a.asn, COALESCE(d.doc #>> '{metadata,category}', '
 		ARRAY(SELECT t.e FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.doc #> '{prefixes,ipv4}') = 'array' THEN d.doc #> '{prefixes,ipv4}' ELSE '[]'::jsonb END) AS t(e) WHERE t.e IS NOT NULL),
 		ARRAY(SELECT t.e FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.doc #> '{prefixes,ipv6}') = 'array' THEN d.doc #> '{prefixes,ipv6}' ELSE '[]'::jsonb END) AS t(e) WHERE t.e IS NOT NULL)
 	FROM public.asn a
-	CROSS JOIN LATERAL (SELECT CASE WHEN a.json LIKE '{%' THEN a.json::jsonb END AS doc) d
+	CROSS JOIN LATERAL (SELECT CASE WHEN ltrim(a.json, E' \t\r\n') LIKE '{%' THEN a.json::jsonb END AS doc) d
 	WHERE ` + ipdata.SeenAtFilter + ` ORDER BY a.asn`
 
 // networksFallbackQuery sends the whole json, for the case that networksQuery cannot cast one
@@ -118,7 +118,7 @@ func topCategories(all map[string]int, max int) map[string]int {
 // parseNetworkPrefix accepts a masked, public prefix: IPv4 /8 to /24, IPv6 /16 to /48.
 func parseNetworkPrefix(text string) (netip.Prefix, bool) {
 	p, err := netip.ParsePrefix(strings.TrimSpace(text))
-	if err != nil || p != p.Masked() || p.Addr().Is4In6() || !ipdata.PublicAddr(p.Addr()) {
+	if err != nil || p != p.Masked() || p.Addr().Is4In6() || !ipdata.PublicPrefix(p) {
 		return netip.Prefix{}, false
 	}
 	lo, hi := 8, 24
@@ -170,20 +170,33 @@ func readNetworks(ctx context.Context, conn *pgx.Conn) (*netData, error) {
 }
 
 // parseWholeJSON reads the category and the prefixes out of a whole public.asn.json value; a
-// document that does not parse has none.
+// document that does not parse has none. Like the main query, a prefix list that is not an array
+// is empty and an entry that is not a string is skipped (the others of the network stay).
 func parseWholeJSON(raw string) (string, []string) {
 	var doc struct {
 		Metadata struct {
 			Category any `json:"category"`
 		} `json:"metadata"`
 		Prefixes struct {
-			IPv4 []string `json:"ipv4"`
-			IPv6 []string `json:"ipv6"`
+			IPv4 json.RawMessage `json:"ipv4"`
+			IPv6 json.RawMessage `json:"ipv6"`
 		} `json:"prefixes"`
 	}
 	if json.Unmarshal([]byte(raw), &doc) != nil {
 		return "", nil
 	}
 	category, _ := doc.Metadata.Category.(string)
-	return category, append(doc.Prefixes.IPv4, doc.Prefixes.IPv6...)
+	var out []string
+	for _, list := range []json.RawMessage{doc.Prefixes.IPv4, doc.Prefixes.IPv6} {
+		var items []any
+		if json.Unmarshal(list, &items) != nil {
+			continue
+		}
+		for _, it := range items {
+			if s, ok := it.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return category, out
 }

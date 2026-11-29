@@ -15,6 +15,9 @@ import (
 	"openipdata.org/hatchet/ipdata"
 )
 
+// familyDropped marks, inside parseRow only, a family that failed familyOK.
+const familyDropped = "\x00dropped"
+
 const timeLayout = "2006-01-02 15:04:05"
 
 // Row is one botnet command-and-control address.
@@ -32,6 +35,29 @@ type Result struct {
 	Lines      int   // data lines read
 	IPPortRows int   // ip:port rows of threat type botnet_cc, valid or not
 	Bad        map[string]int
+	// FamilyDropped counts rows used without their family because it did not pass familyOK.
+	FamilyDropped int
+}
+
+// now is the clock of the future-time check; a test replaces it.
+var now = time.Now
+
+// maxFuture is how far after now a last_seen_utc may be.
+const maxFuture = 24 * time.Hour
+
+// familyOK is the builder's rule: 1 to 48 bytes of ASCII letters, digits, space and ._-+().
+func familyOK(v string) bool {
+	if len(v) == 0 || len(v) > 48 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(" ._-+()", c) >= 0 {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func (r *Result) withFamily() int {
@@ -170,6 +196,10 @@ func parseCSV(r io.Reader) (*Result, error) {
 			res.Bad[reason]++
 			continue
 		}
+		if row.Malware == familyDropped {
+			row.Malware = ""
+			res.FamilyDropped++
+		}
 		add(best, row)
 	}
 	if !haveCols && res.Lines == 0 && header == "" {
@@ -228,12 +258,18 @@ func parseRow(rec []string, c columns) (Row, string) {
 	if seen.IsZero() {
 		return row, "bad_time"
 	}
+	// neither the seen time actually used nor the first seen time may lie in the future
+	if limit := now().Add(maxFuture); seen.After(limit) || first.After(limit) {
+		return row, "bad_time"
+	}
 	if first.IsZero() || first.After(seen) {
 		first = seen
 	}
 	family := strings.TrimSpace(rec[c.malware])
-	if strings.EqualFold(family, "Unknown malware") || len(family) > 64 {
+	if strings.EqualFold(family, "Unknown malware") || family == "" {
 		family = ""
+	} else if !familyOK(family) {
+		family = familyDropped
 	}
 	return Row{Addr: addr, Malware: family, Confidence: conf, FirstSeen: first, LastSeen: seen}, ""
 }

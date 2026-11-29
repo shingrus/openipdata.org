@@ -71,6 +71,32 @@ func PublicAddr(addr netip.Addr) bool {
 	return true
 }
 
+// PublicPrefix reports whether the whole prefix is public: its first address is, and it overlaps
+// no non-public block (100.0.0.0/8 holds 100.64.0.0/10, so it is not public; a prefix wider than
+// 2000::/3 is not either).
+func PublicPrefix(p netip.Prefix) bool {
+	if !p.IsValid() || !PublicAddr(p.Addr()) {
+		return false
+	}
+	if p.Addr().Is6() {
+		if p.Bits() < globalV6.Bits() {
+			return false
+		}
+		for _, n := range nonPublicV6 {
+			if n.Overlaps(p) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, n := range NonPublicV4 {
+		if n.Overlaps(p) {
+			return false
+		}
+	}
+	return true
+}
+
 // PublicV4 reports whether addr is a public IPv4 address (or an IPv4-mapped one).
 func PublicV4(addr netip.Addr) bool {
 	addr = addr.Unmap()

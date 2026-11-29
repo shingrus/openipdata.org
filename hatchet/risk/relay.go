@@ -88,7 +88,7 @@ func readLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
 
 func parseRelayPrefix(text string) (netip.Prefix, bool) {
 	p, err := netip.ParsePrefix(strings.TrimSpace(text))
-	if err != nil || p != p.Masked() || p.Addr().Is4In6() || !ipdata.PublicAddr(p.Addr()) {
+	if err != nil || p != p.Masked() || p.Addr().Is4In6() || !ipdata.PublicPrefix(p) {
 		return netip.Prefix{}, false
 	}
 	lo, hi := 16, 32
@@ -124,10 +124,14 @@ func (p *Pipeline) readRelay(ctx context.Context) (relayResult, error) {
 	if url == "" {
 		url = relayURL
 	}
-	status, err := fetchWithin(ctx, download.Capped(client, maxRelayFile), url, path, p.now(), relayMaxAge)
+	status, err := fetchWithin(ctx, download.Capped(client, maxRelayFile), url, path, p.now(), relayMaxAge, p.log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return skipped, ctx.Err()
+		}
+		var le *localError
+		if errors.As(err, &le) {
+			return skipped, err // a local file error fails the task
 		}
 		p.log("collect: relay: fetch failed and no recent saved copy: %v", err)
 		return skipped, nil
@@ -161,22 +165,32 @@ func removeRelayCopy(path string) {
 
 // fetchWithin downloads like download.File and touches the .checked stamp; when the server
 // fails, a copy that the server confirmed less than maxAge ago is used (status "saved copy").
-func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, now time.Time, maxAge time.Duration) (string, error) {
+func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, now time.Time, maxAge time.Duration, logf func(string, ...any)) (string, error) {
 	checked := path + ".checked"
 	status, err := download.File(ctx, client, rawURL, path)
 	if err == nil {
 		if err := os.WriteFile(checked, nil, 0o640); err != nil {
-			return "", err
+			return "", &localError{err}
 		}
-		return status, os.Chtimes(checked, now, now)
+		if err := os.Chtimes(checked, now, now); err != nil {
+			return "", &localError{err}
+		}
+		return status, nil
 	}
 	if ctx.Err() != nil {
 		return "", err
 	}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if info, statErr := os.Stat(checked); statErr == nil && now.Sub(info.ModTime()) < maxAge {
+			logf("collect: relay: fetch failed, the saved copy stands in")
 			return "saved copy", nil
 		}
 	}
 	return "", err
 }
+
+// localError is a failure to write our own file, as opposed to a failed fetch.
+type localError struct{ err error }
+
+func (e *localError) Error() string { return e.err.Error() }
+func (e *localError) Unwrap() error { return e.err }

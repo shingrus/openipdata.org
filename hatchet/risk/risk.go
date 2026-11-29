@@ -19,11 +19,16 @@ import (
 )
 
 const (
-	relayURL            = "https://mask-api.icloud.com/egress-ip-ranges.csv"
-	maxRelayFile        = 64 << 20
-	relayMaxAge         = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
-	torWindow           = 26 * time.Hour
-	botnetWindow        = 30 * 24 * time.Hour
+	relayURL     = "https://mask-api.icloud.com/egress-ip-ranges.csv"
+	maxRelayFile = 64 << 20
+	relayMaxAge  = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
+	torWindow    = 26 * time.Hour
+	botnetWindow = 30 * 24 * time.Hour
+	// A window counts back from the newest last_seen_at of the table, so a collector outage
+	// does not drop the flag; the flag is skipped when even that newest time is older than
+	// the hard limit.
+	torMaxAge           = 7 * 24 * time.Hour
+	botnetMaxAge        = 60 * 24 * time.Hour
 	botnetMinConfidence = 50
 	minPrefixes         = 100000 // fewer valid announced prefixes: not the data
 	keepOutputDir       = 3
