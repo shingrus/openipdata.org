@@ -99,7 +99,7 @@ func TestWriteASNPrefixRowsPostgres(t *testing.T) {
 	rowsOf := func(reduced, whole string) (string, int, int) {
 		var sb strings.Builder
 		w := csv.NewWriter(&sb)
-		asns, prefixes, err := writeASNPrefixRows(ctx, conn, reduced, whole, w)
+		asns, prefixes, _, err := writeASNPrefixRows(ctx, conn, reduced, whole, 0, w)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -28,7 +28,7 @@ func bgpLayerOf(t *testing.T, communities, feeds string) (string, bgpStats) {
 	var st bgpStats
 	out := layerRows(t, func(w *csv.Writer) error {
 		var err error
-		st, err = bgpRows(c, f, w)
+		st, err = bgpRows(c, f, nil, w)
 		return err
 	})
 	return strings.TrimPrefix(out, feedHeader), st
@@ -339,7 +339,7 @@ func TestDownloadBGP(t *testing.T) {
 		logs, fetched = nil, nil
 		p := &Pipeline{Progress: func(s string) { logs = append(logs, s) }}
 		src := Source{Rows: map[string]int{}, R2Uploaded: map[string]string{}}
-		return src, p.downloadBGP(context.Background(), fakeFetch(objects, &fetched), downloads, layers, now, &src)
+		return src, p.downloadBGP(context.Background(), fakeFetch(objects, &fetched), nil, downloads, layers, now, &src)
 	}
 	skipped := func(src Source, err error, what string) {
 		t.Helper()
@@ -416,7 +416,7 @@ func TestDownloadBGP(t *testing.T) {
 	cancelled := func(context.Context, string, string, string) (publish.ObjectInfo, bool, error) {
 		return publish.ObjectInfo{}, false, context.Canceled
 	}
-	if err := p.downloadBGP(ctx, cancelled, downloads, layers, now, &Source{Rows: map[string]int{}, R2Uploaded: map[string]string{}}); !errors.Is(err, context.Canceled) {
+	if err := p.downloadBGP(ctx, cancelled, nil, downloads, layers, now, &Source{Rows: map[string]int{}, R2Uploaded: map[string]string{}}); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,12 @@ import (
 // The json column is read reduced to its prefixes object (ipdata.PrefixesJSON);
 // pdbWholeQuery is the same with the whole json, for a damaged value (writeASNPrefixRows).
 const pdbMinDominance = 0.4
+
+// pdbMinBitsV4: 30-pdb writes no IPv4 row broader than a /16 (fewer than 16 prefix bits); IPv6 and
+// 40-hosting are unchanged. Measured 2026-11-29 on RIPE Atlas: dropping the 772 IPv4 rows broader
+// than /16 (247M addresses) gave +20 right and 8 lost probes (net +12), the guesses fill those
+// addresses; PeeringDB rows were right 39% at /8-/15, 47% at /16-/19, 63% at /20-/23, 74% at /24.
+const pdbMinBitsV4 = 16
 
 var (
 	pdbQuery      = pdbSelect(ipdata.PrefixesJSON)
@@ -77,13 +84,15 @@ func hostingSelect(doc string) string {
 
 // writePDBRows writes every announced prefix of those ASNs as a layer row
 // with the PeeringDB country and city.
-func writePDBRows(ctx context.Context, dsn string, w *csv.Writer) (asns, prefixes int, err error) {
+// It returns the ASNs that had a prefix, the rows written and the IPv4 rows skipped for having
+// fewer than pdbMinBitsV4 prefix bits.
+func writePDBRows(ctx context.Context, dsn string, w *csv.Writer) (asns, prefixes, broad int, err error) {
 	conn, err := connect(ctx, dsn)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer conn.Close(ctx)
-	return writeASNPrefixRows(ctx, conn, pdbQuery, pdbWholeQuery, w)
+	return writeASNPrefixRows(ctx, conn, pdbQuery, pdbWholeQuery, pdbMinBitsV4, w)
 }
 
 // connect opens the read-only connection. There is no schema.Ensure in this
@@ -102,11 +111,12 @@ func connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 
 // writeASNPrefixRows runs a query that returns (public.asn.json or its prefixes object,
 // country, city) and writes every announced prefix of each ASN as a layer row. It returns the
-// number of ASNs that had a prefix and the number of prefixes. A damaged json value fails the
+// number of ASNs that had a prefix (counted before the cut), the number of rows written and the
+// number of IPv4 rows skipped for having fewer than minBitsV4 prefix bits (0 = no cut). A damaged json value fails the
 // reduced query (a document Postgres cannot cast to jsonb, ipdata.WithJSONFallback) and the read is repeated with the whole query. The CSV writer
 // is never touched by a failed pass: a pass collects its rows in memory and they are written
 // only after it has read every row, so nothing is written twice or half.
-func writeASNPrefixRows(ctx context.Context, conn *pgx.Conn, reduced, whole string, w *csv.Writer) (asns, prefixes int, err error) {
+func writeASNPrefixRows(ctx context.Context, conn *pgx.Conn, reduced, whole string, minBitsV4 int, w *csv.Writer) (asns, prefixes, broad int, err error) {
 	var rows []prefixRow
 	err = ipdata.WithJSONFallback(reduced, whole, func(query string) error {
 		var perr error
@@ -114,12 +124,28 @@ func writeASNPrefixRows(ctx context.Context, conn *pgx.Conn, reduced, whole stri
 		return perr
 	})
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
+	rows, broad = dropBroadV4(rows, minBitsV4)
 	for _, r := range rows {
 		layerRow(w, r.prefix, r.code, r.city)
 	}
-	return asns, len(rows), nil
+	return asns, len(rows), broad, nil
+}
+
+// dropBroadV4 removes the IPv4 rows with fewer than minBitsV4 prefix bits and counts them.
+func dropBroadV4(rows []prefixRow, minBitsV4 int) ([]prefixRow, int) {
+	if minBitsV4 <= 0 {
+		return rows, 0
+	}
+	kept := rows[:0:0]
+	for _, r := range rows {
+		if p, err := netip.ParsePrefix(r.prefix); err == nil && p.Addr().Is4() && p.Bits() < minBitsV4 {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, len(rows) - len(kept)
 }
 
 // prefixRow is one layer row read by readASNPrefixRows.
@@ -168,7 +194,7 @@ func writeHostingRows(ctx context.Context, dsn string, w *csv.Writer) (int, erro
 	if columns < 5 {
 		return 0, ErrNoRows
 	}
-	_, prefixes, err := writeASNPrefixRows(ctx, conn, hostingQuery, hostingWholeQuery, w)
+	_, prefixes, _, err := writeASNPrefixRows(ctx, conn, hostingQuery, hostingWholeQuery, 0, w)
 	if err != nil {
 		return 0, err
 	}

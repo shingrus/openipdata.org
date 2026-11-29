@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math/bits"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -356,14 +357,18 @@ type bgpStats struct {
 	Prefixes int // prefixes in the communities file
 	Known    int // prefixes with a known city (the truth)
 	Rules    int // values that are a rule
-	Located  int // prefixes that got a city
-	Rows     int
+	Located  int // prefixes that got a city (before the cut)
+	Rows     int // rows written
+	// CutSmallCity and CutBigASN are the rows the cut left out; a row for both counts once, as small city.
+	CutSmallCity, CutBigASN int
 }
 
 // bgpRows is the 25-bgp layer (see the top of this file): it reads the communities
 // file and the geofeed layer file and writes the rows to w. Pure: no database, no
-// network. A problem with the communities file is a *bgpInputError.
-func bgpRows(communitiesPath, feedsPath string, w *csv.Writer) (bgpStats, error) {
+// network. A row the cut decides against (bgpcut.go; nil cuts nothing) is not written and is
+// counted in CutSmallCity or CutBigASN; Rows counts the rows written. A problem with the
+// communities file is a *bgpInputError.
+func bgpRows(communitiesPath, feedsPath string, cut *bgpCut, w *csv.Writer) (bgpStats, error) {
 	var st bgpStats
 	tbl, err := readBGPFile(communitiesPath)
 	if err != nil {
@@ -549,10 +554,18 @@ func bgpRows(communitiesPath, feedsPath string, w *csv.Writer) (bgpStats, error)
 				size--
 			}
 			a := uint32(lo)
+			lo += 1 << size
+			switch cut.decide(a, country, name) {
+			case bgpCutSmallCity:
+				st.CutSmallCity++
+				continue
+			case bgpCutBigASN:
+				st.CutBigASN++
+				continue
+			}
 			addr := netip.AddrFrom4([4]byte{byte(a >> 24), byte(a >> 16), byte(a >> 8), byte(a)})
 			w.Write([]string{netip.PrefixFrom(addr, 32-size).String(), country, "", name, bgpSource})
 			st.Rows++
-			lo += 1 << size
 		}
 	}
 	return st, nil
@@ -603,7 +616,7 @@ func (p *Pipeline) fetchOptionalLayer(ctx context.Context, fetch r2Fetch, saved,
 // communities file, no geofeed layer or no row skips it (src.SkippedLayers, a warning).
 // Unlike 60-whois and 70-geofeeds it never adds to src.StaleLayers, so the health
 // check ping is still sent. Only a cancelled context or a failure to write the layer fails.
-func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, downloads, layers string, now time.Time, src *Source) error {
+func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, client *http.Client, downloads, layers string, now time.Time, src *Source) error {
 	skip := func(format string, args ...any) { p.skipLayer(src, BGPLayer, format, args...) }
 	feeds := filepath.Join(layers, FeedsLayer)
 	if _, err := os.Stat(feeds); err != nil {
@@ -617,10 +630,17 @@ func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, downloads, la
 	if ok, err := p.fetchOptionalLayer(ctx, fetch, saved, bgp.CommunitiesKey, BGPLayer, "sync-bgp", rowsMaxAge, now, src); err != nil || !ok {
 		return err
 	}
+	// The cut needs GeoNames and the ASN prefixes of this run (downloadASNFeed saved them); a
+	// missing one only turns its cut off (client nil, as in a test: no GeoNames fetch).
+	var cut *bgpCut
+	src.BGPCut = "off: no GeoNames or ASN prefixes"
+	if client != nil {
+		cut, src.BGPCut = p.loadBGPCut(ctx, client, now)
+	}
 	var stats bgpStats
 	rows, err := writeLayer(filepath.Join(layers, BGPLayer), func(w *csv.Writer) error {
 		var err error
-		stats, err = bgpRows(saved, feeds, w)
+		stats, err = bgpRows(saved, feeds, cut, w)
 		if err == nil && stats.Rows == 0 {
 			err = ErrNoRows
 		}
@@ -641,8 +661,9 @@ func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, downloads, la
 		return fmt.Errorf("BGP community rows: %w", err)
 	}
 	src.BGPRules, src.BGPKnown, src.BGPPrefixes = stats.Rules, stats.Known, stats.Located
+	src.BGPCutSmallCity, src.BGPCutBigASN = stats.CutSmallCity, stats.CutBigASN
 	src.Rows[BGPLayer] = rows
-	p.log("download: BGP communities: %d prefixes, %d with a geofeed city, %d rules, %d prefixes located, %d rows", stats.Prefixes, stats.Known, stats.Rules, stats.Located, rows)
+	p.log("download: BGP communities: %d prefixes, %d with a geofeed city, %d rules, %d prefixes located, %d rows (cut: %s, %d small city, %d big ASN)", stats.Prefixes, stats.Known, stats.Rules, stats.Located, rows, src.BGPCut, stats.CutSmallCity, stats.CutBigASN)
 	return nil
 }
 
@@ -653,7 +674,9 @@ func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, downloads, la
 func (p *Pipeline) holdoutBGP(kept, out string, replace map[string]string) (note string, err error) {
 	replace[BGPLayer] = ""
 	rows, err := writeLayer(out, func(w *csv.Writer) error {
-		_, err := bgpRows(filepath.Join(p.dir(), "downloads", bgp.OutFile), kept, w)
+		// The same cut from the saved GeoNames copy and ASN prefixes (no fetch).
+		cut, _ := p.loadBGPCut(context.Background(), nil, time.Time{})
+		_, err := bgpRows(filepath.Join(p.dir(), "downloads", bgp.OutFile), kept, cut, w)
 		return err
 	})
 	var inputErr *bgpInputError

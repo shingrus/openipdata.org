@@ -234,6 +234,7 @@ type Source struct {
 	StatsStatus map[string]string `json:"stats_status"`
 	GeoBlocks   string            `json:"geo_ip_blocks_status"`
 	PDBASNs     int               `json:"pdb_asns"`
+	PDBBroad    int               `json:"pdb_broad_skipped"`
 	// ASNFeedASNs is the number of ASNs in the 38-asn-geofeed layer.
 	ASNFeedASNs int `json:"asn_feed_asns"`
 	// ASNFeedStates is the number of its decisions (an ASN and an address family) whose rows carry a
@@ -254,6 +255,12 @@ type Source struct {
 	BGPRules    int `json:"bgp_rules"`
 	BGPKnown    int `json:"bgp_known_prefixes"`
 	BGPPrefixes int `json:"bgp_prefixes"`
+	// BGPCut says which cuts of the 25-bgp layer ran ("on", "partial: no GeoNames", "partial: no
+	// ASN prefixes", "off: ..."); the two counts are the rows left out (a row for both counts as
+	// small city). bgp_prefixes is before the cut; the rows written are in rows["25-bgp.csv.gz"].
+	BGPCut          string `json:"bgp_cut,omitempty"`
+	BGPCutSmallCity int    `json:"bgp_cut_small_city"`
+	BGPCutBigASN    int    `json:"bgp_cut_big_asn"`
 	// R2Uploaded tells when sync-geofeeds uploaded each R2 layer in the build.
 	R2Uploaded map[string]string `json:"r2_layers_uploaded"`
 	// R2Reused lists the R2 layers that were not downloaded because the copy saved by
@@ -411,7 +418,7 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 
 	// 3. PeeringDB rows.
 	rows, err = writeLayer(filepath.Join(layers, PDBLayer), func(w *csv.Writer) error {
-		asns, _, err := writePDBRows(ctx, p.PGSQL, w)
+		asns, _, broad, err := writePDBRows(ctx, p.PGSQL, w)
 		if err == nil && asns < minPDBASNs {
 			err = fmt.Errorf("%d ASNs, fewer than %d", asns, minPDBASNs)
 		}
@@ -419,13 +426,14 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 			return fmt.Errorf("PeeringDB rows: %w", err)
 		}
 		src.PDBASNs = asns
+		src.PDBBroad = broad
 		return nil
 	})
 	if err != nil {
 		return src, err
 	}
 	src.Rows[PDBLayer] = rows
-	p.log("download: PeeringDB rows for %d ASNs, %d prefixes", src.PDBASNs, rows)
+	p.log("download: PeeringDB rows for %d ASNs, %d prefixes, %d broad IPv4 skipped", src.PDBASNs, rows, src.PDBBroad)
 
 	// 4. Hosting networks with all facilities in one city.
 	write := p.writeHosting
@@ -485,7 +493,7 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 
 	// 12. The cities that BGP community values stand for (sync-bgp's file in R2), learned on
 	// the geofeed layer.
-	if err := p.downloadBGP(ctx, r2.DownloadIfChanged, downloads, layers, now, &src); err != nil {
+	if err := p.downloadBGP(ctx, r2.DownloadIfChanged, client, downloads, layers, now, &src); err != nil {
 		return src, err
 	}
 
