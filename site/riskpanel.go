@@ -20,6 +20,12 @@ var connLabel = map[string]string{"residential": "Home connection", "mobile": "M
 // Cloud row shows them.
 var cloudNames = map[string]string{"aws": "AWS", "google": "Google Cloud", "azure": "Microsoft Azure", "oracle": "Oracle Cloud", "cloudflare": "Cloudflare", "fastly": "Fastly", "linode": "Akamai (Linode)", "digitalocean": "DigitalOcean", "vultr": "Vultr", "huawei": "Huawei Cloud", "hostinger": "Hostinger"}
 
+// vpnNames are the providers of the risk file's vpn_provider key (the file names of the
+// Joe12387 lists) and how the VPN pair shows them; an unknown slug shows "Yes".
+var vpnNames = map[string]string{"airvpn": "AirVPN", "ivpn": "IVPN", "mullvad": "Mullvad", "nordvpn": "NordVPN", "ovpn": "OVPN", "pia": "Private Internet Access", "protonvpn": "Proton VPN", "riseupvpn": "Riseup VPN", "surfshark": "Surfshark", "windscribe": "Windscribe"}
+
+var vpnSlugRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
 var cloudRegionRE = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
 
 // riskRecord is a record of the ip2risk MMDB. A key is present only when true
@@ -29,6 +35,8 @@ type riskRecord struct {
 	Tor           bool     `maxminddb:"tor"`
 	TorExit       bool     `maxminddb:"tor_exit"`
 	Relay         bool     `maxminddb:"relay"`
+	VPN           bool     `maxminddb:"vpn"`
+	VPNProvider   string   `maxminddb:"vpn_provider"` // a slug, only when known
 	Unannounced   bool     `maxminddb:"unannounced"`
 	Abuse         bool     `maxminddb:"abuse"`           // probed the trap paths of our own sites
 	AbuseHits     uint32   `maxminddb:"abuse_hits"`      // hits in the 30 day window (90 days when AbuseOld)
@@ -36,6 +44,8 @@ type riskRecord struct {
 	AbuseOld      bool     `maxminddb:"abuse_old"`       // met only over the last 90 days
 	Botnet        bool     `maxminddb:"botnet"`
 	BotnetFamily  string   `maxminddb:"botnet_family"`
+	Attacker      bool     `maxminddb:"attacker"`
+	AttackerLists uint16   `maxminddb:"attacker_lists"` // blocklists that name the address
 	Score         uint16   `maxminddb:"risk_score"`
 	Level         string   `maxminddb:"risk_level"`
 	Reasons       []string `maxminddb:"risk_reasons"`
@@ -63,6 +73,12 @@ func (r *riskRecord) norm() {
 	default:
 		r.Connection = ""
 	}
+	if !r.VPN || !vpnSlugRE.MatchString(r.VPNProvider) {
+		r.VPNProvider = ""
+	}
+	if !r.Attacker {
+		r.AttackerLists = 0
+	}
 	r.BotnetFamily = clip(r.BotnetFamily, 48)
 	if !r.Abuse {
 		r.AbuseOld = false
@@ -89,7 +105,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -145,7 +161,7 @@ type riskPair struct {
 
 // riskPanel is the Risk panel: one band with a traffic light on its side (Lit is
 // the lamp that is on, 0 red, 1 orange, 2 green), the score, the level text and
-// short pairs: Tor, Botnet and Abuse always, the others only when set or known.
+// short pairs: Tor, VPN, Botnet and Abuse always, the others only when set or known.
 type riskPanel struct {
 	Class string // h, m or l: the colour of the lit lamp and the score
 	Lit   int
@@ -182,8 +198,8 @@ func (s *server) riskPanelFor(a netip.Addr, conn, host string) *riskPanel {
 }
 
 // riskPairs are the pairs of the band: Connection (a positive label, with the
-// tick), Cloud, Hosting (the organisation's name), Unannounced and Private Relay
-// only when set or known, then Tor, Botnet and Abuse always (`no` when not set, a
+// tick), Cloud, Hosting (the organisation's name), Unannounced, Private Relay and Attacker
+// only when set or known, then Tor, VPN, Botnet and Abuse always (`no` when not set, a
 // dash when the build skipped that flag: unknown stays unknown).
 func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []riskPair {
 	var p []riskPair
@@ -205,6 +221,16 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 	if rec.Relay {
 		p = append(p, riskPair{K: "Private Relay", V: "yes"})
 	}
+	if rec.Attacker {
+		v := "yes"
+		switch {
+		case rec.AttackerLists == 1:
+			v = "on 1 list"
+		case rec.AttackerLists > 1:
+			v = "on " + strconv.Itoa(int(rec.AttackerLists)) + " lists"
+		}
+		p = append(p, riskPair{K: "Attacker", V: v})
+	}
 	no := func(flag string) string {
 		if skipped[flag] {
 			return "\u2014"
@@ -217,6 +243,10 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 		tor = "exit relay"
 	case rec.Tor:
 		tor = "relay"
+	}
+	vpn := no("vpn")
+	if rec.VPN {
+		vpn = firstNonEmpty(vpnNames[rec.VPNProvider], "yes")
 	}
 	bot := no("botnet")
 	if rec.Botnet {
@@ -240,5 +270,5 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 			abuse += "last " + t.Format("2 Jan")
 		}
 	}
-	return append(p, riskPair{K: "Tor", V: tor}, riskPair{K: "Botnet", V: bot}, riskPair{K: "Abuse", V: abuse})
+	return append(p, riskPair{K: "Tor", V: tor}, riskPair{K: "VPN", V: vpn}, riskPair{K: "Botnet", V: bot}, riskPair{K: "Abuse", V: abuse})
 }

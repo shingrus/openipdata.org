@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,15 @@ type CollectOutput struct {
 	TorExits            int            `json:"tor_exits"`
 	TorNewestAgeHours   int            `json:"tor_newest_age_hours"`
 	BotnetNewestAgeDays int            `json:"botnet_newest_age_days"`
+	BotnetCDNDropped    int            `json:"botnet_cdn_dropped"`
+	AttackerAddresses   int            `json:"attacker_addresses"`
+	AttackerNewestAge   int            `json:"attacker_newest_age_hours"`
+	C2FeedAddresses     int            `json:"c2_feed_addresses"`
+	C2FeedSources       map[string]int `json:"c2_feed_sources,omitempty"`
+	C2FeedNewestAge     map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
+	VPNPrefixes         int            `json:"vpn_prefixes"`
+	VPNProviders        map[string]int `json:"vpn_providers,omitempty"`
+	VPNNewestAgeHours   int            `json:"vpn_newest_age_hours"`
 	RelayPrefixes       int            `json:"relay_prefixes"`
 	BotnetAddresses     int            `json:"botnet_addresses"`
 	AbuseAddresses      int            `json:"abuse_addresses"`
@@ -56,8 +66,8 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, relay, tor, botnet or abuse
-	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
+	kind   string // network, connection, cloud, relay, tor, vpn, botnet, attacker or abuse
+	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -179,6 +189,186 @@ func readTor(ctx context.Context, conn *pgx.Conn, now time.Time) (data torData, 
 		return data, 0, false, err
 	}
 	return data, age, len(data.rows) > 0, nil
+}
+
+// readVPN reads the VPN prefixes seen within vpnWindow before the newest seen time of the table,
+// one row per (prefix, provider); the value is the provider slug, empty for an X4BNet range. ok is
+// false when the table is missing or empty or its newest time is older than vpnMaxAge; the caller
+// then skips the flag. age is the age of that newest time; providers counts rows per slug.
+func readVPN(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, providers map[string]int, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.vpn_addresses", now, vpnMaxAge)
+	if err != nil || !ok {
+		return nil, nil, 0, false, err
+	}
+	age = now.Sub(newest)
+	res, err := conn.Query(ctx, `SELECT text(prefix), provider FROM public.vpn_addresses WHERE last_seen_at > $1`, newest.Add(-vpnWindow))
+	if err != nil {
+		return nil, nil, 0, false, err
+	}
+	defer res.Close()
+	providers = map[string]int{}
+	for res.Next() {
+		var text, provider string
+		if err := res.Scan(&text, &provider); err != nil {
+			return nil, nil, 0, false, err
+		}
+		prefix, perr := netip.ParsePrefix(text)
+		if perr != nil {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: prefix, kind: "vpn", value: provider})
+		if provider != "" {
+			providers[provider]++
+		}
+	}
+	if err := res.Err(); err != nil {
+		return nil, nil, 0, false, err
+	}
+	return rows, providers, age, len(rows) > 0, nil
+}
+
+// dropCDNBotnet removes every botnet row whose address lies inside a Cloudflare or Fastly range of
+// the cloud rows: one shared CDN address would flag every site behind it. When those ranges could
+// not be read (no such cloud row) nothing is dropped. It returns the rows and how many were dropped.
+func dropCDNBotnet(rows, cloud []inputRow) ([]inputRow, int) {
+	var cdn []netip.Prefix
+	for _, c := range cloud {
+		if id, _, _ := strings.Cut(c.value, "/"); id == "cloudflare" || id == "fastly" {
+			cdn = append(cdn, c.prefix)
+		}
+	}
+	if len(cdn) == 0 {
+		return rows, 0
+	}
+	kept, dropped := rows[:0], 0
+	for _, r := range rows {
+		in := false
+		if r.kind == "botnet" {
+			for _, p := range cdn {
+				if p.Contains(r.prefix.Addr()) {
+					in = true
+					break
+				}
+			}
+		}
+		if in {
+			dropped++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return kept, dropped
+}
+
+// readAttackers reads the addresses seen within attackerWindow before the newest seen time of the
+// table; the value is the number of blocklists. ok is false when the table is missing or empty or
+// its newest time is older than attackerMaxAge; the caller then skips the flag.
+func readAttackers(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.attacker_ips", now, attackerMaxAge)
+	if err != nil || !ok {
+		return nil, 0, false, err
+	}
+	age = now.Sub(newest)
+	res, err := conn.Query(ctx, `SELECT host(ip), lists FROM public.attacker_ips WHERE last_seen_at > $1`, newest.Add(-attackerWindow))
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer res.Close()
+	for res.Next() {
+		var text string
+		var lists int16
+		if err := res.Scan(&text, &lists); err != nil {
+			return nil, 0, false, err
+		}
+		addr, perr := netip.ParseAddr(text)
+		if perr != nil {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "attacker", value: strconv.Itoa(int(lists))})
+	}
+	if err := res.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	return rows, age, len(rows) > 0, nil
+}
+
+// c2FeedLimits are the window and the max age of a feed of public.c2_feed_servers. ViriBack rows
+// carry their own dates, so it keeps the botnet windows; C2IntelFeeds is a current list (the
+// source is refreshed every run), so it keeps 7 days. Any other source uses the botnet limits.
+func c2FeedLimits(source string) (window, maxAge time.Duration) {
+	if source == "c2intelfeeds" {
+		return 7 * 24 * time.Hour, 7 * 24 * time.Hour
+	}
+	return botnetWindow, botnetMaxAge
+}
+
+// readC2Feeds reads the botnet addresses of the feeds (public.c2_feed_servers) as botnet rows
+// (value = the family, empty when unknown), per source: each source has its own newest seen time
+// (never later than now), its own window before it and its own max age (c2FeedLimits). A source
+// whose newest time is older than its max age drops only its own rows. ages is the age of each
+// source's newest time in hours (every source in the table, also one that was dropped). The
+// table missing or empty gives no rows.
+func readC2Feeds(ctx context.Context, conn *pgx.Conn, now time.Time) (bySource map[string][]inputRow, ages map[string]int, err error) {
+	var reg *string
+	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.c2_feed_servers')::text`).Scan(&reg); err != nil || reg == nil {
+		return nil, nil, err
+	}
+	res, err := conn.Query(ctx, `SELECT source, LEAST(max(last_seen_at), $1) FROM public.c2_feed_servers GROUP BY source`, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	newest := map[string]time.Time{}
+	for res.Next() {
+		var source string
+		var t time.Time
+		if err := res.Scan(&source, &t); err != nil {
+			res.Close()
+			return nil, nil, err
+		}
+		newest[source] = t
+	}
+	res.Close()
+	if err := res.Err(); err != nil {
+		return nil, nil, err
+	}
+	bySource, ages = map[string][]inputRow{}, map[string]int{}
+	for source, t := range newest {
+		ages[source] = int(now.Sub(t) / time.Hour)
+		window, maxAge := c2FeedLimits(source)
+		if now.Sub(t) > maxAge {
+			continue
+		}
+		rs, err := conn.Query(ctx, `SELECT host(ip), family FROM public.c2_feed_servers WHERE source = $1 AND last_seen_at > $2`, source, t.Add(-window))
+		if err != nil {
+			return nil, nil, err
+		}
+		for rs.Next() {
+			var text, family string
+			if err := rs.Scan(&text, &family); err != nil {
+				rs.Close()
+				return nil, nil, err
+			}
+			addr, perr := netip.ParseAddr(text)
+			if perr != nil {
+				continue
+			}
+			bySource[source] = append(bySource[source], inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "botnet", value: family})
+		}
+		rs.Close()
+		if err := rs.Err(); err != nil {
+			return nil, nil, err
+		}
+	}
+	return bySource, ages, nil
+}
+
+// distinctAddrs counts the distinct addresses of the rows.
+func distinctAddrs(rows []inputRow) int {
+	seen := make(map[netip.Addr]struct{}, len(rows))
+	for _, r := range rows {
+		seen[r.prefix.Addr()] = struct{}{}
+	}
+	return len(seen)
 }
 
 // readBotnet reads the botnet command-and-control addresses seen within botnetWindow before the
@@ -328,17 +518,50 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: tor: no relay address seen within 7 days, the flag is skipped")
 	}
 
-	botnet, botnetAge, ok, err := readBotnet(ctx, conn, p.now())
+	vpn, vpnProviders, vpnAge, ok, err := readVPN(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read vpn addresses: %w", err)
+	}
+	if ok {
+		rows = append(rows, vpn...)
+		out.VPNPrefixes, out.VPNProviders = len(vpn), vpnProviders
+		out.VPNNewestAgeHours = int(vpnAge / time.Hour)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "vpn")
+		p.log("collect: vpn: no VPN prefix seen within 7 days (or no table), the flag is skipped")
+	}
+
+	// botnet: ThreatFox and the feeds are read apart; a table that is missing, empty or stale only
+	// drops its own rows, and the flag is skipped only when both are.
+	// The botnet rows are added after the CDN drop, once the cloud ranges are known.
+	botnet, botnetAge, tfOK, err := readBotnet(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read botnet servers: %w", err)
 	}
-	if ok {
-		rows = append(rows, botnet...)
-		out.BotnetAddresses = len(botnet)
+	if tfOK {
 		out.BotnetNewestAgeDays = int(botnetAge / (24 * time.Hour))
-	} else {
+	}
+	feeds, feedAges, err := readC2Feeds(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read botnet feed servers: %w", err)
+	}
+	out.C2FeedNewestAge = feedAges
+	if !tfOK && len(feeds) == 0 {
 		out.SkippedFlags = append(out.SkippedFlags, "botnet")
 		p.log("collect: botnet: no command-and-control address seen within 60 days, the flag is skipped")
+	}
+
+	attackers, attackerAge, ok, err := readAttackers(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read attacker addresses: %w", err)
+	}
+	if ok {
+		rows = append(rows, attackers...)
+		out.AttackerAddresses = len(attackers)
+		out.AttackerNewestAge = int(attackerAge / time.Hour)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "attacker")
+		p.log("collect: attacker: no blocklisted address seen within 7 days (or no table), the flag is skipped")
 	}
 
 	abuse, abuseRecent, abuseOld, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
@@ -386,12 +609,31 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		return out, err
 	}
 	rows = append(rows, cloud.Rows...)
+	// Botnet rows inside a Cloudflare or Fastly range are dropped; the counts are distinct addresses
+	// after the drop.
+	var dropped int
+	botnet, dropped = dropCDNBotnet(botnet, cloud.Rows)
+	out.BotnetCDNDropped += dropped
+	rows = append(rows, botnet...)
+	out.BotnetAddresses = distinctAddrs(botnet)
+	var feedRows []inputRow
+	out.C2FeedSources = map[string]int{}
+	for source, rs := range feeds {
+		rs, dropped = dropCDNBotnet(rs, cloud.Rows)
+		out.BotnetCDNDropped += dropped
+		if len(rs) > 0 {
+			out.C2FeedSources[source] = distinctAddrs(rs)
+			feedRows = append(feedRows, rs...)
+		}
+	}
+	rows = append(rows, feedRows...)
+	out.C2FeedAddresses = distinctAddrs(feedRows)
 	out.CloudPrefixes, out.CloudByProvider, out.CloudRegions, out.CloudSkipped = len(cloud.Rows), cloud.ByID, cloud.Regions, cloud.Skipped
 
 	out.Rows = len(rows)
 	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

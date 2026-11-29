@@ -99,7 +99,7 @@ func TestConnectionRow(t *testing.T) {
 			if !strings.Contains(r, `<div class="rp">`+row(c.label)+"<span>Tor ") {
 				t.Errorf("%s %q: no first row in\n%s", name, c.cat, r)
 			}
-			if name != "hosted" && (strings.Count(r, "<span>") != 4 || !strings.Contains(r, `<span class="lv">No risk found</span>`)) {
+			if name != "hosted" && (strings.Count(r, "<span>") != 5 || !strings.Contains(r, `<span class="lv">No risk found</span>`)) {
 				t.Errorf("%s %q: on no list: %s", name, c.cat, r)
 			}
 			if name == "hosted" {

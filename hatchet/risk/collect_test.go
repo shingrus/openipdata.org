@@ -214,6 +214,10 @@ func TestCollect(t *testing.T) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
+		if r.URL.Path == "/cf" {
+			w.Write([]byte("172.64.0.0/13\n173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n"))
+			return
+		}
 		w.Write([]byte(relayBody.Load().(string)))
 	}))
 	defer srv.Close()
@@ -226,14 +230,14 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet", "abuse", "connection"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "#skipped abuse,botnet,connection,tor\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 
@@ -272,6 +276,41 @@ func TestCollect(t *testing.T) {
 		t.Error("tor rows missing")
 	}
 
+	// VPN prefixes: the window counts back from the newest time; provider slugs counted
+	if err := schema.EnsureVPN(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || !slices.Contains(out.SkippedFlags, "vpn") {
+		t.Fatalf("empty vpn table: %+v %v", out, err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.vpn_addresses VALUES
+		('45.9.9.9/32', 'mullvad', $1, $1), ('45.9.9.9/32', '', $1, $1), ('45.9.0.0/20', '', $1, $1),
+		('2a00:9::/32', 'ivpn', $1, $1), ('45.9.8.8/32', 'old', $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-vpnWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.VPNPrefixes != 4 || out.VPNProviders["mullvad"] != 1 || out.VPNProviders["ivpn"] != 1 || len(out.VPNProviders) != 2 || out.VPNNewestAgeHours != 1 || slices.Contains(out.SkippedFlags, "vpn") {
+		t.Fatalf("vpn: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	for _, want := range []string{"\n45.9.0.0/20,vpn,\n", "\n45.9.9.9/32,vpn,\n", "\n45.9.9.9/32,vpn,mullvad\n", "\n2a00:9::/32,vpn,ivpn\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("vpn row %q missing", want)
+		}
+	}
+	if strings.Contains(text, "45.9.8.8") {
+		t.Error("old vpn row written")
+	}
+	// an outage of 5 days keeps the flag, 8 days past the newest time skips it
+	p.Now = func() time.Time { return testNow.Add(5 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.VPNPrefixes != 4 || slices.Contains(out.SkippedFlags, "vpn") {
+		t.Fatalf("vpn outage: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.VPNPrefixes != 0 || !slices.Contains(out.SkippedFlags, "vpn") {
+		t.Fatalf("vpn too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
+
 	// botnet addresses: recent and confident only
 	if err := schema.EnsureBotnetC2(ctx, conn); err != nil {
 		t.Fatal(err)
@@ -295,6 +334,99 @@ func TestCollect(t *testing.T) {
 	p.Now = func() time.Time { return testNow.Add(61 * 24 * time.Hour) }
 	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 0 || !slices.Contains(out.SkippedFlags, "botnet") {
 		t.Fatalf("botnet too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
+
+	// botnet feeds (ViriBack, C2IntelFeeds): read with ThreatFox's rows, each table on its own window
+	if err := schema.EnsureC2Feeds(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.c2_feed_servers VALUES
+		('47.1.1.1', 'viriback', 'Pony', $1, $1), ('47.1.1.2', 'viriback', '', $1, $1),
+		('47.1.1.3', 'c2intelfeeds', 'Cobalt Strike', $1, $1), ('47.1.1.1', 'c2intelfeeds', '', $1, $1), ('47.1.1.4', 'viriback', 'Old', $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-botnetWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 2 || out.C2FeedAddresses != 3 || out.C2FeedSources["viriback"] != 2 || out.C2FeedSources["c2intelfeeds"] != 2 || out.C2FeedNewestAge["viriback"] != 1 || slices.Contains(out.SkippedFlags, "botnet") {
+		t.Fatalf("c2 feeds: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	for _, want := range []string{"\n47.1.1.1/32,botnet,Pony\n", "\n47.1.1.2/32,botnet,\n", "\n47.1.1.3/32,botnet,Cobalt Strike\n", "\n46.1.1.1/32,botnet,Cobalt Strike\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("botnet row %q missing", want)
+		}
+	}
+	if strings.Contains(text, "47.1.1.4") {
+		t.Error("old feed row written")
+	}
+	// ThreatFox stale (61 days): only its rows drop out, the feeds' rows stay; both stale: skipped
+	if _, err := conn.Exec(ctx, `UPDATE public.c2_feed_servers SET last_seen_at = $1 WHERE ip = '47.1.1.1' AND source = 'viriback'`, testNow.Add(60*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p.Now = func() time.Time { return testNow.Add(61 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 0 || out.C2FeedAddresses != 1 || out.C2FeedSources["viriback"] != 1 || len(out.C2FeedSources) != 1 || out.C2FeedNewestAge["c2intelfeeds"] < 7*24 || slices.Contains(out.SkippedFlags, "botnet") {
+		// ThreatFox and C2IntelFeeds (7 days) are stale; each drops only its own rows, ViriBack stays
+		t.Fatalf("threatfox stale: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(122 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.C2FeedAddresses != 0 || !slices.Contains(out.SkippedFlags, "botnet") {
+		t.Fatalf("both stale: %+v %v", out, err)
+	}
+	if _, err := conn.Exec(ctx, `DELETE FROM public.c2_feed_servers`); err != nil {
+		t.Fatal(err)
+	}
+	p.Now = func() time.Time { return testNow }
+
+	// a botnet row inside a Cloudflare range is dropped (a shared CDN address would flag every
+	// site behind it); with no Cloudflare range read this run, the row stays
+	if _, err := conn.Exec(ctx, `INSERT INTO public.botnet_c2_servers VALUES ('172.64.80.1', 'Lunex', 90, $1, $1)`, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.c2_feed_servers VALUES ('172.64.80.2', 'viriback', 'Lunex', $1, $1), ('47.1.1.5', 'viriback', '', $1, $1)`, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.BotnetCDNDropped != 0 || !strings.Contains(readInput(t, p.inputPath()), "\n172.64.80.1/32,botnet,Lunex\n") {
+		t.Fatalf("no cloudflare ranges: %+v %v", out, err)
+	}
+	p.CloudURLs = map[string][]string{"cloudflare": {srv.URL + "/cf"}}
+	if out, err = p.Collect(ctx); err != nil || out.BotnetCDNDropped != 2 {
+		t.Fatalf("cdn: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	if strings.Contains(text, "172.64.80.1/32,botnet") || strings.Contains(text, "172.64.80.2/32,botnet") || !strings.Contains(text, "\n47.1.1.5/32,botnet,\n") || !strings.Contains(text, "\n172.64.0.0/13,cloud,cloudflare\n") {
+		t.Error("cdn rows dropped wrong")
+	}
+	p.CloudURLs = map[string][]string{}
+	if _, err := conn.Exec(ctx, `DELETE FROM public.botnet_c2_servers WHERE ip = '172.64.80.1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `DELETE FROM public.c2_feed_servers`); err != nil {
+		t.Fatal(err)
+	}
+
+	// attackers: the lists count is the value; the window counts back from the newest time
+	if err := schema.EnsureAttackers(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || !slices.Contains(out.SkippedFlags, "attacker") {
+		t.Fatalf("empty attacker table: %+v %v", out, err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.attacker_ips VALUES ('48.1.1.1', 5, $1, $1), ('48.1.1.2', 3, $1, $1), ('48.1.1.3', 9, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-attackerWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.AttackerAddresses != 2 || out.AttackerNewestAge != 1 || slices.Contains(out.SkippedFlags, "attacker") {
+		t.Fatalf("attacker: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	if !strings.Contains(text, "\n48.1.1.1/32,attacker,5\n48.1.1.2/32,attacker,3\n") || strings.Contains(text, "48.1.1.3") {
+		t.Error("attacker rows wrong")
+	}
+	p.Now = func() time.Time { return testNow.Add(5 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.AttackerAddresses != 2 {
+		t.Fatalf("attacker outage: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.AttackerAddresses != 0 || !slices.Contains(out.SkippedFlags, "attacker") {
+		t.Fatalf("attacker too old: %+v %v", out, err)
 	}
 	p.Now = func() time.Time { return testNow }
 
@@ -395,4 +527,28 @@ func readInput(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestDropCDNBotnet(t *testing.T) {
+	cf := inputRow{prefix: netip.MustParsePrefix("172.64.0.0/13"), kind: "cloud", value: "cloudflare"}
+	fastly := inputRow{prefix: netip.MustParsePrefix("151.101.0.0/16"), kind: "cloud", value: "fastly/global"}
+	aws := inputRow{prefix: netip.MustParsePrefix("52.0.0.0/11"), kind: "cloud", value: "aws/us-east-1"}
+	mk := func(ip, kind string) inputRow { return inputRow{prefix: netip.MustParsePrefix(ip), kind: kind} }
+	rows := func() []inputRow {
+		return []inputRow{mk("172.64.80.1/32", "botnet"), mk("151.101.1.1/32", "botnet"), mk("52.1.1.1/32", "botnet"), mk("172.64.80.1/32", "tor"), mk("2606:4700::1/128", "botnet")}
+	}
+	got, n := dropCDNBotnet(rows(), []inputRow{cf, fastly, aws})
+	if n != 2 || len(got) != 3 || got[0].prefix.String() != "52.1.1.1/32" || got[1].kind != "tor" {
+		t.Errorf("dropped %d: %v", n, got)
+	}
+	// only the providers that were read count; AWS alone drops nothing
+	if got, n := dropCDNBotnet(rows(), []inputRow{aws}); n != 0 || len(got) != 5 {
+		t.Errorf("aws only: %d %v", n, got)
+	}
+	if got, n := dropCDNBotnet(rows(), nil); n != 0 || len(got) != 5 {
+		t.Errorf("no cloud rows: %d %v", n, got)
+	}
+	if _, n := dropCDNBotnet(rows(), []inputRow{fastly}); n != 1 {
+		t.Errorf("fastly only: %d", n)
+	}
 }

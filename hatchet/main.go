@@ -9,6 +9,9 @@
 //	openipdata-worker run-geofeeds [-skip-upload | -force-upload] [-rdap-budget N] [-domain-budget N] # sync-geofeeds
 //	openipdata-worker run-bgp [-skip-upload | -force-upload] [-mrt file] # sync-bgp (-mrt: read a local dump, no download, no upload)
 //	openipdata-worker run-tor                    # sync-tor (Tor relay addresses -> public.tor_relays)
+//	openipdata-worker run-vpn                    # sync-vpn (public VPN address lists -> public.vpn_addresses)
+//	openipdata-worker run-ipsum                  # sync-ipsum (stamparm/ipsum addresses on 3 or more blocklists -> public.attacker_ips)
+//	openipdata-worker run-c2-feeds               # sync-c2-feeds (ViriBack and C2IntelFeeds botnet C2 addresses -> public.c2_feed_servers)
 //	openipdata-worker run-threatfox [-force]     # sync-threatfox (abuse.ch ThreatFox botnet C2 addresses -> public.botnet_c2_servers)
 //	openipdata-worker run-honeypots              # sync-honeypots (honeypot feeds of HONEYPOT_FEEDS -> public.honeypot_hits)
 //	openipdata-worker run-risk [-skip-upload]    # build-risk-data (collect, mmdbbuilder risk, upload to private R2; not published)
@@ -28,7 +31,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
-// sync-tor writes public.tor_relays; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.botnet_c2_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
+// sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -68,10 +71,12 @@ import (
 	"openipdata.org/hatchet/arin"
 	"openipdata.org/hatchet/asn"
 	"openipdata.org/hatchet/bgp"
+	"openipdata.org/hatchet/c2feeds"
 	"openipdata.org/hatchet/domains"
 	"openipdata.org/hatchet/geo"
 	"openipdata.org/hatchet/geofeeds"
 	"openipdata.org/hatchet/honeypot"
+	"openipdata.org/hatchet/ipsum"
 	"openipdata.org/hatchet/mlab"
 	"openipdata.org/hatchet/pdb"
 	"openipdata.org/hatchet/ping"
@@ -81,6 +86,7 @@ import (
 	"openipdata.org/hatchet/risk"
 	"openipdata.org/hatchet/threatfox"
 	"openipdata.org/hatchet/tor"
+	"openipdata.org/hatchet/vpn"
 )
 
 // BuildASNInput is the build-asn-data input; cron runs use the zero value.
@@ -100,8 +106,13 @@ type (
 	UpdateASNDomainsInput struct{}
 )
 
-// The tor workflow takes no input options.
-type SyncTorInput struct{}
+// The tor and vpn workflows take no input options.
+type (
+	SyncTorInput     struct{}
+	SyncVPNInput     struct{}
+	SyncIPsumInput   struct{}
+	SyncC2FeedsInput struct{}
+)
 
 // SyncThreatFoxInput is the sync-threatfox input; cron runs use the zero value.
 type SyncThreatFoxInput struct {
@@ -258,6 +269,12 @@ func main() {
 		err = runBGP(ctx, os.Args[2:])
 	case "run-tor":
 		err = runTor(ctx, os.Args[2:])
+	case "run-vpn":
+		err = runVPN(ctx, os.Args[2:])
+	case "run-ipsum":
+		err = runIPsum(ctx, os.Args[2:])
+	case "run-c2-feeds":
+		err = runC2Feeds(ctx, os.Args[2:])
 	case "run-threatfox":
 		err = runThreatFox(ctx, os.Args[2:])
 	case "run-honeypots":
@@ -277,7 +294,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-vpn, run-ipsum, run-c2-feeds, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -311,6 +328,21 @@ func newBGPPipeline(progress func(string)) *bgp.Pipeline {
 // newTorPipeline reads the environment; progress receives log lines.
 func newTorPipeline(progress func(string)) *tor.Pipeline {
 	return &tor.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newVPNPipeline reads the environment; progress receives log lines.
+func newVPNPipeline(progress func(string)) *vpn.Pipeline {
+	return &vpn.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newIPsumPipeline reads the environment; progress receives log lines.
+func newIPsumPipeline(progress func(string)) *ipsum.Pipeline {
+	return &ipsum.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newC2FeedsPipeline reads the environment; progress receives log lines.
+func newC2FeedsPipeline(progress func(string)) *c2feeds.Pipeline {
+	return &c2feeds.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
 }
 
 // newHoneypotPipeline reads the environment; progress receives log lines. The feed list holds URLs and tokens.
@@ -467,6 +499,9 @@ func serve(ctx context.Context) error {
 			syncGeofeedsWorkflow(client),
 			syncBGPWorkflow(client),
 			syncTorWorkflow(client),
+			syncVPNWorkflow(client),
+			syncIPsumWorkflow(client),
+			syncC2FeedsWorkflow(client),
 			syncThreatFoxWorkflow(client),
 			syncHoneypotsWorkflow(client),
 			buildRiskDataWorkflow(client),
@@ -794,6 +829,53 @@ func syncTorWorkflow(client *hatchet.Client) *hatchet.Workflow {
 			err = hatchet.NewNonRetryableError(err)
 		}
 		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
+	return wf
+}
+
+// syncVPNWorkflow keeps the public VPN address lists (Joe12387 and X4BNet) in
+// public.vpn_addresses for build-risk-data.
+func syncVPNWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-vpn",
+		hatchet.WithWorkflowDescription("public VPN address lists (Joe12387 per provider, X4BNet ranges) -> public.vpn_addresses (prefix, provider, first/last seen)"),
+		hatchet.WithWorkflowCron("21 */6 * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("vpn")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncVPNInput) (vpn.SyncOutput, error) {
+		return newVPNPipeline(taskLog(ctx)).Sync(ctx)
+	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
+	return wf
+}
+
+// syncIPsumWorkflow keeps the addresses that 3 or more public blocklists name (stamparm/ipsum)
+// in public.attacker_ips for build-risk-data.
+func syncIPsumWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-ipsum",
+		hatchet.WithWorkflowDescription("stamparm/ipsum list (addresses on 3 or more blocklists) -> public.attacker_ips (address, lists, first/last seen)"),
+		hatchet.WithWorkflowCron("51 3 * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("ipsum")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncIPsumInput) (ipsum.SyncOutput, error) {
+		out, err := newIPsumPipeline(taskLog(ctx)).Sync(ctx)
+		// A retry would read the same file; the damaged copy was removed, so the next run fetches again.
+		if errors.Is(err, ipsum.ErrUnusable) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
+	return wf
+}
+
+// syncC2FeedsWorkflow keeps the botnet command-and-control addresses of the ViriBack tracker and
+// the C2IntelFeeds 30-day list in public.c2_feed_servers for build-risk-data.
+func syncC2FeedsWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-c2-feeds",
+		hatchet.WithWorkflowDescription("ViriBack C2 tracker + C2IntelFeeds 30-day list -> public.c2_feed_servers (address, feed, family, first/last seen)"),
+		hatchet.WithWorkflowCron("43 */6 * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("c2feeds")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncC2FeedsInput) (c2feeds.SyncOutput, error) {
+		return newC2FeedsPipeline(taskLog(ctx)).Sync(ctx)
 	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
 	return wf
 }
@@ -1442,6 +1524,33 @@ func runTor(ctx context.Context, args []string) error {
 		return fmt.Errorf("run-tor: unexpected argument %q", args[0])
 	}
 	_, err := newTorPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runVPN runs the sync-vpn task once, without Hatchet.
+func runVPN(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-vpn: unexpected argument %q", args[0])
+	}
+	_, err := newVPNPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runIPsum runs the sync-ipsum task once, without Hatchet.
+func runIPsum(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-ipsum: unexpected argument %q", args[0])
+	}
+	_, err := newIPsumPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runC2Feeds runs the sync-c2-feeds task once, without Hatchet.
+func runC2Feeds(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-c2-feeds: unexpected argument %q", args[0])
+	}
+	_, err := newC2FeedsPipeline(cliLog).Sync(ctx)
 	return err
 }
 

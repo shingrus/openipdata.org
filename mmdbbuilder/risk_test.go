@@ -30,6 +30,13 @@ func TestRiskScore(t *testing.T) {
 		{flagHosting | flagRelay, 35, "low", []string{"relay", "hosting"}},
 		{flagTor | flagHosting, 45, "medium", []string{"tor", "hosting"}},
 		{flagTor | flagTorExit | flagHosting | flagRelay, 80, "high", []string{"tor", "relay", "hosting"}},
+		{flagVPN, 40, "medium", []string{"vpn"}},
+		{flagAttacker, 60, "medium", []string{"attacker"}},
+		{flagAttacker | flagHosting, 65, "medium", []string{"attacker", "hosting"}},
+		{flagAttacker | flagTor | flagTorExit, 75, "high", []string{"tor", "attacker"}},
+		{flagVPN | flagHosting, 45, "medium", []string{"vpn", "hosting"}},
+		{flagVPN | flagTor, 45, "medium", []string{"tor", "vpn"}},
+		{flagVPN | flagRelay | flagHosting, 50, "medium", []string{"vpn", "relay", "hosting"}},
 	}
 	for _, c := range cases {
 		score, level, reasons := riskScore(c.flags)
@@ -383,8 +390,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, abuse: 6, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, vpn: 10, relay: 4, botnet: 5, attacker: 11, abuse: 6, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 10 vpn prefixes, 4 relay prefixes, 5 botnet addresses, 11 attacker addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -451,6 +458,11 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"198.51.100.64/27,network,",
 		"198.51.100.64/27,cloud,aws/eu-west-1",
 		"198.51.100.96/27,cloud,cloudflare",
+		"198.51.100.160/27,network,",
+		"198.51.100.161/32,vpn,mullvad",
+		"198.51.100.176/28,vpn,",
+		"198.51.100.240/28,network,",
+		"198.51.100.241/32,attacker,5",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -952,5 +964,162 @@ func TestRiskAbuseOld(t *testing.T) {
 	}
 	if raw := lookupRaw(t, r, "8.8.4.5"); raw["abuse_old"] != nil {
 		t.Errorf("recent record has abuse_old: %v", raw)
+	}
+}
+
+func TestRiskVPN(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,vpn,mullvad",
+		"8.8.4.5/32,vpn,",
+		"8.8.4.6/32,vpn,Bad Slug!",
+		"8.8.4.7/32,vpn,nordvpn",
+		"8.8.4.7/32,vpn,",
+		"8.8.4.7/32,vpn,ivpn",
+		"8.9.0.0/20,vpn,pia",
+		"8.8.16.0/11,vpn,",    // too broad
+		"8.8.4.4/32,tor,exit", // merges with the vpn flag
+		"8.8.32.0/20,network,hosting",
+		"8.8.32.9/32,vpn,ovpn", // inside hosting
+		"2606:4700::/32,vpn,surfshark",
+		"2606::/16,vpn,",        // too broad
+		"2606:4700::5/128,vpn,", // inside the /32: a known provider stays
+	})
+	if stats.vpn != 10 || stats.skipped != 2 {
+		t.Fatalf("stats %+v", stats)
+	}
+	type rec struct {
+		VPN      bool     `maxminddb:"vpn"`
+		Provider string   `maxminddb:"vpn_provider"`
+		Score    uint16   `maxminddb:"risk_score"`
+		Level    string   `maxminddb:"risk_level"`
+		Reasons  []string `maxminddb:"risk_reasons"`
+	}
+	get := func(ip string) rec {
+		var x rec
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	if x := get("8.8.4.4"); !x.VPN || x.Provider != "mullvad" || x.Score != 80 || !reflect.DeepEqual(x.Reasons, []string{"tor", "vpn", "unannounced"}) {
+		// tor exit 70 + 5 for each further reason
+		t.Errorf("8.8.4.4: %+v", x)
+	}
+	if x := get("8.8.4.5"); !x.VPN || x.Provider != "" || x.Score != 45 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"vpn", "unannounced"}) {
+		t.Errorf("8.8.4.5: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "8.8.4.5"); raw["vpn_provider"] != nil {
+		t.Errorf("a range without a provider has a provider key: %v", raw)
+	}
+	// a bad slug is used without a provider
+	if x := get("8.8.4.6"); !x.VPN || x.Provider != "" {
+		t.Errorf("8.8.4.6: %+v", x)
+	}
+	// several providers on one address: a known one wins over none, then the smallest slug
+	if x := get("8.8.4.7"); x.Provider != "ivpn" {
+		t.Errorf("8.8.4.7: %+v", x)
+	}
+	if x := get("8.9.1.1"); !x.VPN || x.Provider != "pia" {
+		t.Errorf("8.9.1.1: %+v", x)
+	}
+	if x := get("8.8.40.1"); x.VPN {
+		t.Errorf("a prefix outside every row has the flag: %+v", x)
+	}
+	if x := get("8.8.32.9"); !x.VPN || x.Provider != "ovpn" || x.Score != 45 || !reflect.DeepEqual(x.Reasons, []string{"vpn", "hosting"}) {
+		t.Errorf("8.8.32.9: %+v", x)
+	}
+	if x := get("2606:4700::5"); !x.VPN || x.Provider != "surfshark" {
+		t.Errorf("2606:4700::5: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "8.8.17.1"); raw != nil && raw["vpn"] != nil {
+		t.Errorf("too broad row applied: %v", raw)
+	}
+}
+
+func TestRiskVPNOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"8.8.4.7/32,vpn,nordvpn", "8.8.4.7/32,vpn,", "8.8.4.7/32,vpn,ivpn", "8.8.4.7/32,tor,"}
+	rev := []string{lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	if ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7"); !reflect.DeepEqual(ra, rb) || ra["vpn_provider"] != "ivpn" {
+		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskVPNSkippedFlag(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "o.mmdb")
+	if _, err := buildRisk(writeRiskCSV(t, dir, "i.csv.gz", []string{"#skipped vpn", "prefix,kind,value", "8.8.4.4/32,tor,"}), out); err != nil {
+		t.Fatal(err)
+	}
+	r, err := maxminddb.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if r.Metadata.Description["skipped"] != "vpn" {
+		t.Errorf("description %v", r.Metadata.Description)
+	}
+}
+
+func TestRiskFlagsMetadata(t *testing.T) {
+	r, _ := buildBotnet(t, []string{"8.8.4.4/32,tor,"})
+	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,relay,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
+		t.Errorf("flags %q", got)
+	}
+}
+
+func TestRiskAttacker(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,attacker,5",
+		"8.8.4.5/32,attacker,3",
+		"8.8.4.5/32,attacker,7", // the highest count wins
+		"8.8.4.6/32,attacker,0",
+		"8.8.4.7/32,attacker,x",
+		"8.8.4.8/32,attacker,",
+		"8.8.4.9/32,attacker,70000",
+		"8.8.4.0/24,attacker,5",       // an address only
+		"2606:4700::1/128,attacker,5", // IPv4 only
+		"8.8.4.10/32,tor,exit",
+		"8.8.4.10/32,attacker,4",
+	})
+	if stats.attacker != 4 || stats.skipped != 6 {
+		t.Fatalf("stats %+v", stats)
+	}
+	type rec struct {
+		Attacker bool     `maxminddb:"attacker"`
+		Lists    uint16   `maxminddb:"attacker_lists"`
+		Score    uint16   `maxminddb:"risk_score"`
+		Level    string   `maxminddb:"risk_level"`
+		Reasons  []string `maxminddb:"risk_reasons"`
+	}
+	get := func(ip string) rec {
+		var x rec
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	if x := get("8.8.4.4"); !x.Attacker || x.Lists != 5 || x.Score != 60 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) {
+		t.Errorf("8.8.4.4: %+v", x)
+	}
+	if x := get("8.8.4.5"); x.Lists != 7 {
+		t.Errorf("8.8.4.5: %+v", x)
+	}
+	if x := get("8.8.4.10"); !x.Attacker || x.Score != 75 || x.Level != "high" || x.Lists != 4 {
+		t.Errorf("8.8.4.10: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "8.8.4.20"); raw["attacker"] != nil || raw["attacker_lists"] != nil {
+		t.Errorf("8.8.4.20: %v", raw)
+	}
+}
+
+func TestRiskAttackerOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"8.8.4.7/32,attacker,3", "8.8.4.7/32,attacker,9", "8.8.4.7/32,attacker,5", "8.8.4.7/32,tor,"}
+	rev := []string{lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	if ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7"); !reflect.DeepEqual(ra, rb) || ra["attacker_lists"] != uint64(9) && ra["attacker_lists"] != uint16(9) {
+		t.Errorf("%v vs %v", ra, rb)
 	}
 }

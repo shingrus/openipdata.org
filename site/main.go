@@ -236,7 +236,7 @@ func newServer(geoPath, asnPath, realIP string) (*server, error) {
 	s := &server{
 		world: w, placeLimit: placeRecords,
 		tmpl: tmpl, csp: csp(), fonts: map[string][]byte{},
-		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, risk: &mmdbFile{wantType: "OpenIPData-Risk", setting: "RISK_MMDB"}, asnf: &asnFile{},
+		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, risk: &mmdbFile{wantType: riskDBType, setting: "RISK_MMDB"}, asnf: &asnFile{},
 		realIP: realIP, public: isPublic, share: true, origin: defaultOrigin,
 		started: time.Now(), now: time.Now,
 	}

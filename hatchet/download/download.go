@@ -27,6 +27,20 @@ type StatusError struct{ Code int }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }
 
+// localWriter remembers a write error, so File can tell a full disk from a broken connection.
+type localWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (l *localWriter) Write(p []byte) (int, error) {
+	n, err := l.w.Write(p)
+	if err != nil && l.err == nil {
+		l.err = err
+	}
+	return n, err
+}
+
 // File downloads rawURL to path unless the local copy is current. The file's
 // modification time holds the server's Last-Modified and <path>.etag its
 // ETag; both go back as If-Modified-Since and If-None-Match. The file is
@@ -59,19 +73,23 @@ func File(ctx context.Context, client *http.Client, rawURL, path string) (string
 	tmp := path + ".tmp"
 	file, err := os.Create(tmp)
 	if err != nil {
-		return "", err
+		return "", &LocalError{err}
 	}
 	defer os.Remove(tmp)
-	if _, err := io.Copy(file, resp.Body); err != nil {
+	lw := &localWriter{w: file}
+	if _, err := io.Copy(lw, resp.Body); err != nil {
 		file.Close()
+		if lw.err != nil {
+			return "", &LocalError{lw.err} // our disk, not the server
+		}
 		return "", err
 	}
 	if err := file.Close(); err != nil {
-		return "", err
+		return "", &LocalError{err}
 	}
 	if modified, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil {
 		if err := os.Chtimes(tmp, modified, modified); err != nil {
-			return "", err
+			return "", &LocalError{err}
 		}
 	}
 	// The old ETag goes before the new file arrives and the new one comes
@@ -79,11 +97,11 @@ func File(ctx context.Context, client *http.Client, rawURL, path string) (string
 	// at worst the next run downloads again.
 	os.Remove(path + ".etag")
 	if err := os.Rename(tmp, path); err != nil {
-		return "", err
+		return "", &LocalError{err}
 	}
 	if etag := resp.Header.Get("ETag"); etag != "" {
 		if err := os.WriteFile(path+".etag", []byte(etag), 0o640); err != nil {
-			return "", err
+			return "", &LocalError{err}
 		}
 	}
 	return Downloaded, nil

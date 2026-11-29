@@ -3,7 +3,7 @@
 // public.geofeed_urls, public.visitor_ips, public.network_traces, public.traced_networks,
 // public.ip_ptr_names, public.rdns_geo_layer, public.tor_relays and public.botnet_c2_servers. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
 // tables it writes (Ensure, EnsureGeoEval for the read-only build-geo-data, EnsureGeofeedURLs
-// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox, or EnsureHoneypotHits for sync-honeypots).
+// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox, or EnsureHoneypotHits for sync-honeypots, or EnsureVPN for sync-vpn, or EnsureAttackers for sync-ipsum, or EnsureC2Feeds for sync-c2-feeds).
 package schema
 
 import (
@@ -297,6 +297,81 @@ var torStatements = []string{
 // (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
 func EnsureTor(ctx context.Context, db Execer) error {
 	for _, stmt := range torStatements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// vpnStatements create public.vpn_addresses (EnsureVPN). sync-vpn is the only writer: one row per
+// prefix of the public VPN lists and provider (an empty provider is an X4BNet range), with the
+// run times it was first and last seen at. build-risk-data reads it. Rows not seen for 90 days
+// are deleted.
+var vpnStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.vpn_addresses (
+		prefix cidr NOT NULL,
+		provider text NOT NULL DEFAULT '',
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL,
+		PRIMARY KEY (prefix, provider)
+	)`,
+}
+
+// EnsureVPN creates public.vpn_addresses only. sync-vpn runs it once, at the start of its task
+// (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureVPN(ctx context.Context, db Execer) error {
+	for _, stmt := range vpnStatements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// attackerStatements create public.attacker_ips (EnsureAttackers). sync-ipsum is the only writer:
+// one row per public IPv4 address that 3 or more public blocklists name (stamparm/ipsum), with the
+// number of lists and the run times it was first and last seen at. build-risk-data reads it. Rows
+// not seen for 90 days are deleted.
+var attackerStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.attacker_ips (
+		ip inet PRIMARY KEY,
+		lists smallint NOT NULL,
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL
+	)`,
+}
+
+// EnsureAttackers creates public.attacker_ips only. sync-ipsum runs it once, at the start of its
+// task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureAttackers(ctx context.Context, db Execer) error {
+	for _, stmt := range attackerStatements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// c2FeedStatements create public.c2_feed_servers (EnsureC2Feeds). sync-c2-feeds is the only writer:
+// one row per botnet command-and-control address and feed (ViriBack, C2IntelFeeds), with the
+// malware family when the feed gives one and the times it was first and last seen at (the feed's
+// own date when it has one). build-risk-data reads it. Rows not seen for 90 days are deleted.
+var c2FeedStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.c2_feed_servers (
+		ip inet NOT NULL,
+		source text NOT NULL,
+		family text NOT NULL DEFAULT '',
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL,
+		PRIMARY KEY (ip, source)
+	)`,
+}
+
+// EnsureC2Feeds creates public.c2_feed_servers only. sync-c2-feeds runs it once, at the start of
+// its task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureC2Feeds(ctx context.Context, db Execer) error {
+	for _, stmt := range c2FeedStatements {
 		if _, err := db.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("ensure schema: %w", err)
 		}

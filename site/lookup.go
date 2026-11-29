@@ -280,7 +280,11 @@ func (f *mmdbFile) reload() bool {
 	}
 	f.mu.Lock()
 	old := f.r
-	f.r, f.st, f.skip = r, st, parseSkipped(r.Metadata.Description["skipped"])
+	skip := parseSkipped(r.Metadata.Description["skipped"])
+	if f.wantType == riskDBType {
+		skip = withUnknownFlags(skip, r.Metadata.Description["flags"])
+	}
+	f.r, f.st, f.skip = r, st, skip
 	if old != nil {
 		old.Close() // no lookup is inside: they hold the read lock
 	}
@@ -303,6 +307,40 @@ func (f *mmdbFile) skipped() map[string]bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.skip
+}
+
+// riskDBType is the database_type of the risk file.
+const riskDBType = "OpenIPData-Risk"
+
+// bandFlags are the flags of the Risk band that show `no` or a dash; legacyFlags are the ones
+// every risk file knew before the vpn flag (a file with no "flags" description key).
+var (
+	bandFlags   = []string{"tor", "vpn", "botnet", "abuse"}
+	legacyFlags = []string{"tor", "botnet", "abuse"}
+)
+
+// withUnknownFlags adds to skip every band flag the file does not know: one missing from its
+// "flags" list, or (a file with no list) one that did not exist before vpn. Unknown stays unknown.
+func withUnknownFlags(skip map[string]bool, flags string) map[string]bool {
+	known := map[string]bool{}
+	if strings.TrimSpace(flags) == "" {
+		for _, f := range legacyFlags {
+			known[f] = true
+		}
+	} else {
+		for f := range parseSkipped(flags) {
+			known[f] = true
+		}
+	}
+	for _, f := range bandFlags {
+		if !known[f] {
+			if skip == nil {
+				skip = map[string]bool{}
+			}
+			skip[f] = true
+		}
+	}
+	return skip
 }
 
 // parseSkipped reads the comma-separated flag list of the metadata ("botnet,tor");

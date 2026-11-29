@@ -50,8 +50,12 @@ type ipJSON struct {
 	Tor           bool     `json:"tor,omitempty"`
 	TorExit       bool     `json:"tor_exit,omitempty"`
 	Relay         bool     `json:"relay,omitempty"`
+	VPN           bool     `json:"vpn,omitempty"`
+	VPNProvider   string   `json:"vpn_provider,omitempty"` // the provider's slug (mullvad, nordvpn, ...), only when known
 	Botnet        bool     `json:"botnet,omitempty"`
 	BotnetFamily  string   `json:"botnet_family,omitempty"`
+	Attacker      bool     `json:"attacker,omitempty"`       // on 3 or more public blocklists (ipsum)
+	AttackerLists uint16   `json:"attacker_lists,omitempty"` // how many
 	RiskScore     *uint16  `json:"risk_score,omitempty"`
 	RiskLevel     string   `json:"risk_level,omitempty"`
 	RiskReasons   []string `json:"risk_reasons,omitempty"`
@@ -83,7 +87,9 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	}
 	if st == riskFound {
 		out.Hosting, out.Unannounced, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Unannounced, r.Tor, r.TorExit, r.Relay, r.Botnet
+		out.VPN, out.VPNProvider = r.VPN, r.VPNProvider
 		out.Abuse, out.AbuseHits, out.AbuseLastSeen, out.AbuseOld = r.Abuse, r.AbuseHits, r.AbuseLastSeen, r.AbuseOld
+		out.Attacker, out.AttackerLists = r.Attacker, r.AttackerLists
 		out.BotnetFamily, out.RiskScore, out.RiskLevel, out.RiskReasons = r.BotnetFamily, &r.Score, r.Level, r.Reasons
 	} else if st == riskNone && s.public(a) {
 		zero := uint16(0)

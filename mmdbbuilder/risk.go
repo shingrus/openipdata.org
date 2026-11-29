@@ -22,7 +22,7 @@ import (
 )
 
 // riskFlags is the set of flags of one address.
-type riskFlags uint8
+type riskFlags uint16
 
 const (
 	flagHosting riskFlags = 1 << iota
@@ -33,17 +33,20 @@ const (
 	flagUnannounced
 	flagAbuse
 	flagAbuseOld // with flagAbuse: the rule was met only in the 30 to 90 day window
+	flagVPN
+	flagAttacker // an address on 3 or more public blocklists (stamparm/ipsum)
 )
 
-// Reason weights. The values are a first guess, not measured. vpn and proxy are
-// reserved for later input kinds: nothing sets them yet.
+// Reason weights. The values are a first guess, not measured. proxy is reserved for a
+// later input kind: nothing sets it yet.
 const (
 	weightUnannounced = 20 // no network announces the address in BGP
 	weightHosting     = 25
 	weightRelay       = 30
 	weightTor         = 40
 	weightTorExit     = 70
-	weightVPN         = 50 // reserved
+	weightVPN         = 40
+	weightAttacker    = 60 // on 3 or more public blocklists (a first guess, not measured)
 	weightProxy       = 75 // reserved
 	weightAbuse       = 80
 	weightAbuseOld    = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
@@ -51,6 +54,10 @@ const (
 	furtherReason     = 5 // added for each reason after the heaviest
 	riskScoreLimit    = 100
 )
+
+// riskKnownFlags are the flags this builder knows (metadata description "flags", sorted); a new
+// flag is added here, and a site treats a flag missing from the list as unknown.
+var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "relay", "tor", "unannounced", "vpn"}
 
 // riskReason is a reason of a record with its weight.
 type riskReason struct {
@@ -76,6 +83,12 @@ func riskReasons(f riskFlags) []riskReason {
 			w = weightTorExit
 		}
 		out = append(out, riskReason{"tor", w})
+	}
+	if f&flagVPN != 0 {
+		out = append(out, riskReason{"vpn", weightVPN})
+	}
+	if f&flagAttacker != 0 {
+		out = append(out, riskReason{"attacker", weightAttacker})
 	}
 	if f&flagAbuse != 0 {
 		w := weightAbuse
@@ -152,6 +165,18 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 	if f&flagRelay != 0 {
 		m["relay"] = mmdbtype.Bool(true)
 	}
+	if f&flagVPN != 0 {
+		m["vpn"] = mmdbtype.Bool(true)
+		if x.vpnProvider != "" {
+			m["vpn_provider"] = mmdbtype.String(x.vpnProvider)
+		}
+	}
+	if f&flagAttacker != 0 {
+		m["attacker"] = mmdbtype.Bool(true)
+		if x.attackerLists > 0 {
+			m["attacker_lists"] = mmdbtype.Uint16(x.attackerLists)
+		}
+	}
 	if f&flagUnannounced != 0 {
 		m["unannounced"] = mmdbtype.Bool(true)
 	}
@@ -186,6 +211,8 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 // riskExtra is what a record holds besides its flags.
 type riskExtra struct {
 	family, connection, provider, region string
+	vpnProvider                          string // with flagVPN
+	attackerLists                        uint16 // with flagAttacker: the most blocklists that name the address
 	abuseHits                            uint32 // with flagAbuse
 	abuseLast                            string // YYYY-MM-DD, with flagAbuse
 }
@@ -210,7 +237,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld, "vpn": flagVPN, "attacker": flagAttacker} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
@@ -224,7 +251,12 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		hits = uint32(v)
 	}
 	last, _ := m["abuse_last_seen"].(mmdbtype.String)
-	return f, riskExtra{family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
+	vpnProv, _ := m["vpn_provider"].(mmdbtype.String)
+	var lists uint16
+	if v, ok := m["attacker_lists"].(mmdbtype.Uint16); ok {
+		lists = uint16(v)
+	}
+	return f, riskExtra{attackerLists: lists, vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
 }
 
 // riskRow is one valid input row.
@@ -235,7 +267,7 @@ type riskRow struct {
 }
 
 type riskStats struct {
-	rows, hosting, tor, exits, relay, botnet, abuse, connection, cloud, unannounced, skipped int
+	rows, hosting, tor, exits, vpn, relay, botnet, attacker, abuse, connection, cloud, unannounced, skipped int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -352,6 +384,20 @@ func botnetFamily(v string) string {
 	return v
 }
 
+// vpnProvider returns the trimmed slug when it is 1 to 32 bytes of a-z, 0-9 and -, else "".
+func vpnProvider(v string) string {
+	if len(v) == 0 || len(v) > 32 {
+		return ""
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return ""
+		}
+	}
+	return v
+}
+
 // parseAbuse reads an abuse value "<hits> <YYYY-MM-DD> [recent|old]": hits 1 to 4e9, a valid date;
 // no third field is recent.
 func parseAbuse(v string) (hits uint32, last string, old, ok bool) {
@@ -389,8 +435,8 @@ func formatAbuse(hits uint32, last string, old bool) string {
 
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
-	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
-		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.abuse, s.connection, s.cloud, s.unannounced, s.skipped)
+	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d vpn prefixes, %d relay prefixes, %d botnet addresses, %d attacker addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
+		path, s.rows, s.hosting, s.tor, s.exits, s.vpn, s.relay, s.botnet, s.attacker, s.abuse, s.connection, s.cloud, s.unannounced, s.skipped)
 }
 
 // parseRiskRow checks one row; ok is false for a row to skip.
@@ -435,6 +481,17 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 		if (is4 && (bits < 16 || bits > 32)) || (!is4 && (bits < 32 || bits > 64)) {
 			return riskRow{}, false
 		}
+	case "vpn":
+		value = vpnProvider(value)
+		if (is4 && (bits < 12 || bits > 32)) || (!is4 && bits < 24) {
+			return riskRow{}, false
+		}
+	case "attacker":
+		n, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || n < 1 || !is4 || bits != 32 {
+			return riskRow{}, false
+		}
+		value = strconv.FormatUint(n, 10)
 	case "relay":
 		value = ""
 		if (is4 && bits < 16) || (!is4 && bits < 24) {
@@ -633,7 +690,7 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "botnet": 5, "abuse": 6}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "vpn": 5, "botnet": 6, "abuse": 7, "attacker": 8}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -659,7 +716,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		return a.value < b.value // the same network twice: hosting wins over empty
 	})
 
-	desc := map[string]string{"en": "openipdata.org IP risk flags"}
+	// "flags" lists every flag this build knows, so a reader can tell a flag the build does not
+	// know (an older file) from one that is false.
+	desc := map[string]string{"en": "openipdata.org IP risk flags", "flags": strings.Join(riskKnownFlags, ",")}
 	if len(unknownFlags) > 0 {
 		desc["skipped"] = strings.Join(unknownFlags, ",")
 	}
@@ -679,6 +738,12 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		}
 		if f&flagBotnet == 0 {
 			x.family = ""
+		}
+		if f&flagVPN == 0 {
+			x.vpnProvider = ""
+		}
+		if f&flagAttacker == 0 {
+			x.attackerLists = 0
 		}
 		if f&flagAbuse == 0 {
 			x.abuseHits, x.abuseLast = 0, ""
@@ -711,6 +776,14 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			if (f|addFlags)&flagHosting != 0 && x.connection != "" {
 				x.connection = ""
 				stats.connectionOnHosting++
+			}
+			// the most blocklists win
+			if add.attackerLists > old.attackerLists {
+				x.attackerLists = add.attackerLists
+			}
+			// a known provider wins over none, then the smallest slug
+			if add.vpnProvider != "" && (old.vpnProvider == "" || add.vpnProvider < old.vpnProvider) {
+				x.vpnProvider = add.vpnProvider
 			}
 			if add.family != "" && (old.family == "" || add.family < old.family) {
 				x.family = add.family
@@ -789,6 +862,13 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			}
 			fn = merge(add, riskExtra{})
 			stats.tor++
+		case "vpn":
+			fn = merge(flagVPN, riskExtra{vpnProvider: row.value})
+			stats.vpn++
+		case "attacker":
+			n, _ := strconv.ParseUint(row.value, 10, 16)
+			fn = merge(flagAttacker, riskExtra{attackerLists: uint16(n)})
+			stats.attacker++
 		case "botnet":
 			fn = merge(flagBotnet, riskExtra{family: row.value})
 			stats.botnet++

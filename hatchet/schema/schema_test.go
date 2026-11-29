@@ -372,3 +372,75 @@ func TestEnsureLeavesOutBotnetC2(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureVPNOnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureVPN(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, vpnStatements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.vpn_addresses") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+}
+
+func TestEnsureLeavesOutVPN(t *testing.T) {
+	r := &recorder{}
+	if err := Ensure(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r.sqls {
+		if strings.Contains(sql, "vpn_addresses") {
+			t.Fatalf("Ensure touches vpn_addresses: %s", sql)
+		}
+	}
+}
+
+func TestEnsureAttackersOnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureAttackers(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, attackerStatements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.attacker_ips") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+	r2 := &recorder{}
+	if err := Ensure(context.Background(), r2); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r2.sqls {
+		if strings.Contains(sql, "attacker_ips") {
+			t.Fatalf("Ensure touches attacker_ips: %s", sql)
+		}
+	}
+}
+
+func TestEnsureC2FeedsOnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureC2Feeds(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, c2FeedStatements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.c2_feed_servers") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+	r2 := &recorder{}
+	if err := Ensure(context.Background(), r2); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r2.sqls {
+		if strings.Contains(sql, "c2_feed_servers") {
+			t.Fatalf("Ensure touches c2_feed_servers: %s", sql)
+		}
+	}
+}

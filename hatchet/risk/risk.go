@@ -1,6 +1,6 @@
 // Package risk implements the build-risk-data workflow: the collect task reads the announced
 // prefixes of public.asn (with the network's category), the Tor relay addresses of
-// public.tor_relays, the botnet command-and-control addresses of public.botnet_c2_servers and
+// public.tor_relays, the VPN prefixes of public.vpn_addresses, the attacker addresses of public.attacker_ips, the botnet feed addresses of public.c2_feed_servers, the botnet command-and-control addresses of public.botnet_c2_servers and
 // Apple's iCloud Private Relay egress ranges into one gzipped CSV, the build-mmdb task runs
 // "mmdbbuilder risk" on it, and the upload task puts the file in the private R2 bucket for the
 // website. The file is not published anywhere else. The workflow only reads Postgres and runs no
@@ -24,11 +24,16 @@ const (
 	relayMaxAge  = 7 * 24 * time.Hour // a saved copy this young stands in for a failed fetch
 	torWindow    = 26 * time.Hour
 	botnetWindow = 30 * 24 * time.Hour
+	vpnWindow    = 30 * 24 * time.Hour
+	// the c2_feed_servers table has its limits per source (c2FeedLimits)
+	attackerWindow = 7 * 24 * time.Hour // ipsum is a current list, refreshed every run
 	// A window counts back from the newest last_seen_at of the table, so a collector outage
 	// does not drop the flag; the flag is skipped when even that newest time is older than
 	// the hard limit.
 	torMaxAge           = 7 * 24 * time.Hour
 	botnetMaxAge        = 60 * 24 * time.Hour
+	vpnMaxAge           = 7 * 24 * time.Hour
+	attackerMaxAge      = 7 * 24 * time.Hour
 	botnetMinConfidence = 50
 	// honeypot hits (public.honeypot_hits): the window counts back from the newest last_seen_at
 	// like Tor and the botnet list; an address is flagged with at least abuseMinHits hits or at

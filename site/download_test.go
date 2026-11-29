@@ -295,7 +295,7 @@ func TestGoExampleImports(t *testing.T) {
 }
 
 func TestIPJSONFieldsMatchStruct(t *testing.T) {
-	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "cloud_provider", "cloud_region", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "abuse_old", "tor", "tor_exit", "relay", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}
+	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "cloud_provider", "cloud_region", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "abuse_old", "tor", "tor_exit", "relay", "vpn", "vpn_provider", "botnet", "botnet_family", "attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}
 	if strings.Join(ipJSONFields, ",") != strings.Join(want, ",") {
 		t.Errorf("fields %v", ipJSONFields)
 	}
@@ -354,8 +354,9 @@ func TestLlmsRiskNumbers(t *testing.T) {
 	medMax := fmt.Sprint(func() int { n, _ := strconv.Atoi(high); return n - 1 }())
 	l := get(fixtureServer(t), "GET", "/llms.txt").Body.String()
 	for _, want := range []string{
-		"botnet " + w("weightBotnet") + ", abuse " + w("weightAbuse") + " (" + w("weightAbuseOld") + " when only 30 to 90 days old), Tor exit " + w("weightTorExit") + ", Tor relay " + w("weightTor") +
+		"botnet " + w("weightBotnet") + ", abuse " + w("weightAbuse") + " (" + w("weightAbuseOld") + " when only 30 to 90 days old), attacker " + w("weightAttacker") + ", Tor exit " + w("weightTorExit") + ", Tor relay " + w("weightTor") + ", VPN " + w("weightVPN") +
 			", Private Relay " + w("weightRelay") + ", hosting " + w("weightHosting") + ", unannounced " + w("weightUnannounced"),
+		"`vpn_provider`", "Joe12387 (CC0)", "X4BNet (MIT)", "`attacker_lists`", "ipsum by stamparm (Unlicense)", "C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0)", "ViriBack C2 tracker",
 		"plus " + w("furtherReason") + " for each further reason, at most " + w("riskScoreLimit"),
 		"`low` (below " + medium + "), `medium` (" + medium + " to " + medMax + "), `high` (" + high + " and up)",
 	} {

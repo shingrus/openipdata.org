@@ -180,6 +180,10 @@ func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, 
 	if ctx.Err() != nil {
 		return "", err
 	}
+	var de *download.LocalError
+	if errors.As(err, &de) {
+		return "", &localError{err} // our own disk: fail, no saved copy stands in
+	}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if info, statErr := os.Stat(checked); statErr == nil && now.Sub(info.ModTime()) < maxAge {
 			logf("collect: %s: fetch failed, the saved copy stands in", label)
