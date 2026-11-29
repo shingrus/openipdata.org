@@ -470,7 +470,9 @@ func (c *capReader) Read(b []byte) (int, error) {
 }
 
 // readRisk reads the input file. Bad rows are counted, never echoed.
-func readRisk(path string) ([]riskRow, int, error) {
+// The first line of the file may be "#skipped tor,botnet": the flags the collector could not read.
+// readRisk stores them (sorted, validated) in *unknown; a malformed line is an error.
+func readRisk(path string, unknown *[]string) ([]riskRow, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, err
@@ -481,7 +483,19 @@ func readRisk(path string) ([]riskRow, int, error) {
 		return nil, 0, err
 	}
 	defer gz.Close()
-	r := csv.NewReader(&capReader{r: gz, left: riskMaxBytes})
+	br := bufio.NewReader(&capReader{r: gz, left: riskMaxBytes})
+	if head, _ := br.Peek(len(skippedLine)); string(head) == skippedLine {
+		line, err := br.ReadSlice('\n')
+		if err != nil && err != io.EOF {
+			return nil, 0, errors.New("malformed #skipped line")
+		}
+		list, err := parseSkipped(strings.TrimSpace(string(line[len(skippedLine):])))
+		if err != nil || len(list) == 0 {
+			return nil, 0, errors.New("malformed #skipped line")
+		}
+		*unknown = list
+	}
+	r := csv.NewReader(br)
 	r.FieldsPerRecord = -1
 	r.ReuseRecord = true
 	header, err := r.Read()
@@ -550,7 +564,45 @@ func readRisk(path string) ([]riskRow, int, error) {
 // Network rows go first, broadest first, each replacing what is below it (an empty value
 // clears); tor, relay and botnet rows then merge their flag into the flags already there.
 func buildRisk(inPath, outPath string) (riskStats, error) {
-	rows, skipped, err := readRisk(inPath)
+	var unknownFlags []string
+	rows, skipped, err := readRisk(inPath, &unknownFlags)
+	return buildRiskRows(rows, skipped, err, unknownFlags, outPath)
+}
+
+// skippedLine starts the optional first line of the input: "#skipped tor,botnet".
+const skippedLine = "#skipped "
+
+// parseSkipped reads a skipped list: comma-separated flag names of lower-case letters;
+// the result is sorted and without repeats. An empty text is none.
+func parseSkipped(text string) ([]string, error) {
+	set := map[string]bool{}
+	for _, name := range strings.Split(text, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" && text == "" {
+			continue
+		}
+		if name == "" || len(name) > 32 {
+			return nil, errors.New("#skipped: a flag name is empty or too long")
+		}
+		for i := 0; i < len(name); i++ {
+			if name[i] < 'a' || name[i] > 'z' {
+				return nil, errors.New("#skipped: flag names are lower-case letters")
+			}
+		}
+		set[name] = true
+	}
+	var out []string
+	for name := range set {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// buildRiskRows builds the file from the rows read. unknownFlags are the flags the collector could
+// not read (the "#skipped" line): they are written to the metadata description under "skipped"
+// (sorted, comma-separated; absent when none), so a reader knows they are unknown, not false.
+func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string, outPath string) (riskStats, error) {
 	stats := riskStats{skipped: skipped}
 	if err != nil {
 		return stats, err
@@ -584,7 +636,11 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		return a.value < b.value // the same network twice: hosting wins over empty
 	})
 
-	writer, err := newWriter("OpenIPData-Risk", "openipdata.org IP risk flags")
+	desc := map[string]string{"en": "openipdata.org IP risk flags"}
+	if len(unknownFlags) > 0 {
+		desc["skipped"] = strings.Join(unknownFlags, ",")
+	}
+	writer, err := newWriterDesc("OpenIPData-Risk", desc)
 	if err != nil {
 		return stats, err
 	}

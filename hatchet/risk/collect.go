@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -77,7 +78,7 @@ func sortRows(rows []inputRow) {
 
 // writeInput sorts rows and writes the gzipped CSV through a temporary file. The gzip header
 // carries no time and no name.
-func writeInput(path string, rows []inputRow) (int64, error) {
+func writeInput(path string, rows []inputRow, skipped []string) (int64, error) {
 	sortRows(rows)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return 0, err
@@ -89,6 +90,12 @@ func writeInput(path string, rows []inputRow) (int64, error) {
 	}
 	defer os.Remove(tmp)
 	gz := gzip.NewWriter(f)
+	// The flags that could not be read are the first line, inside the file, so one rename covers both.
+	if len(skipped) > 0 {
+		list := append([]string(nil), skipped...)
+		sort.Strings(list)
+		gz.Write([]byte("#skipped " + strings.Join(list, ",") + "\n"))
+	}
 	w := csv.NewWriter(gz)
 	w.Write([]string{"prefix", "kind", "value"})
 	for _, r := range rows {
@@ -358,7 +365,7 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.CloudPrefixes, out.CloudByProvider, out.CloudRegions, out.CloudSkipped = len(cloud.Rows), cloud.ByID, cloud.Regions, cloud.Skipped
 
 	out.Rows = len(rows)
-	if out.Bytes, err = writeInput(p.inputPath(), rows); err != nil {
+	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
 		return out, err
 	}
 	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)

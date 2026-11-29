@@ -237,9 +237,10 @@ type mmdbFile struct {
 	// names it in the log line); another file is not used, as if it failed to open.
 	wantType, setting string
 
-	mu sync.RWMutex
-	r  *maxminddb.Reader // nil until a file opened
-	st fileStatus        // about the open file; set with r
+	mu   sync.RWMutex
+	r    *maxminddb.Reader // nil until a file opened
+	st   fileStatus        // about the open file; set with r
+	skip map[string]bool   // the flags the build skipped (metadata description "skipped"); set with r
 
 	// Only reload (the watch goroutine, or a test) touches these.
 	sig     fileSig
@@ -279,7 +280,7 @@ func (f *mmdbFile) reload() bool {
 	}
 	f.mu.Lock()
 	old := f.r
-	f.r, f.st = r, st
+	f.r, f.st, f.skip = r, st, parseSkipped(r.Metadata.Description["skipped"])
 	if old != nil {
 		old.Close() // no lookup is inside: they hold the read lock
 	}
@@ -294,6 +295,31 @@ func (f *mmdbFile) status() fileStatus {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.st
+}
+
+// skipped returns the flags the build of the open file skipped (never changed
+// after it is built; nil when none).
+func (f *mmdbFile) skipped() map[string]bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.skip
+}
+
+// parseSkipped reads the comma-separated flag list of the metadata ("botnet,tor");
+// anything that is not a short lower-case name is ignored.
+func parseSkipped(v string) map[string]bool {
+	var m map[string]bool
+	for _, x := range strings.Split(v, ",") {
+		x = strings.TrimSpace(x)
+		if len(x) == 0 || len(x) > 24 || len(m) >= 16 || strings.Trim(x, "abcdefghijklmnopqrstuvwxyz_") != "" {
+			continue
+		}
+		if m == nil {
+			m = map[string]bool{}
+		}
+		m[x] = true
+	}
+	return m
 }
 
 // stamp returns the scores in the metadata of the open file, or empty scores

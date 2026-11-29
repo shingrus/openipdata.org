@@ -825,3 +825,70 @@ func TestRiskAbuseDeterministic(t *testing.T) {
 		t.Errorf("not deterministic: %v %v", ra, rb)
 	}
 }
+
+func TestRiskSkippedMetadata(t *testing.T) {
+	dir := t.TempDir()
+	build := func(name string, lines ...string) (*maxminddb.Reader, error) {
+		out := filepath.Join(dir, name+".mmdb")
+		if _, err := buildRisk(writeRiskCSV(t, dir, name+".csv.gz", lines), out); err != nil {
+			return nil, err
+		}
+		r, err := maxminddb.Open(out)
+		if err == nil {
+			t.Cleanup(func() { r.Close() })
+		}
+		return r, err
+	}
+	r, err := build("a", "#skipped tor,botnet,tor", "prefix,kind,value", "8.8.4.4/32,tor,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Metadata.Description["skipped"] != "botnet,tor" || r.Metadata.Description["en"] == "" {
+		t.Errorf("description %v", r.Metadata.Description)
+	}
+	if raw := lookupRaw(t, r, "8.8.4.4"); raw["tor"] != true {
+		t.Errorf("rows after the line: %v", raw)
+	}
+	r2, err := build("b", "prefix,kind,value", "8.8.4.4/32,tor,")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := r2.Metadata.Description["skipped"]; has {
+		t.Errorf("description %v", r2.Metadata.Description)
+	}
+	for i, bad := range []string{"#skipped ", "#skipped Tor", "#skipped tor,", "#skipped a b", "#skipped 1"} {
+		if _, err := build(fmt.Sprintf("bad%d", i), bad, "prefix,kind,value", "8.8.4.4/32,tor,"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if l, err := parseSkipped(""); err != nil || len(l) != 0 {
+		t.Errorf("empty: %v %v", l, err)
+	}
+}
+
+// TestWriteSiteRiskSkippedFixture writes site/testdata/lookup-risk-skipped.mmdb (the input has the
+// line "#skipped botnet,tor"). It does nothing unless RISK_FIXTURE_SKIPPED names the output path.
+func TestWriteSiteRiskSkippedFixture(t *testing.T) {
+	out := os.Getenv("RISK_FIXTURE_SKIPPED")
+	if out == "" {
+		t.Skip("RISK_FIXTURE_SKIPPED not set")
+	}
+	old := riskPublic
+	riskPublic = func(netip.Prefix) bool { return true }
+	defer func() { riskPublic = old }()
+	dir := t.TempDir()
+	in := writeRiskCSV(t, dir, "in.csv.gz", []string{
+		"#skipped botnet,tor",
+		"prefix,kind,value",
+		"203.0.113.0/24,network,hosting",
+		"203.0.113.16/29,relay,",
+		"198.51.100.64/27,network,",
+	})
+	abs, err := filepath.Abs(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buildRisk(in, abs); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -187,6 +187,7 @@ To see the map, build your own tiny geo MMDB with a real prefix and `-geonames` 
 `testdata/lookup-risk.mmdb` is the risk fixture (documentation addresses: 203.0.113.0/24 hosting, .9 a Tor exit, .10 a botnet server `Cobalt Strike`, .12 a Tor relay, .16 to .23 Private Relay; 203.0.113.128/25 has only a `residential` connection, .32 is a Tor relay in the hosting /24 whose `mobile` row the builder drops (hosting wins); 203.0.113.64/26 is a non-hosting `mobile` /24 part with a Tor relay at .70; 198.51.100.64/27 is a non-hosting network with the cloud `aws/eu-west-1` and 198.51.100.96/27 has only the cloud `cloudflare` (no flag, score 0); every other public address, IPv4 and IPv6, carries only `unannounced` (score 20, low), because the file has network rows, so the builder seeds the flag over public space no row covers). The builder drops documentation addresses, so a test hook builds it (`TestWriteSiteRiskFixture` skips unless `RISK_FIXTURE` is set):
 
     cd mmdbbuilder && RISK_FIXTURE=../site/testdata/lookup-risk.mmdb go test -run TestWriteSiteRiskFixture .
+    cd mmdbbuilder && RISK_FIXTURE_SKIPPED=../site/testdata/lookup-risk-skipped.mmdb go test -run TestWriteSiteRiskSkippedFixture .
 
 `.gitignore` lets these seven `.mmdb` files into Git.
 

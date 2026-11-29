@@ -2,10 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -106,65 +106,53 @@ func TestRiskPanel(t *testing.T) {
 	s := riskServer(t)
 	lamps := func(on int) string {
 		l := []string{"<i></i>", "<i></i>", "<i></i>"}
-		if on >= 0 {
-			l[on] = `<i class="on"></i>`
-		}
+		l[on] = `<i class="on"></i>`
 		return `<span class="tl" aria-hidden="true">` + strings.Join(l, "") + `</span>`
 	}
-	rows := func(kv ...string) string {
-		if len(kv) == 0 {
-			return ""
+	// pairs: the optional ones first (as given), then Tor, Botnet and Abuse.
+	pairs := func(opt []string, tor, bot, abuse string) string {
+		p := func(k, v string) string { return "<span>" + k + ` <b class="mono">` + v + "</b></span>" }
+		var r string
+		for i := 0; i < len(opt); i += 2 {
+			r += p(opt[i], opt[i+1])
 		}
-		r := "<dl>\n"
-		for i := 0; i < len(kv); i += 2 {
-			r += "<div><dt>" + kv[i] + "</dt><dd>" + kv[i+1] + "</dd></div>\n"
-		}
-		return r + "</dl>"
+		return `<div class="rp">` + r + p("Tor", tor) + p("Botnet", bot) + p("Abuse", abuse) + "</div>"
 	}
+	none := []string(nil)
 	for _, c := range []struct {
 		ip, class string
 		on        int
 		score     string
 		line      string
-		rows      string
+		pairs     string
 	}{
-		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Tor", "Exit relay", "Hosting", "Example Net")},
-		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("Hosting", "Example Net", "Botnet", "Cobalt Strike")},
-		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Tor", "Relay", "Hosting", "Example Net")},
-		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("Hosting", "Example Net")},
-		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("Hosting", "Example Net", "Private Relay", "Yes")},
-		{"198.51.100.200", "l", 2, `0<i>/100</i>`, "No risk found", rows()},
-		{"198.51.100.70", "l", 2, `0<i>/100</i>`, "No risk found", rows("Cloud", "AWS \u00b7 eu-west-1")},
-		{"198.51.100.100", "l", 2, `0<i>/100</i>`, "No risk found", rows("Cloud", "Cloudflare")},
+		{"203.0.113.9", "h", 0, `75`, "High risk", pairs([]string{"Hosting", "Example Net"}, "exit relay", "no", "no")},
+		{"203.0.113.10", "h", 0, `100`, "High risk", pairs([]string{"Hosting", "Example Net"}, "no", "Cobalt Strike", "no")},
+		{"203.0.113.12", "m", 1, `45`, "Medium risk", pairs([]string{"Hosting", "Example Net"}, "relay", "no", "no")},
+		{"203.0.113.11", "l", 2, `25`, "Low risk", pairs([]string{"Hosting", "Example Net"}, "no", "no", "no")},
+		{"203.0.113.18", "l", 2, `35`, "Low risk", pairs([]string{"Hosting", "Example Net", "Private Relay", "yes"}, "no", "no", "no")},
+		{"198.51.100.200", "l", 2, `0`, "No risk found", pairs(none, "no", "no", "no")},
+		{"198.51.100.70", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "AWS \u00b7 eu-west-1"}, "no", "no", "no")},
+		{"198.51.100.100", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "Cloudflare"}, "no", "no", "no")},
 	} {
 		for name, b := range map[string]string{
 			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
 			"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", c.ip).Body.String(),
 		} {
-			cls := "rk " + c.class
 			want := `<section class="panel">
 <div class="head"><h2>Risk</h2></div>
-<div class="` + cls + `">
-` + lamps(c.on) + `
-<div><span class="num">` + c.score
+<div class="rk ` + c.class + `">
+<div class="rh">` + lamps(c.on) + `<span class="sc mono">` + c.score + `<i>/100</i></span><span class="lv">` + c.line + `</span></div>
+<span class="sp" aria-hidden="true"></span>
+` + c.pairs + `
+</div>
+</section>`
 			if !strings.Contains(b, want) {
-				t.Errorf("%s %s: no panel head with %q", name, c.ip, c.score)
-				continue
-			}
-			if strings.Contains(b[strings.Index(b, "<h2>Risk</h2>"):], "<dd>—</dd>") && c.rows != "" {
-				t.Errorf("%s %s: a dash row", name, c.ip)
-			}
-			if c.rows == "" {
 				r := b[strings.Index(b, "<h2>Risk</h2>"):]
-				r = r[:strings.Index(r, "</section>")]
-				if strings.Contains(r, "<dl>") {
-					t.Errorf("%s %s: rows in the no-record panel: %s", name, c.ip, r)
-				}
+				t.Errorf("%s %s: band\n%s\nwant\n%s", name, c.ip, r[:strings.Index(r, "</section>")], want)
 			}
-			for _, x := range []string{`<span class="lab">` + c.line + `</span>`, c.rows} {
-				if !strings.Contains(b, x) {
-					t.Errorf("%s %s lacks %s", name, c.ip, x)
-				}
+			if r := b[strings.Index(b, "<h2>Risk</h2>"):]; strings.Contains(r[:strings.Index(r, "</section>")], "<dl>") {
+				t.Errorf("%s %s: rows in the band", name, c.ip)
 			}
 			// after the connection panel, before the API panel
 			if i, j := strings.Index(b, "<h2>Risk</h2>"), strings.Index(b, "<h2>API</h2>"); i < 0 || j < i {
@@ -174,6 +162,44 @@ func TestRiskPanel(t *testing.T) {
 				t.Errorf("%s %s: Risk before the connection panel", name, c.ip)
 			}
 		}
+	}
+}
+
+func TestRiskPairs(t *testing.T) {
+	str := func(p []riskPair) string {
+		var o []string
+		for _, x := range p {
+			v := x.K + "=" + x.V
+			if x.Tick {
+				v += "+tick"
+			}
+			o = append(o, v)
+		}
+		return strings.Join(o, "; ")
+	}
+	got := str(riskPairs(riskRecord{Hosting: true, Unannounced: true, Relay: true, TorExit: true, Tor: true, Botnet: true, CloudProvider: "aws", CloudRegion: "eu-west-1",
+		Abuse: true, AbuseHits: 12, AbuseLastSeen: "2026-12-05"}, "ISP network", "Acme <b>", nil))
+	want := "Connection=ISP network+tick; Cloud=AWS \u00b7 eu-west-1; Hosting=Acme <b>; Unannounced=yes; Private Relay=yes; Tor=exit relay; Botnet=yes; Abuse=12 hits \u00b7 last 5 Dec"
+	if got != want {
+		t.Errorf("\n%s\n%s", got, want)
+	}
+	if got := str(riskPairs(riskRecord{}, "", "", nil)); got != "Tor=no; Botnet=no; Abuse=no" {
+		t.Errorf("empty: %s", got)
+	}
+	if got := str(riskPairs(riskRecord{Hosting: true, Tor: true, Botnet: true, BotnetFamily: "Qakbot", Abuse: true, AbuseHits: 1}, "", "", nil)); got != "Hosting=yes; Tor=relay; Botnet=Qakbot; Abuse=1 hit" {
+		t.Errorf("%s", got)
+	}
+	if got := str(riskPairs(riskRecord{Abuse: true, AbuseLastSeen: "2026-12-05"}, "", "", nil)); got != "Tor=no; Botnet=no; Abuse=last 5 Dec" {
+		t.Errorf("%s", got)
+	}
+}
+
+// TestRiskBandTick: the Connection pair is the first and has the green tick.
+func TestRiskBandTick(t *testing.T) {
+	s := riskServer(t)
+	p := s.riskPanelFor(netip.MustParseAddr("198.51.100.200"), "isp", "")
+	if p == nil || len(p.Pairs) == 0 || p.Pairs[0].K != "Connection" || !p.Pairs[0].Tick || p.Pairs[0].V != "ISP network" {
+		t.Fatalf("%+v", p)
 	}
 }
 
@@ -384,14 +410,6 @@ func TestRiskFileWrongType(t *testing.T) {
 }
 
 func TestUnannouncedAndHostingName(t *testing.T) {
-	rows := riskRows(riskRecord{Hosting: true, Unannounced: true, Botnet: true}, "Acme Cloud <b>")
-	want := []kv{{K: "Hosting", V: "Acme Cloud <b>"}, {K: "Unannounced", V: "Yes"}, {K: "Botnet", V: "Yes"}}
-	if fmt.Sprint(rows) != fmt.Sprint(want) {
-		t.Errorf("rows %v", rows)
-	}
-	if r := riskRows(riskRecord{Hosting: true}, ""); len(r) != 1 || r[0].V != "Yes" {
-		t.Errorf("unknown name: %v", r)
-	}
 	if !(&riskRecord{Unannounced: true}).flags() {
 		t.Error("unannounced is a flag")
 	}
@@ -444,10 +462,10 @@ func TestUnannouncedFromFixture(t *testing.T) {
 			t.Errorf("%s json: %s", ip, b)
 		}
 		p := s.riskPanelFor(netip.MustParseAddr(ip), "", "")
-		if p == nil || p.Score != "20" || p.Class != "l" || len(p.Rows) != 1 || p.Rows[0].K != "Unannounced" || p.Rows[0].V != "Yes" {
+		if p == nil || p.Score != "20" || p.Class != "l" || len(p.Pairs) != 4 || p.Pairs[0].K != "Unannounced" || p.Pairs[0].V != "yes" {
 			t.Errorf("%s panel: %+v", ip, p)
 		}
-		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, "<dt>Unannounced</dt><dd>Yes</dd>") {
+		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, `<span>Unannounced <b class="mono">yes</b></span>`) {
 			t.Errorf("%s page lacks the row", ip)
 		}
 	}
@@ -459,26 +477,80 @@ func TestAbuseRecord(t *testing.T) {
 	if !r.flags() {
 		t.Error("abuse is a flag")
 	}
-	rows := riskRows(r, "")
-	if len(rows) != 1 || rows[0].K != "Abuse" || rows[0].V != "Probed our traps \u00b7 12 hits \u00b7 last 5 Dec 2026" {
-		t.Errorf("rows %v", rows)
-	}
-	one := riskRows(riskRecord{Abuse: true, AbuseHits: 1}, "")
-	if one[0].V != "Probed our traps \u00b7 1 hit" {
-		t.Errorf("one hit: %v", one)
+	if p := riskPairs(r, "", "", nil); p[len(p)-1].K != "Abuse" || p[len(p)-1].V != "12 hits \u00b7 last 5 Dec" {
+		t.Errorf("pairs %v", p)
 	}
 	bad := riskRecord{Abuse: true, AbuseHits: 3, AbuseLastSeen: "yesterday"}
 	bad.norm()
 	if bad.AbuseLastSeen != "" {
 		t.Error("bad date kept")
 	}
-	// Order: after Unannounced, before Botnet.
-	all := riskRows(riskRecord{Unannounced: true, Abuse: true, Botnet: true}, "")
-	if len(all) != 3 || all[0].K != "Unannounced" || all[1].K != "Abuse" || all[2].K != "Botnet" {
-		t.Errorf("order %v", all)
-	}
 	b, _ := json.Marshal(ipJSON{Unannounced: true, Abuse: true, AbuseHits: 4, AbuseLastSeen: "2026-12-05", Tor: true})
 	if string(b) != `{"ip":"","unannounced":true,"abuse":true,"abuse_hits":4,"abuse_last_seen":"2026-12-05","tor":true}` {
 		t.Errorf("json %s", b)
+	}
+}
+
+func TestParseSkipped(t *testing.T) {
+	for in, want := range map[string]string{"": "", "botnet,tor": "botnet,tor", " tor , ,Bad,x y,abuse ": "abuse,tor", "a_b": "a_b"} {
+		var got []string
+		for k := range parseSkipped(in) {
+			got = append(got, k)
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != want {
+			t.Errorf("%q: %v", in, got)
+		}
+	}
+}
+
+// TestSkippedFlagsShowADash: a flag the build skipped is a dash, not "no"; a flag
+// that is set still shows; /json is unchanged.
+func TestSkippedFlagsShowADash(t *testing.T) {
+	p := riskPairs(riskRecord{Botnet: true, BotnetFamily: "Qakbot"}, "", "", map[string]bool{"tor": true, "botnet": true, "abuse": true})
+	var got []string
+	for _, x := range p {
+		got = append(got, x.K+"="+x.V)
+	}
+	if strings.Join(got, ";") != "Tor=\u2014;Botnet=Qakbot;Abuse=\u2014" {
+		t.Errorf("%v", got)
+	}
+	s := riskServer(t)
+	s.risk.mu.Lock()
+	s.risk.skip = parseSkipped("botnet,tor")
+	s.risk.mu.Unlock()
+	b := get(s, "GET", "/?198.51.100.200").Body.String()
+	for _, w := range []string{`<span>Tor <b class="mono">—</b></span>`, `<span>Botnet <b class="mono">—</b></span>`, `<span>Abuse <b class="mono">no</b></span>`} {
+		if !strings.Contains(b, w) {
+			t.Errorf("page lacks %s", w)
+		}
+	}
+	if j := get(s, "GET", "/json/198.51.100.200").Body.String(); strings.Contains(j, "tor") || strings.Contains(j, "botnet") {
+		t.Errorf("json %s", j)
+	}
+}
+
+// TestSkippedFromFixtureFile opens the fixture whose metadata says skipped=botnet,tor
+// through the real reload path.
+func TestSkippedFromFixtureFile(t *testing.T) {
+	s := fixtureServer(t)
+	s.public = func(a netip.Addr) bool { return !a.IsLoopback() && !a.IsPrivate() }
+	s.useRisk("testdata/lookup-risk-skipped.mmdb")
+	if !s.risk.status().Loaded {
+		t.Fatal("fixture not loaded")
+	}
+	sk := s.risk.skipped()
+	if len(sk) != 2 || !sk["botnet"] || !sk["tor"] {
+		t.Fatalf("skip set %v", sk)
+	}
+	const ip = "198.51.100.200" // no Tor or botnet record
+	b := get(s, "GET", "/?"+ip).Body.String()
+	for _, w := range []string{`<span>Tor <b class="mono">—</b></span>`, `<span>Botnet <b class="mono">—</b></span>`, `<span>Abuse <b class="mono">no</b></span>`} {
+		if !strings.Contains(b, w) {
+			t.Errorf("page lacks %s", w)
+		}
+	}
+	if j := get(s, "GET", "/json/"+ip).Body.String(); strings.Contains(j, `"tor`) || strings.Contains(j, `"botnet`) {
+		t.Errorf("json %s", j)
 	}
 }

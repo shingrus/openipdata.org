@@ -22,13 +22,15 @@ import (
 	"time"
 )
 
-// hpPaths are the trap paths; the index is the bit in the mask and the field
-// p<index> in Redis. Only append: the stored fields name the indexes.
-var hpPaths = [...]string{"/.env", "/phpinfo.php", "/admin/config.php", "/wp-login.php", "/xmlrpc.php", "/.git/config"}
+// hpKinds are the kinds of trap path; the index is the field p<index> in Redis and
+// the order of the feed's `paths`. Only append.
+var hpKinds = [...]string{"env", "vcs", "secrets", "wordpress", "php", "admin", "backup", "devices", "login"}
+
+const hpLogin = 8 // the kind of a POST to the fake WordPress login
 
 const (
 	hpMaxAddrs   = 10000 // addresses held in memory between two flushes
-	hpIndexCap   = 50000 // addresses kept in Redis (the index hp:idx)
+	hpIndexCap   = 50000 // addresses kept in Redis (the index hk:idx)
 	hpFlushEvery = time.Minute
 	hpTTL        = 30 * 24 * 3600 // seconds: a key expires 30 days after its last write
 	hpIdxTTL     = 31 * 24 * 3600
@@ -37,7 +39,7 @@ const (
 	hpFlushWait  = 5 * time.Second
 	hpMinToken   = 16
 	hpMaxToken   = 200
-	hpIndex      = "hp:idx"
+	hpIndex      = "hk:idx"
 )
 
 type hpDay struct {
@@ -48,7 +50,7 @@ type hpDay struct {
 // hpEntry is what one address (an IPv4 address or an IPv6 /64) did since the last flush.
 type hpEntry struct {
 	days        []hpDay
-	pday        [len(hpPaths)]string // day of the last try of each path, "" = not tried
+	pday        [len(hpKinds)]string // day of the last try of each kind, "" = not tried
 	first, last int64
 }
 
@@ -90,17 +92,52 @@ func (s *server) useHoneypot(token string) {
 	s.hp = &honeypot{token: sha256.Sum256([]byte(token)), now: s.now, m: map[string]*hpEntry{}, done: make(chan struct{})}
 }
 
-// hpPathIndex is the index of a trap path, -1 for any other path.
-func hpPathIndex(p string) int {
-	for i, t := range hpPaths {
-		if p == t {
-			return i
+func hasAnyPrefix(p string, l ...string) bool {
+	for _, x := range l {
+		if strings.HasPrefix(p, x) {
+			return true
 		}
+	}
+	return false
+}
+
+func hasAnySuffix(p string, l ...string) bool {
+	for _, x := range l {
+		if strings.HasSuffix(p, x) {
+			return true
+		}
+	}
+	return false
+}
+
+// hpKind is the kind of trap path of a request path (lower-cased here, no
+// query), -1 for any other path. The order of the checks is fixed; the first
+// match wins. A real route of the site must never match (TestTrapRulesMissEveryRoute).
+func hpKind(path string) int {
+	p := strings.ToLower(path)
+	switch {
+	case strings.HasSuffix(p, ".env") || strings.HasPrefix(p, "/.env"):
+		return 0
+	case p == "/.git" || p == "/.ds_store" || hasAnyPrefix(p, "/.git/", "/.svn/", "/.hg/"):
+		return 1
+	case p == "/config.json" || p == "/config.yml" || p == "/config.yaml" || p == "/docker-compose.yml" || p == "/credentials" ||
+		hasAnyPrefix(p, "/.aws/", "/.ssh/", "/.docker/", "/.vscode/", "/.idea/"):
+		return 2
+	case p == "/xmlrpc.php" || hasAnyPrefix(p, "/wp-", "/wordpress"):
+		return 3
+	case hasAnySuffix(p, ".php", ".phtml", ".asp", ".aspx", ".jsp", ".cgi"):
+		return 4
+	case hasAnyPrefix(p, "/phpmyadmin", "/pma", "/myadmin", "/adminer", "/administrator", "/manager/html", "/jenkins", "/console", "/solr"):
+		return 5
+	case hasAnySuffix(p, ".sql", ".bak", ".old", ".swp", ".zip", ".tar", ".tgz"):
+		return 6
+	case hasAnyPrefix(p, "/cgi-bin/", "/boaform/", "/hnap1", "/actuator", "/server-status", "/owa/", "/autodiscover/", "/remote/login", "/global-protect/", "/vendor/phpunit/"):
+		return 7
 	}
 	return -1
 }
 
-// hpKey is the member of the index and the part after "hp:": the address of an
+// hpKey is the member of the index and the part after "hk:": the address of an
 // IPv4 visitor, the /64 prefix of an IPv6 one (a scanner owns a whole /64).
 func hpKey(a netip.Addr) string {
 	if a.Is4() {
@@ -110,20 +147,34 @@ func hpKey(a netip.Addr) string {
 }
 
 // trap records a hit on a trap path (GET, HEAD or POST) from a public
-// address. The caller goes on to answer as for any unknown path.
-func (s *server) trap(r *http.Request) {
+// address and answers the bait when there is one (it returns true then);
+// otherwise the caller answers as for any unknown path.
+func (s *server) trap(w http.ResponseWriter, r *http.Request) bool {
 	if s.hp == nil {
-		return
+		return false
 	}
-	i := hpPathIndex(r.URL.Path)
-	if i < 0 || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost) {
-		return
+	kind := hpKind(r.URL.Path)
+	if kind < 0 || (r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodPost) {
+		return false
 	}
-	a, ok := clientAddr(r, s.realIP)
-	if !ok || !s.public(a) {
-		return
+	lp := strings.ToLower(r.URL.Path)
+	login := lp == "/wp-login.php" && r.Method == http.MethodPost
+	if login {
+		kind = hpLogin
 	}
-	s.hp.hit(hpKey(a), i)
+	if a, ok := clientAddr(r, s.realIP); ok && s.public(a) {
+		s.hp.hit(hpKey(a), kind)
+	}
+	if serveBait(w, r, kind, lp, login) {
+		return true
+	}
+	if strings.HasSuffix(lp, "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		// Not the cacheable 301 of serveMoved: a shared cache would hide the repeat probes.
+		w.Header().Set("Cache-Control", "no-store")
+		plain(w, http.StatusNotFound, "not found\n")
+		return true
+	}
+	return false
 }
 
 func (h *honeypot) hit(key string, path int) {
@@ -213,7 +264,7 @@ func hpStaleFields(now time.Time) []string {
 func (h *honeypot) writeChunk(c *redisClient, m map[string]*hpEntry, keys []string, stale []string) (int, bool) {
 	var cmds [][]string
 	for _, k := range keys {
-		e, key := m[k], "hp:"+k
+		e, key := m[k], "hk:"+k
 		for _, d := range e.days {
 			cmds = append(cmds, []string{"HINCRBY", key, "d" + d.day, strconv.FormatUint(uint64(d.n), 10)})
 		}
@@ -253,7 +304,7 @@ func (h *honeypot) trim(c *redisClient, card int) bool {
 		}
 		del := []string{"DEL"}
 		for i := 0; i < len(res[0].arr); i += 2 { // member, score
-			del = append(del, "hp:"+res[0].arr[i].text)
+			del = append(del, "hk:"+res[0].arr[i].text)
 		}
 		if _, err := c.pipeline(hpFlushWait, redisMaxValue, [][]string{del}); err != nil {
 			return false
@@ -347,7 +398,7 @@ func (h *honeypot) collect(c *redisClient) ([]hpCount, error) {
 		n := min(len(ms), hpChunk)
 		cmds := make([][]string, n)
 		for i, m := range ms[:n] {
-			cmds[i] = []string{"HGETALL", "hp:" + m.key}
+			cmds[i] = []string{"HGETALL", "hk:" + m.key}
 		}
 		rs, err := c.pipeline(hpFlushWait, redisMaxValue, cmds)
 		if err != nil {
@@ -404,7 +455,7 @@ func parseHP(key string, last int64, v rvalue, cutoff string) (hpCount, bool) {
 	if hits < 1 {
 		return hpCount{}, false
 	}
-	for i, p := range hpPaths {
+	for i, p := range hpKinds {
 		if _, ok := pd["p"+strconv.Itoa(i)]; ok {
 			paths = append(paths, p)
 		}

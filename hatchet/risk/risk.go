@@ -66,6 +66,7 @@ type Pipeline struct {
 
 func (p *Pipeline) dir() string       { return filepath.Join(p.DataDir, "risk") }
 func (p *Pipeline) inputPath() string { return filepath.Join(p.dir(), "risk-input.csv.gz") }
+
 func (p *Pipeline) relayPath() string { return filepath.Join(p.dir(), "downloads", "apple-relay.csv") }
 
 func (p *Pipeline) log(format string, args ...any) {

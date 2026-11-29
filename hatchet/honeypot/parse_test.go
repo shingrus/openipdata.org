@@ -56,7 +56,7 @@ func TestParseFeed(t *testing.T) {
 		t.Errorf("r1 %+v", r1)
 	}
 	// the same address twice: hits summed, paths unioned, first = earliest, last = latest
-	if r2.Prefix.Addr().String() != "47.1.1.2" || r2.Hits != 8 || len(r2.Paths) != 1 || r2.FirstSeen.Month() != 11 || r2.FirstSeen.Day() != 1 || r2.LastSeen.Hour() != 11 {
+	if r2.Prefix.Addr().String() != "47.1.1.2" || r2.Hits != 8 || len(r2.Paths) != 0 || r2.FirstSeen.Month() != 11 || r2.FirstSeen.Day() != 1 || r2.LastSeen.Hour() != 11 {
 		t.Errorf("r2 %+v", r2)
 	}
 	// IPv4-mapped is the IPv4 address; firstSeen after lastSeen is lastSeen
@@ -104,5 +104,26 @@ func TestParseFeeds(t *testing.T) {
 	}
 	if s, _ := parseFeeds(" , "); len(s) != 0 {
 		t.Error("empty setting gave feeds")
+	}
+}
+
+// the answer of the site's honeypot API: trap kinds in "paths"
+func TestParseFeedTrapKinds(t *testing.T) {
+	body := `{"window":"30d","generated":"2026-11-29T11:00:00Z","counts":[
+	 {"ip":"47.1.1.1","hits":5,"firstSeen":"2026-11-20T10:00:00Z","lastSeen":"2026-11-29T10:00:00Z","paths":["env","vcs","wordpress"]},
+	 {"ip":"2001:4860:1:2::/64","hits":"2","lastSeen":"2026-11-29T10:00:00Z","paths":["secrets"]},
+	 {"ip":"47.1.1.2","hits":1,"lastSeen":"2026-11-29T10:00:00Z","paths":["Env"]},
+	 {"ip":"47.1.1.3","hits":1,"lastSeen":"2026-11-29T10:00:00Z","paths":["toolongkindnamehere"]},
+	 {"ip":"47.1.1.4","hits":1,"lastSeen":"2026-11-29T10:00:00Z","paths":["env","/.env"]}
+	]}`
+	res, err := parseFeed(strings.NewReader(body), testNow)
+	if err != nil || res.Entries != 5 || res.Bad != 2 || len(res.Rows) != 3 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got := strings.Join(res.Rows[0].Paths, ","); got != "env,vcs,wordpress" {
+		t.Errorf("paths %q", got)
+	}
+	if got := strings.Join(res.Rows[1].Paths, ","); got != "env" {
+		t.Errorf("mixed paths %q", got)
 	}
 }

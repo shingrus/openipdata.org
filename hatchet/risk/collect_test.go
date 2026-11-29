@@ -232,7 +232,7 @@ func TestCollect(t *testing.T) {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "prefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,botnet,connection,tor\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 

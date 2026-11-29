@@ -12,14 +12,11 @@
 {{end}}{{with .Risk}}<section class="panel">
 <div class="head"><h2>Risk</h2></div>
 <div class="rk {{.Class}}">
-<span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span>
-<div><span class="num">{{.Score}}<i>/100</i></span><span class="lab">{{.Line}}</span></div>
+<div class="rh"><span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span><span class="sc mono">{{.Score}}<i>/100</i></span><span class="lv">{{.Line}}</span></div>
+<span class="sp" aria-hidden="true"></span>
+<div class="rp">{{range .Pairs}}<span>{{.K}} <b class="mono">{{.V}}{{if .Tick}} <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg>{{end}}</b></span>{{end}}</div>
 </div>
-{{if or .Conn .Rows}}<dl>
-{{if .Conn}}<div><dt>Connection</dt><dd>{{.Conn}} <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg></dd></div>
-{{end}}{{range .Rows}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>
-{{end}}</dl>
-{{end}}</section>
+</section>
 {{end}}{{with .API}}<section class="panel">
 <div class="head"><h2>API</h2></div>
 <div class="apip">

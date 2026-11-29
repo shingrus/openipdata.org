@@ -1,14 +1,19 @@
-/* The Risk panel (home and lookup pages): the traffic light and the score; the rows are dl (rows.css), the score is .num and its line .lab (acc.css). */
+/* The Risk panel (home and lookup pages): one band, a traffic light on its side, the score, the level and short label/value pairs. */
 :root{--red:#e5484d}
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--red:#d1242f}}
 :root[data-theme="light"]{--red:#d1242f}
-.rk{display:flex;align-items:center;gap:20px;padding:20px;border-bottom:1px solid var(--line)}
-.rk:last-child{border-bottom:0} /* no rows below: the panel border is the edge */
+.rk{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:16px 20px}
 .rk.h{--c:var(--red)}
 .rk.m{--c:var(--accent)}
 .rk.l{--c:#1d9e75} /* the gain green of acc.css (.up) */
-.tl{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line-2);border-radius:14px;background:var(--bg)}
-.tl i{width:18px;height:18px;border-radius:50%;background:var(--line-2)}
+.rh{display:flex;align-items:center;gap:14px}
+.tl{display:flex;gap:6px;padding:6px 8px;border:1px solid var(--line-2);border-radius:999px;background:var(--bg)}
+.tl i{width:12px;height:12px;border-radius:50%;background:var(--line-2)}
 .tl i.on{background:var(--c)}
-.rk .num{font-size:56px;color:var(--c)}
-.rk .lab{color:var(--text);font-weight:500}
+.sc{font-size:28px;line-height:1;color:var(--c)}
+.sc i{font-style:normal;font-size:13px;color:var(--muted);margin-left:2px}
+.lv{font-size:14px;font-weight:500}
+.sp{width:1px;height:28px;background:var(--line)}
+.rp{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted)}
+.rp b{font-weight:400;color:var(--text);margin-left:2px;overflow-wrap:anywhere}
+@media (max-width:560px){.sp{display:none}.rp{flex-basis:100%}}

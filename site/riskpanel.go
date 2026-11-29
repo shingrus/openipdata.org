@@ -133,15 +133,21 @@ func connectionOf(rec riskRecord, st riskState, category string) string {
 	return firstNonEmpty(rec.Connection, category)
 }
 
-// riskPanel is the Risk panel: one traffic light (Lit is the lamp that is on,
-// 0 red, 1 orange, 2 green), the score, the level line and a row for each flag that is set.
+// riskPair is one label/value pair of the Risk band; Tick adds the green check mark.
+type riskPair struct {
+	K, V string
+	Tick bool
+}
+
+// riskPanel is the Risk panel: one band with a traffic light on its side (Lit is
+// the lamp that is on, 0 red, 1 orange, 2 green), the score, the level text and
+// short pairs: Tor, Botnet and Abuse always, the others only when set or known.
 type riskPanel struct {
 	Class string // h, m or l: the colour of the lit lamp and the score
 	Lit   int
 	Score string
 	Line  string
-	Conn  string // positive first row (ISP network, ...); empty = none
-	Rows  []kv
+	Pairs []riskPair
 }
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
@@ -166,57 +172,69 @@ func (s *server) riskPanelFor(a netip.Addr, conn, host string) *riskPanel {
 			p.Class, p.Lit, p.Line = "l", 2, "Low risk"
 		}
 	}
-	// Information only: the score never reads it. Hosting has no positive row.
-	p.Conn = connLabel[connectionOf(rec, st, conn)]
-	p.Rows = riskRows(rec, host)
+	// Connection and Cloud are information only: the score never reads them.
+	p.Pairs = riskPairs(rec, connLabel[connectionOf(rec, st, conn)], host, s.risk.skipped())
+	return p
+}
+
+// riskPairs are the pairs of the band: Connection (a positive label, with the
+// tick), Cloud, Hosting (the organisation's name), Unannounced and Private Relay
+// only when set or known, then Tor, Botnet and Abuse always (`no` when not set, a
+// dash when the build skipped that flag: unknown stays unknown).
+func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []riskPair {
+	var p []riskPair
+	if conn != "" {
+		p = append(p, riskPair{K: "Connection", V: conn, Tick: true})
+	}
 	if n := cloudNames[rec.CloudProvider]; n != "" {
 		if rec.CloudRegion != "" {
 			n += " \u00b7 " + rec.CloudRegion
 		}
-		p.Rows = append([]kv{{K: "Cloud", V: n}}, p.Rows...)
-	}
-	return p
-}
-
-// riskRows are the flag rows of a record: only the flags that are set. The
-// Hosting row names the provider when its name is known.
-func riskRows(rec riskRecord, host string) []kv {
-	var rows []kv
-	// Only the flags that are set are rows; an address on no list has none.
-	switch {
-	case rec.TorExit:
-		rows = append(rows, kv{K: "Tor", V: "Exit relay"})
-	case rec.Tor:
-		rows = append(rows, kv{K: "Tor", V: "Relay"})
+		p = append(p, riskPair{K: "Cloud", V: n})
 	}
 	if rec.Hosting {
-		rows = append(rows, kv{K: "Hosting", V: firstNonEmpty(clip(host, 64), "Yes")})
+		p = append(p, riskPair{K: "Hosting", V: firstNonEmpty(clip(host, 64), "yes")})
 	}
 	if rec.Unannounced {
-		rows = append(rows, kv{K: "Unannounced", V: "Yes"})
+		p = append(p, riskPair{K: "Unannounced", V: "yes"})
 	}
+	if rec.Relay {
+		p = append(p, riskPair{K: "Private Relay", V: "yes"})
+	}
+	no := func(flag string) string {
+		if skipped[flag] {
+			return "\u2014"
+		}
+		return "no"
+	}
+	tor := no("tor")
+	switch {
+	case rec.TorExit:
+		tor = "exit relay"
+	case rec.Tor:
+		tor = "relay"
+	}
+	bot := no("botnet")
+	if rec.Botnet {
+		bot = firstNonEmpty(rec.BotnetFamily, "yes")
+	}
+	abuse := no("abuse")
 	if rec.Abuse {
-		v := "Probed our traps"
+		abuse = "yes"
 		if rec.AbuseHits > 0 {
-			v += " \u00b7 " + strconv.FormatUint(uint64(rec.AbuseHits), 10) + " hit"
+			abuse = strconv.FormatUint(uint64(rec.AbuseHits), 10) + " hit"
 			if rec.AbuseHits != 1 {
-				v += "s"
+				abuse += "s"
 			}
 		}
 		if t, err := time.Parse("2006-01-02", rec.AbuseLastSeen); err == nil {
-			v += " \u00b7 last " + t.Format("2 Jan 2006")
+			if rec.AbuseHits > 0 {
+				abuse += " \u00b7 "
+			} else {
+				abuse = ""
+			}
+			abuse += "last " + t.Format("2 Jan")
 		}
-		rows = append(rows, kv{K: "Abuse", V: v})
 	}
-	if rec.Botnet {
-		v := "Yes"
-		if rec.BotnetFamily != "" {
-			v = rec.BotnetFamily
-		}
-		rows = append(rows, kv{K: "Botnet", V: v})
-	}
-	if rec.Relay {
-		rows = append(rows, kv{K: "Private Relay", V: "Yes"})
-	}
-	return rows
+	return append(p, riskPair{K: "Tor", V: tor}, riskPair{K: "Botnet", V: bot}, riskPair{K: "Abuse", V: abuse})
 }

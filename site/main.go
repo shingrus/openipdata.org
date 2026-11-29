@@ -310,9 +310,11 @@ const (
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	s.trap(r)
 	h.Set("Strict-Transport-Security", hstsValue)
 	h.Set("Permissions-Policy", permissionsVal)
+	if s.trap(w, r) {
+		return
+	}
 	p, post := r.URL.Path, r.Method == http.MethodPost
 	isJSON := p == "/json" || strings.HasPrefix(p, "/json/")
 	switch {

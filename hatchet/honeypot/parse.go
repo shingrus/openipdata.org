@@ -190,7 +190,13 @@ func checkEntry(e rawEntry, now time.Time) (Row, bool) {
 		if !ok || !validPath(p) {
 			return row, false
 		}
-		set[p] = true
+		// Only kinds are kept and counted: a path is mapped to its kind, a string that maps to
+		// none is dropped.
+		if validKind(p) {
+			set[p] = true
+		} else if k := pathKind(p); k != "" {
+			set[k] = true
+		}
 	}
 	var paths []string
 	for p := range set {
@@ -198,6 +204,18 @@ func checkEntry(e rawEntry, now time.Time) (Row, bool) {
 	}
 	sort.Strings(paths)
 	return Row{Prefix: prefix, Hits: hits, Paths: paths, FirstSeen: first, LastSeen: last}, true
+}
+
+func validKind(p string) bool {
+	if len(p) == 0 || len(p) > 16 {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 'a' || p[i] > 'z' {
+			return false
+		}
+	}
+	return true
 }
 
 // parseSubject reads an IPv4 address, an IPv6 address or an IPv6 /64 prefix (masked); the
@@ -252,8 +270,12 @@ func parseTime(v any) (time.Time, bool) {
 	return t.UTC(), true
 }
 
-// validPath is a trap path: at most 64 bytes of printable ASCII starting with a slash.
+// validPath is a trap path (at most 64 bytes of printable ASCII starting with a slash) or a trap
+// kind name (1 to 16 lower-case letters, e.g. env, vcs, wordpress).
 func validPath(p string) bool {
+	if validKind(p) {
+		return true
+	}
 	if len(p) == 0 || len(p) > maxPath || p[0] != '/' {
 		return false
 	}
