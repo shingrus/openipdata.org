@@ -54,6 +54,25 @@ type Pipeline struct {
 	// The fields below are for tests; the zero values are the real source and client.
 	URL    string
 	Client *http.Client
+	// Sleep waits d or returns the context error; nil = a real, cancellable timer.
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// rateLimitWaits are the fixed waits before each retry after an HTTP 429.
+var rateLimitWaits = []time.Duration{time.Minute, 5 * time.Minute, 10 * time.Minute}
+
+// errRateLimited is returned by fetchRetry when every retry got an HTTP 429 as well.
+var errRateLimited = errors.New("ThreatFox download failed: HTTP 429")
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (p *Pipeline) dir() string     { return filepath.Join(p.DataDir, "threatfox") }
@@ -78,6 +97,7 @@ type SyncOutput struct {
 	Stored        int            `json:"stored"`
 	NewestSeen    string         `json:"newest_seen,omitempty"`
 	Skipped       string         `json:"skipped,omitempty"`
+	RateLimited   int            `json:"rate_limited_retries,omitempty"` // waits after an HTTP 429
 }
 
 // downloadError is the only error a failed download shows: it never quotes the URL or the key.
@@ -112,6 +132,31 @@ func (p *Pipeline) fetch(ctx context.Context) (string, error) {
 	return status, nil
 }
 
+// fetchRetry is fetch with the 429 rule: wait 1, 5 and 10 minutes between tries; when the last
+// retry is also a 429 it returns errRateLimited. Any other error is returned at once.
+func (p *Pipeline) fetchRetry(ctx context.Context, retries *int) (string, error) {
+	sleep := p.Sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	for i := 0; ; i++ {
+		status, err := p.fetch(ctx)
+		if err == nil || !is429(err) {
+			return status, err
+		}
+		if i == len(rateLimitWaits) {
+			return "", errRateLimited
+		}
+		p.log("sync: rate limited, retrying in %s (%d of %d)", rateLimitWaits[i], i+1, len(rateLimitWaits))
+		if err := sleep(ctx, rateLimitWaits[i]); err != nil {
+			return "", err
+		}
+		*retries = i + 1
+	}
+}
+
+func is429(err error) bool { return err != nil && err.Error() == errRateLimited.Error() }
+
 func (p *Pipeline) removeSaved() {
 	os.Remove(p.zipPath())
 	os.Remove(p.zipPath() + ".etag")
@@ -141,7 +186,13 @@ func (p *Pipeline) Sync(ctx context.Context, force bool) (SyncOutput, error) {
 		return out, err
 	}
 
-	out.Status, err = p.fetch(ctx)
+	out.Status, err = p.fetchRetry(ctx, &out.RateLimited)
+	if errors.Is(err, errRateLimited) {
+		out.Status = ""
+		out.Skipped = "rate limited"
+		p.log("sync: rate limited after %d retries, nothing changed", len(rateLimitWaits))
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}

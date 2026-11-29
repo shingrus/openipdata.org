@@ -895,7 +895,7 @@ func syncThreatFoxWorkflow(client *hatchet.Client) *hatchet.Workflow {
 			err = hatchet.NewNonRetryableError(err)
 		}
 		return out, err
-	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
+	}, taskRetry(hatchet.WithExecutionTimeout(45*time.Minute))...)
 	return wf
 }
 

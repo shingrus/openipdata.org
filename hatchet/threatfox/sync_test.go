@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 const fakeKey = "KEYSECRET123"
@@ -121,5 +122,68 @@ func TestSyncStore(t *testing.T) {
 	}
 	if err := conn.QueryRow(ctx, `SELECT count(*) FROM public.botnet_c2_servers`).Scan(&n); err != nil || n != minAddrs {
 		t.Errorf("table after unusable: %d %v", n, err)
+	}
+}
+
+func rateServer(t *testing.T, codes ...int) (*Pipeline, *int) {
+	t.Helper()
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := codes[min(calls, len(codes)-1)]
+		calls++
+		if c != 200 {
+			http.Error(w, "x", c)
+			return
+		}
+		makeZipTo(t, w, map[string]string{"full.csv": "a"})
+	}))
+	t.Cleanup(srv.Close)
+	p := &Pipeline{DataDir: t.TempDir(), URL: srv.URL + "/" + fakeKey}
+	os.MkdirAll(p.dir(), 0o750)
+	return p, &calls
+}
+
+func TestFetchRetryRecovers(t *testing.T) {
+	p, calls := rateServer(t, 429, 200)
+	var waits []time.Duration
+	p.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	retries := 0
+	st, err := p.fetchRetry(context.Background(), &retries)
+	if err != nil || st != "downloaded" || retries != 1 || *calls != 2 || len(waits) != 1 || waits[0] != time.Minute {
+		t.Fatalf("%q %v retries=%d calls=%d waits=%v", st, err, retries, *calls, waits)
+	}
+}
+
+func TestFetchRetryGivesUp(t *testing.T) {
+	p, calls := rateServer(t, 429)
+	var waits []time.Duration
+	p.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	retries := 0
+	_, err := p.fetchRetry(context.Background(), &retries)
+	if !errors.Is(err, errRateLimited) || retries != 3 || *calls != 4 {
+		t.Fatalf("%v retries=%d calls=%d", err, retries, *calls)
+	}
+	if len(waits) != 3 || waits[0] != time.Minute || waits[1] != 5*time.Minute || waits[2] != 10*time.Minute {
+		t.Errorf("waits = %v", waits)
+	}
+}
+
+func TestFetchRetryOtherErrorFails(t *testing.T) {
+	p, calls := rateServer(t, 500)
+	p.Sleep = func(context.Context, time.Duration) error { t.Error("slept"); return nil }
+	retries := 0
+	_, err := p.fetchRetry(context.Background(), &retries)
+	if err == nil || err.Error() != "ThreatFox download failed: HTTP 500" || *calls != 1 || retries != 0 {
+		t.Fatalf("%v calls=%d", err, *calls)
+	}
+}
+
+func TestFetchRetryCancelDuringWait(t *testing.T) {
+	p, _ := rateServer(t, 429)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.Sleep = func(ctx context.Context, d time.Duration) error { cancel(); return sleepCtx(ctx, d) }
+	retries := 0
+	if _, err := p.fetchRetry(ctx, &retries); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
 	}
 }

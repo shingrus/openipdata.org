@@ -494,7 +494,7 @@ Keeps the botnet command-and-control addresses of abuse.ch ThreatFox in `public.
 `ThreatFox download failed` with the HTTP status, never the URL), keeps the `ip:port` rows of type `botnet_cc` with a public
 address, one row per address (the newest sighting with its family and confidence, the first sighting), and replaces the
 table in one transaction. A list below 70% of the stored rows is refused unless forced (`run-threatfox -force`, input
-`{"force_replace": true}`); a file with fewer than 1,000 addresses is refused and deleted. Measured on the export of
+`{"force_replace": true}`); a file with fewer than 1,000 addresses is refused and deleted. On HTTP 429 the task waits 1, 5 and 10 minutes and tries again (cancellable; one log line per wait); if the third retry is also a 429 it succeeds with `skipped: rate limited` and changes nothing (`rate_limited_retries` counts the waits; execution timeout 45 minutes). Measured on the export of
 2026-11-28: 28,678 addresses, 14,965 with a malware family, 17,021 seen in the last 30 days.
 
 ### `import-mlab` (`hatchet/mlab/`, no cron, started by hand)
