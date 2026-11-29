@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/netip"
 	"os"
@@ -57,6 +58,8 @@ func TestRiskJSON(t *testing.T) {
 		{"203.0.113.11", []string{"connection", "hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
 		{"203.0.113.12", []string{"connection", "hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
 		{"203.0.113.18", []string{"connection", "hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
+		{"198.51.100.70", []string{"cloud_provider", "cloud_region", "risk_score", "risk_level"}, `"cloud_provider":"aws","cloud_region":"eu-west-1","risk_score":0,"risk_level":"none"`},
+		{"198.51.100.100", []string{"cloud_provider", "risk_score", "risk_level"}, `"cloud_provider":"cloudflare","risk_score":0,"risk_level":"none"`},
 		{"2001:db8::5", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`}, // a network but no record
 		{"198.51.100.200", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`},
 	} {
@@ -93,8 +96,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "hosting,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-9:], ","); got != want {
+	want := "cloud_provider,cloud_region,hosting,unannounced,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-12:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -125,12 +128,14 @@ func TestRiskPanel(t *testing.T) {
 		line      string
 		rows      string
 	}{
-		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Tor", "Exit relay", "Hosting", "Yes")},
-		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("Hosting", "Yes", "Botnet", "Cobalt Strike")},
-		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Tor", "Relay", "Hosting", "Yes")},
-		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("Hosting", "Yes")},
-		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("Hosting", "Yes", "Private Relay", "Yes")},
+		{"203.0.113.9", "h", 0, `75<i>/100</i>`, "High risk", rows("Tor", "Exit relay", "Hosting", "Example Net")},
+		{"203.0.113.10", "h", 0, `100<i>/100</i>`, "High risk", rows("Hosting", "Example Net", "Botnet", "Cobalt Strike")},
+		{"203.0.113.12", "m", 1, `45<i>/100</i>`, "Medium risk", rows("Tor", "Relay", "Hosting", "Example Net")},
+		{"203.0.113.11", "l", 2, `25<i>/100</i>`, "Low risk", rows("Hosting", "Example Net")},
+		{"203.0.113.18", "l", 2, `35<i>/100</i>`, "Low risk", rows("Hosting", "Example Net", "Private Relay", "Yes")},
 		{"198.51.100.200", "l", 2, `0<i>/100</i>`, "No risk found", rows()},
+		{"198.51.100.70", "l", 2, `0<i>/100</i>`, "No risk found", rows("Cloud", "AWS \u00b7 eu-west-1")},
+		{"198.51.100.100", "l", 2, `0<i>/100</i>`, "No risk found", rows("Cloud", "Cloudflare")},
 	} {
 		for name, b := range map[string]string{
 			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
@@ -373,7 +378,77 @@ func TestRiskFileWrongType(t *testing.T) {
 	if n := strings.Count(buf.String(), "RISK_MMDB"); n != 1 {
 		t.Errorf("log lines %d: %q", n, buf.String())
 	}
-	if s.riskPanelFor(netip.MustParseAddr("203.0.113.9"), "") != nil {
+	if s.riskPanelFor(netip.MustParseAddr("203.0.113.9"), "", "") != nil {
 		t.Error("panel without a risk file")
+	}
+}
+
+func TestUnannouncedAndHostingName(t *testing.T) {
+	rows := riskRows(riskRecord{Hosting: true, Unannounced: true, Botnet: true}, "Acme Cloud <b>")
+	want := []kv{{K: "Hosting", V: "Acme Cloud <b>"}, {K: "Unannounced", V: "Yes"}, {K: "Botnet", V: "Yes"}}
+	if fmt.Sprint(rows) != fmt.Sprint(want) {
+		t.Errorf("rows %v", rows)
+	}
+	if r := riskRows(riskRecord{Hosting: true}, ""); len(r) != 1 || r[0].V != "Yes" {
+		t.Errorf("unknown name: %v", r)
+	}
+	if !(&riskRecord{Unannounced: true}).flags() {
+		t.Error("unannounced is a flag")
+	}
+	b, _ := json.Marshal(ipJSON{Hosting: true, Unannounced: true, Tor: true})
+	if string(b) != `{"ip":"","hosting":true,"unannounced":true,"tor":true}` {
+		t.Errorf("json %s", b)
+	}
+}
+
+func TestCloudRecord(t *testing.T) {
+	r := riskRecord{CloudProvider: "aws", CloudRegion: "eu-west-1"}
+	r.norm()
+	rec, st := riskDecide(r)
+	if st != riskNone || rec.CloudProvider != "aws" || rec.CloudRegion != "eu-west-1" || rec.Score != 0 {
+		t.Errorf("cloud only: %v %v", rec, st)
+	}
+	bad := riskRecord{CloudProvider: "acme", CloudRegion: "x"}
+	bad.norm()
+	if bad.CloudProvider != "" || bad.CloudRegion != "" {
+		t.Errorf("unknown provider kept: %v", bad)
+	}
+	if _, st := riskDecide(bad); st != riskNone {
+		t.Errorf("dropped cloud with key: %v", st)
+	}
+	if _, st := riskDecide(riskRecord{}); st != riskUnknown {
+		t.Error("empty record must stay unknown")
+	}
+	nr := riskRecord{CloudProvider: "aws", CloudRegion: "Bad Region"}
+	nr.norm()
+	if nr.CloudProvider != "aws" || nr.CloudRegion != "" {
+		t.Errorf("region pattern: %v", nr)
+	}
+	for k, v := range map[string]string{"linode": "Akamai (Linode)", "google": "Google Cloud", "azure": "Microsoft Azure"} {
+		if cloudNames[k] != v {
+			t.Errorf("%s: %s", k, cloudNames[k])
+		}
+	}
+	b, _ := json.Marshal(ipJSON{Connection: "isp", CloudProvider: "aws", CloudRegion: "eu-west-1", Hosting: true})
+	if string(b) != `{"ip":"","connection":"isp","cloud_provider":"aws","cloud_region":"eu-west-1","hosting":true}` {
+		t.Errorf("json %s", b)
+	}
+}
+
+// TestUnannouncedFromFixture reads the flag from the fixture file: the builder seeds
+// it over public space no network row covers.
+func TestUnannouncedFromFixture(t *testing.T) {
+	s := riskServer(t)
+	for _, ip := range []string{"8.8.8.8", "2001:4860::1"} {
+		if b := get(s, "GET", "/json/"+ip).Body.String(); !strings.Contains(b, `"unannounced":true,"risk_score":20,"risk_level":"low","risk_reasons":["unannounced"]`) {
+			t.Errorf("%s json: %s", ip, b)
+		}
+		p := s.riskPanelFor(netip.MustParseAddr(ip), "", "")
+		if p == nil || p.Score != "20" || p.Class != "l" || len(p.Rows) != 1 || p.Rows[0].K != "Unannounced" || p.Rows[0].V != "Yes" {
+			t.Errorf("%s panel: %+v", ip, p)
+		}
+		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, "<dt>Unannounced</dt><dd>Yes</dd>") {
+			t.Errorf("%s page lacks the row", ip)
+		}
 	}
 }

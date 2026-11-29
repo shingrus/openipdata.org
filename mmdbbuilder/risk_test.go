@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,7 +112,10 @@ func TestBuildRisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := riskStats{rows: 10, hosting: 3, tor: 4, exits: 3, relay: 2}
+	if stats.unannounced < 100 || stats.unannounced > 400 {
+		t.Errorf("unannounced blocks = %d", stats.unannounced)
+	}
+	want := riskStats{rows: 10, hosting: 3, tor: 4, exits: 3, relay: 2, unannounced: stats.unannounced}
 	if stats != want {
 		t.Errorf("stats = %+v, want %+v", stats, want)
 	}
@@ -143,10 +147,10 @@ func TestBuildRisk(t *testing.T) {
 	}
 	// Non-exit tor outside hosting, with a relay prefix around it.
 	rec, _ = lookupRisk(t, r, "1.1.1.1")
-	if rec.Score != 45 {
+	if rec.Score != 50 {
 		t.Errorf("1.1.1.1 score %d", rec.Score)
 	}
-	if rec.TorExit || !rec.Tor || !rec.Relay || !reflect.DeepEqual(rec.Reasons, []string{"tor", "relay"}) {
+	if rec.TorExit || !rec.Tor || !rec.Relay || !reflect.DeepEqual(rec.Reasons, []string{"tor", "relay", "unannounced"}) {
 		t.Errorf("1.1.1.1: %+v", rec)
 	}
 	// Relay overlapping hosting.
@@ -164,9 +168,15 @@ func TestBuildRisk(t *testing.T) {
 		t.Errorf("v6 hosting: %+v", rec)
 	}
 	// No flag, no record.
-	for _, ip := range []string{"7.7.7.7", "2a00::1"} {
+	for _, ip := range []string{"10.1.1.1", "100.64.0.1", "2001:db8::1"} {
 		if _, ok := lookupRisk(t, r, ip); ok {
 			t.Errorf("%s has a record", ip)
+		}
+	}
+	// Public space no row covers is unannounced.
+	for _, ip := range []string{"7.7.7.7", "2a00::1"} {
+		if rec, ok := lookupRisk(t, r, ip); !ok || rec.Score != 20 || rec.Level != "low" || !reflect.DeepEqual(rec.Reasons, []string{"unannounced"}) {
+			t.Errorf("%s: %+v %v", ip, rec, ok)
 		}
 	}
 	// A key that is not true is not written.
@@ -343,7 +353,7 @@ func TestBotnet(t *testing.T) {
 	if raw := lookupRaw(t, r, "1.1.1.3"); raw["botnet_family"] != "Qakbot (v2)" {
 		t.Errorf("1.1.1.3: %v", raw)
 	}
-	if _, ok := lookupRisk(t, r, "1.1.1.9"); ok {
+	if raw := lookupRaw(t, r, "1.1.1.9"); raw["botnet"] != nil {
 		t.Error("wide botnet row was applied")
 	}
 }
@@ -373,8 +383,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, connection: 7, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 7 connection prefixes, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -438,6 +448,9 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"203.0.113.64/26,network,",
 		"203.0.113.64/26,connection,mobile",
 		"203.0.113.70/32,tor,",
+		"198.51.100.64/27,network,",
+		"198.51.100.64/27,cloud,aws/eu-west-1",
+		"198.51.100.96/27,cloud,cloudflare",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -470,8 +483,8 @@ func TestConnection(t *testing.T) {
 	}
 	// connection only: no score keys
 	raw := lookupRaw(t, r, "1.1.1.7")
-	if raw["connection"] != "residential" || len(raw) != 1 {
-		t.Errorf("connection only: %v", raw)
+	if raw["connection"] != "residential" || raw["unannounced"] != true || raw["risk_score"] == nil {
+		t.Errorf("connection and unannounced: %v", raw)
 	}
 	// hosting wins: a residential /24 inside a hosting prefix gets no connection
 	raw = lookupRaw(t, r, "8.8.8.8")
@@ -493,7 +506,7 @@ func TestConnection(t *testing.T) {
 	if raw = lookupRaw(t, r, "4.4.6.6"); raw["connection"] != "mobile" {
 		t.Errorf("after network: %v", raw)
 	}
-	if raw = lookupRaw(t, r, "4.4.5.5"); len(raw) != 0 {
+	if raw = lookupRaw(t, r, "4.4.5.5"); raw["connection"] != nil || raw["unannounced"] != true {
 		t.Errorf("empty value: %v", raw)
 	}
 }
@@ -550,5 +563,182 @@ func TestRiskInputCaps(t *testing.T) {
 	riskMaxBytes = 50
 	if err := build(good(6)); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Errorf("byte cap: %v", err)
+	}
+}
+
+func TestUnannounced(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.0.0.0/8,network,",
+		"9.0.0.0/8,network,hosting",
+		"9.1.0.0/16,network,",
+		"6.6.6.6/32,tor,",
+		"6.6.7.0/24,relay,",
+	})
+	if stats.unannounced < 100 {
+		t.Errorf("unannounced %d", stats.unannounced)
+	}
+	// no network row covers it
+	if rec, ok := lookupRisk(t, r, "7.7.7.7"); !ok || rec.Score != 20 || rec.Level != "low" || !reflect.DeepEqual(rec.Reasons, []string{"unannounced"}) {
+		t.Errorf("7.7.7.7: %+v %v", rec, ok)
+	}
+	// an empty-value network row has no record
+	if _, ok := lookupRisk(t, r, "8.8.8.8"); ok {
+		t.Error("announced non-hosting address has a record")
+	}
+	if _, ok := lookupRisk(t, r, "9.1.2.3"); ok {
+		t.Error("cleared part of a hosting prefix has a record")
+	}
+	// hosting replaces unannounced
+	if rec, _ := lookupRisk(t, r, "9.2.2.2"); !rec.Hosting || rec.Score != 25 || !reflect.DeepEqual(rec.Reasons, []string{"hosting"}) {
+		t.Errorf("9.2.2.2: %+v", rec)
+	}
+	// a Tor relay in unannounced space has both reasons: 40 + 5
+	if rec, _ := lookupRisk(t, r, "6.6.6.6"); !rec.Tor || rec.Score != 45 || rec.Level != "medium" || !reflect.DeepEqual(rec.Reasons, []string{"tor", "unannounced"}) {
+		t.Errorf("6.6.6.6: %+v", rec)
+	}
+	if rec, _ := lookupRisk(t, r, "6.6.7.1"); !rec.Relay || rec.Score != 35 {
+		t.Errorf("6.6.7.1: %+v", rec)
+	}
+	// reserved space never gets it
+	for _, ip := range []string{"10.0.0.1", "100.64.1.1", "127.0.0.1", "224.0.0.1", "2001:db8::1", "fe80::1", "2002::1"} {
+		if _, ok := lookupRisk(t, r, ip); ok {
+			t.Errorf("%s has a record", ip)
+		}
+	}
+	if rec, ok := lookupRisk(t, r, "2a00::1"); !ok || !reflect.DeepEqual(rec.Reasons, []string{"unannounced"}) {
+		t.Errorf("2a00::1: %+v %v", rec, ok)
+	}
+	// connection merged into an unannounced part keeps both
+	r2, _ := buildBotnet(t, []string{"8.0.0.0/8,network,", "5.5.5.0/24,connection,mobile"})
+	if raw := lookupRaw(t, r2, "5.5.5.5"); raw["connection"] != "mobile" || raw["unannounced"] != true {
+		t.Errorf("5.5.5.5: %v", raw)
+	}
+}
+
+func TestUnannouncedNeedsNetworkRows(t *testing.T) {
+	r, stats := buildBotnet(t, []string{"7.7.7.7/32,tor,", "5.5.5.0/24,connection,mobile"})
+	if stats.unannounced != 0 {
+		t.Errorf("unannounced %d", stats.unannounced)
+	}
+	if rec, _ := lookupRisk(t, r, "7.7.7.7"); !rec.Tor || !reflect.DeepEqual(rec.Reasons, []string{"tor"}) {
+		t.Errorf("7.7.7.7: %+v", rec)
+	}
+	if raw := lookupRaw(t, r, "7.7.7.8"); len(raw) != 0 {
+		t.Errorf("7.7.7.8: %v", raw)
+	}
+}
+
+func TestUnannouncedBlocksAndDeterminism(t *testing.T) {
+	v4 := publicBlocks(netip.MustParsePrefix("0.0.0.0/0"))
+	v6 := publicBlocks(globalV6)
+	for _, p := range append(append([]netip.Prefix{}, v4...), v6...) {
+		if !publicPrefix(p) && p.Addr().Is4() {
+			t.Errorf("%s is not public", p)
+		}
+		for _, n := range riskNonPublic {
+			if n.Overlaps(p) {
+				t.Errorf("%s overlaps %s", p, n)
+			}
+		}
+	}
+	if len(v4) == 0 || len(v6) == 0 || len(v4)+len(v6) > 400 {
+		t.Errorf("blocks: %d v4, %d v6", len(v4), len(v6))
+	}
+	lines := []string{"8.0.0.0/8,network,", "9.0.0.0/8,network,hosting", "6.6.6.6/32,tor,exit", "2606:4700::/32,network,hosting", "3.3.3.0/24,connection,business"}
+	rev := []string{lines[4], lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	for _, ip := range []string{"7.7.7.7", "8.8.8.8", "9.9.9.9", "6.6.6.6", "3.3.3.3", "2606:4700::1", "2a00::1", "10.0.0.1"} {
+		if x, y := lookupRaw(t, a, ip), lookupRaw(t, b, ip); !reflect.DeepEqual(x, y) {
+			t.Errorf("%s: %v vs %v", ip, x, y)
+		}
+	}
+}
+
+func TestCloud(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.0.0.0/8,network,",
+		"20.0.0.0/8,network,", "21.0.0.0/8,network,",
+		"20.0.0.0/8,cloud,aws/us-east-1",
+		"20.1.0.0/16,cloud,azure/westeurope",
+		"20.1.2.0/24,cloud,google",
+		"20.2.0.0/16,cloud,azure",
+		"20.2.0.0/16,cloud,aws",
+		"20.3.0.0/16,cloud,oracle/Bad Region",
+		"20.4.0.0/16,cloud,nosuch",
+		"20.5.0.0/16,cloud,aws/" + strings.Repeat("a", 49),
+		"20.6.0.0/6,cloud,aws",
+		"10.0.0.0/16,cloud,aws",
+		"20.1.1.1/32,tor,",
+		"20.7.0.0/16,connection,mobile",
+		"20.7.0.0/16,cloud,fastly",
+		"21.0.0.0/16,network,hosting",
+		"21.0.0.0/16,cloud,cloudflare",
+	})
+	if stats.cloud != 7 || stats.skipped != 5 {
+		t.Errorf("stats %+v", stats)
+	}
+	chk := func(ip, prov, region string) map[string]any {
+		t.Helper()
+		raw := lookupRaw(t, r, ip)
+		p, _ := raw["cloud_provider"].(string)
+		g, _ := raw["cloud_region"].(string)
+		if p != prov || g != region {
+			t.Errorf("%s: %v", ip, raw)
+		}
+		return raw
+	}
+	// cloud only: no score keys
+	raw := chk("20.200.0.1", "aws", "us-east-1")
+	if raw["risk_score"] != nil || raw["risk_level"] != nil || raw["risk_reasons"] != nil || raw["unannounced"] != nil {
+		t.Errorf("cloud only: %v", raw)
+	}
+	// the most specific prefix wins
+	chk("20.1.9.9", "azure", "westeurope")
+	chk("20.1.2.9", "google", "")
+	// the same prefix from two providers: the first in the list
+	chk("20.2.0.1", "aws", "")
+	// a bad row is skipped
+	chk("20.3.0.1", "aws", "us-east-1")
+	chk("20.4.0.1", "aws", "us-east-1")
+	// flags and connection are kept
+	raw = chk("20.1.1.1", "azure", "westeurope")
+	if raw["tor"] != true || raw["risk_score"] == nil {
+		t.Errorf("tor merge: %v", raw)
+	}
+	raw = chk("20.7.0.1", "fastly", "")
+	if raw["connection"] != "mobile" {
+		t.Errorf("connection: %v", raw)
+	}
+	// a cloud range over hosting keeps hosting and has the score
+	raw = chk("21.0.0.5", "cloudflare", "")
+	if raw["hosting"] != true || raw["risk_score"] == nil {
+		t.Errorf("hosting: %v", raw)
+	}
+	// reserved space has none
+	if raw := lookupRaw(t, r, "10.0.0.1"); len(raw) != 0 {
+		t.Errorf("10.0.0.1: %v", raw)
+	}
+}
+
+func TestCloudDeterministic(t *testing.T) {
+	lines := []string{"8.0.0.0/8,network,", "20.0.0.0/8,network,", "21.0.0.0/8,network,", "20.0.0.0/8,cloud,aws/us-east-1", "20.1.0.0/16,cloud,azure/westeurope", "20.1.0.0/16,cloud,google/global", "20.1.0.0/16,cloud,oracle", "20.1.5.5/32,tor,exit", "2600:1f00::/24,cloud,aws/us-east-1", "20.9.0.0/16,connection,business"}
+	rev := slices.Clone(lines)
+	slices.Reverse(rev)
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	for _, ip := range []string{"20.1.0.1", "20.1.5.5", "20.5.5.5", "2600:1f00::1", "20.9.0.1", "7.7.7.7"} {
+		if x, y := lookupRaw(t, a, ip), lookupRaw(t, b, ip); !reflect.DeepEqual(x, y) {
+			t.Errorf("%s: %v vs %v", ip, x, y)
+		}
+	}
+	if raw := lookupRaw(t, a, "20.1.0.1"); raw["cloud_provider"] != "google" {
+		t.Errorf("20.1.0.1: %v", raw)
+	}
+}
+
+func TestCloudProviderOrder(t *testing.T) {
+	if strings.Join(cloudProviderOrder, " ") != "aws google azure oracle cloudflare fastly linode digitalocean vultr huawei hostinger" {
+		t.Errorf("order %v", cloudProviderOrder)
 	}
 }

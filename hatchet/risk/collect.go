@@ -39,6 +39,10 @@ type CollectOutput struct {
 	ConnKinds           map[string]int `json:"connection_kinds,omitempty"`
 	ConnBad             int            `json:"connection_bad"`
 	RelayStatus         string         `json:"relay_status"`
+	CloudPrefixes       int            `json:"cloud_prefixes"`
+	CloudByProvider     map[string]int `json:"cloud_by_provider,omitempty"`
+	CloudRegions        map[string]int `json:"cloud_regions,omitempty"`
+	CloudSkipped        []string       `json:"cloud_skipped,omitempty"`
 	SkippedFlags        []string       `json:"skipped_flags,omitempty"`
 	Rows                int            `json:"rows"`
 	Bytes               int64          `json:"bytes"`
@@ -47,7 +51,7 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, relay, tor or botnet
+	kind   string // network, connection, cloud, relay, tor or botnet
 	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), else empty
 }
 
@@ -286,6 +290,13 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		}
 		out.RelayPrefixes = len(relay.Prefixes)
 	}
+
+	cloud, err := p.readCloud(ctx)
+	if err != nil {
+		return out, err
+	}
+	rows = append(rows, cloud.Rows...)
+	out.CloudPrefixes, out.CloudByProvider, out.CloudRegions, out.CloudSkipped = len(cloud.Rows), cloud.ByID, cloud.Regions, cloud.Skipped
 
 	out.Rows = len(rows)
 	if out.Bytes, err = writeInput(p.inputPath(), rows); err != nil {

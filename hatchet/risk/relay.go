@@ -124,7 +124,7 @@ func (p *Pipeline) readRelay(ctx context.Context) (relayResult, error) {
 	if url == "" {
 		url = relayURL
 	}
-	status, err := fetchWithin(ctx, download.Capped(client, maxRelayFile), url, path, p.now(), relayMaxAge, p.log)
+	status, err := fetchWithin(ctx, download.Capped(client, maxRelayFile), url, path, p.now(), relayMaxAge, "relay", p.log)
 	if err != nil {
 		if ctx.Err() != nil {
 			return skipped, ctx.Err()
@@ -165,7 +165,7 @@ func removeRelayCopy(path string) {
 
 // fetchWithin downloads like download.File and touches the .checked stamp; when the server
 // fails, a copy that the server confirmed less than maxAge ago is used (status "saved copy").
-func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, now time.Time, maxAge time.Duration, logf func(string, ...any)) (string, error) {
+func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, now time.Time, maxAge time.Duration, label string, logf func(string, ...any)) (string, error) {
 	checked := path + ".checked"
 	status, err := download.File(ctx, client, rawURL, path)
 	if err == nil {
@@ -182,7 +182,7 @@ func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, 
 	}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if info, statErr := os.Stat(checked); statErr == nil && now.Sub(info.ModTime()) < maxAge {
-			logf("collect: relay: fetch failed, the saved copy stands in")
+			logf("collect: %s: fetch failed, the saved copy stands in", label)
 			return "saved copy", nil
 		}
 	}

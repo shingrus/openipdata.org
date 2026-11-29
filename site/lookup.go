@@ -494,6 +494,7 @@ type panel struct {
 
 	Br *browserRow // the visitor's own page only: the Browser row (never on a lookup or report page)
 
+	host string // provider name of the address's network (Name, else the MMDB organisation, else handle), for the Hosting row
 	conn string // connection type of the address's network (netSnap.Conn), for the Risk panel
 
 	snap *snapshot // what a visit of the home page saves (see share.go); nil on other pages
@@ -592,6 +593,7 @@ func (s *server) panelFor(title string, a netip.Addr) panel {
 	}
 	g, _, info := s.addrData(a)
 	p.conn = info.Conn
+	p.host = firstNonEmpty(firstNonEmpty(info.Name, info.Org), info.Handle)
 	p.Big, p.Sub, p.None, p.Map = s.placeBlock(&g)
 	if href := s.countryHref(g.CountryCode); href != "" {
 		if g.CityName != "" {

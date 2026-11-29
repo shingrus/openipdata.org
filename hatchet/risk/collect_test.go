@@ -217,7 +217,7 @@ func TestCollect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, Now: func() time.Time { return testNow }}
+	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, Now: func() time.Time { return testNow }}
 	out, err := p.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)

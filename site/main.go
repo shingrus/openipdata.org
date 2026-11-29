@@ -494,7 +494,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Msg == "" && (q.kind == "lookup" || q.kind == "visitor") {
 		if na, ok := netAddr(q, r, s.realIP); ok {
-			v.Risk = s.riskPanelFor(na, p.conn)
+			v.Risk = s.riskPanelFor(na, p.conn, p.host)
 		}
 	}
 	if p.Msg == "" {

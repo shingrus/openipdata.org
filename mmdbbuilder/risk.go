@@ -28,21 +28,23 @@ const (
 	flagTorExit
 	flagRelay
 	flagBotnet
+	flagUnannounced
 )
 
 // Reason weights. The values are a first guess, not measured. vpn, proxy and abuse are
 // reserved for later input kinds: nothing sets them yet.
 const (
-	weightHosting  = 25
-	weightRelay    = 30
-	weightTor      = 40
-	weightTorExit  = 70
-	weightVPN      = 50 // reserved
-	weightProxy    = 75 // reserved
-	weightAbuse    = 80 // reserved
-	weightBotnet   = 100
-	furtherReason  = 5 // added for each reason after the heaviest
-	riskScoreLimit = 100
+	weightUnannounced = 20 // no network announces the address in BGP
+	weightHosting     = 25
+	weightRelay       = 30
+	weightTor         = 40
+	weightTorExit     = 70
+	weightVPN         = 50 // reserved
+	weightProxy       = 75 // reserved
+	weightAbuse       = 80 // reserved
+	weightBotnet      = 100
+	furtherReason     = 5 // added for each reason after the heaviest
+	riskScoreLimit    = 100
 )
 
 // riskReason is a reason of a record with its weight.
@@ -56,6 +58,9 @@ func riskReasons(f riskFlags) []riskReason {
 	var out []riskReason
 	if f&flagHosting != 0 {
 		out = append(out, riskReason{"hosting", weightHosting})
+	}
+	if f&flagUnannounced != 0 {
+		out = append(out, riskReason{"unannounced", weightUnannounced})
 	}
 	if f&flagRelay != 0 {
 		out = append(out, riskReason{"relay", weightRelay})
@@ -103,14 +108,21 @@ func riskScore(f riskFlags) (int, string, []string) {
 
 // riskRecord builds the record of a flag set and botnet family; keys are written only when
 // true or known.
-func riskRecord(f riskFlags, family, connection string) mmdbtype.Map {
+func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
+	family := x.family
 	score, level, reasons := riskScore(f)
 	m := mmdbtype.Map{}
-	if connection != "" {
-		m["connection"] = mmdbtype.String(connection)
+	if x.connection != "" {
+		m["connection"] = mmdbtype.String(x.connection)
+	}
+	if x.provider != "" {
+		m["cloud_provider"] = mmdbtype.String(x.provider)
+		if x.region != "" {
+			m["cloud_region"] = mmdbtype.String(x.region)
+		}
 	}
 	if score == 0 {
-		// A connection with no flag has no score keys.
+		// A connection or cloud provider with no flag has no score keys.
 		if len(m) == 0 {
 			return nil
 		}
@@ -128,6 +140,9 @@ func riskRecord(f riskFlags, family, connection string) mmdbtype.Map {
 	if f&flagRelay != 0 {
 		m["relay"] = mmdbtype.Bool(true)
 	}
+	if f&flagUnannounced != 0 {
+		m["unannounced"] = mmdbtype.Bool(true)
+	}
 	if f&flagBotnet != 0 {
 		m["botnet"] = mmdbtype.Bool(true)
 		if family != "" {
@@ -144,21 +159,41 @@ func riskRecord(f riskFlags, family, connection string) mmdbtype.Map {
 	return m
 }
 
-// recordFlags reads the flags, the botnet family and the connection back from a record's keys.
-func recordFlags(existing mmdbtype.DataType) (riskFlags, string, string) {
+// riskExtra is what a record holds besides its flags.
+type riskExtra struct {
+	family, connection, provider, region string
+}
+
+// cloudProviderOrder is the fixed list of cloud provider ids; the earlier one wins when two
+// providers list the same prefix (a copy of hatchet/risk's list, pinned by a test there).
+var cloudProviderOrder = []string{"aws", "google", "azure", "oracle", "cloudflare", "fastly", "linode", "digitalocean", "vultr", "huawei", "hostinger"}
+
+func cloudIndex(id string) int {
+	for i, p := range cloudProviderOrder {
+		if p == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// recordFlags reads the flags and the extras back from a record's keys.
+func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	m, ok := existing.(mmdbtype.Map)
 	if !ok {
-		return 0, "", ""
+		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
 	}
 	family, _ := m["botnet_family"].(mmdbtype.String)
 	conn, _ := m["connection"].(mmdbtype.String)
-	return f, string(family), string(conn)
+	prov, _ := m["cloud_provider"].(mmdbtype.String)
+	region, _ := m["cloud_region"].(mmdbtype.String)
+	return f, riskExtra{string(family), string(conn), string(prov), string(region)}
 }
 
 // riskRow is one valid input row.
@@ -169,7 +204,7 @@ type riskRow struct {
 }
 
 type riskStats struct {
-	rows, hosting, tor, exits, relay, botnet, connection, skipped int
+	rows, hosting, tor, exits, relay, botnet, connection, cloud, unannounced, skipped int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -199,6 +234,39 @@ var riskNonPublic = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),     // 6to4: stands for IPv4 addresses
 }
 
+// publicBlocks returns the CIDRs that cover base minus every non-public block (the largest
+// ones, in address order).
+func publicBlocks(base netip.Prefix) []netip.Prefix {
+	for _, n := range riskNonPublic {
+		if n.Bits() <= base.Bits() && n.Overlaps(base) {
+			return nil
+		}
+	}
+	clean := true
+	for _, n := range riskNonPublic {
+		if n.Overlaps(base) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return []netip.Prefix{base}
+	}
+	a := base.Addr()
+	lo := netip.PrefixFrom(a, base.Bits()+1)
+	hiAddr := a.As16()
+	bit := base.Bits() + 1
+	if a.Is4() {
+		b4 := a.As4()
+		b4[(bit-1)/8] |= 0x80 >> ((bit - 1) % 8)
+		hi := netip.PrefixFrom(netip.AddrFrom4(b4), bit)
+		return append(publicBlocks(lo), publicBlocks(hi)...)
+	}
+	hiAddr[(bit-1)/8] |= 0x80 >> ((bit - 1) % 8)
+	hi := netip.PrefixFrom(netip.AddrFrom16(hiAddr), bit)
+	return append(publicBlocks(lo), publicBlocks(hi)...)
+}
+
 // publicPrefix reports whether all of p is public global unicast space.
 func publicPrefix(p netip.Prefix) bool {
 	a := p.Addr()
@@ -223,6 +291,20 @@ var riskPublic = publicPrefix
 // riskConnections are the values of a connection row.
 var riskConnections = map[string]bool{"residential": true, "mobile": true, "business": true, "education": true}
 
+// validCloudRegion reports whether r is 1 to 48 bytes of a-z, 0-9 and -.
+func validCloudRegion(r string) bool {
+	if len(r) == 0 || len(r) > 48 {
+		return false
+	}
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // botnetFamily returns the trimmed family when it is 1 to 48 bytes of ASCII letters,
 // digits, space and . _ - + ( ), else "".
 func botnetFamily(v string) string {
@@ -241,8 +323,8 @@ func botnetFamily(v string) string {
 
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
-	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d connection prefixes, %d skipped)",
-		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.connection, s.skipped)
+	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
+		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.connection, s.cloud, s.unannounced, s.skipped)
 }
 
 // parseRiskRow checks one row; ok is false for a row to skip.
@@ -270,6 +352,14 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 			return riskRow{}, false
 		}
 		if bits != p.Addr().BitLen() {
+			return riskRow{}, false
+		}
+	case "cloud":
+		id, region, hasRegion := strings.Cut(value, "/")
+		if cloudIndex(id) < 0 || (hasRegion && !validCloudRegion(region)) {
+			return riskRow{}, false
+		}
+		if (is4 && (bits < 8 || bits > 32)) || (!is4 && bits < 16) {
 			return riskRow{}, false
 		}
 	case "connection":
@@ -416,13 +506,13 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "relay": 2, "tor": 3, "botnet": 4}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "botnet": 5}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
 			return kindOrder[a.kind] < kindOrder[b.kind]
 		}
-		if a.kind == "network" && a.prefix.Bits() != b.prefix.Bits() {
+		if (a.kind == "network" || a.kind == "cloud") && a.prefix.Bits() != b.prefix.Bits() {
 			return a.prefix.Bits() < b.prefix.Bits()
 		}
 		if c := a.prefix.Addr().Compare(b.prefix.Addr()); c != 0 {
@@ -431,6 +521,14 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		if a.prefix.Bits() != b.prefix.Bits() {
 			return a.prefix.Bits() < b.prefix.Bits()
 		}
+		if a.kind == "cloud" {
+			// the same prefix from two providers: the later one first, so the earlier one is
+			// applied last and wins
+			ia, ib := cloudIndex(strings.SplitN(a.value, "/", 2)[0]), cloudIndex(strings.SplitN(b.value, "/", 2)[0])
+			if ia != ib {
+				return ia > ib
+			}
+		}
 		return a.value < b.value // the same network twice: hosting wins over empty
 	})
 
@@ -438,24 +536,23 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 	if err != nil {
 		return stats, err
 	}
-	// Each distinct (flags, family, connection) record is built once and shared.
+	// Each distinct (flags, extras) record is built once and shared.
 	type recKey struct {
-		f          riskFlags
-		family     string
-		connection string
+		f riskFlags
+		x riskExtra
 	}
 	cache := map[recKey]mmdbtype.Map{}
-	record := func(f riskFlags, family, connection string) mmdbtype.DataType {
+	record := func(f riskFlags, x riskExtra) mmdbtype.DataType {
 		if f&flagTorExit != 0 {
 			f |= flagTor
 		}
 		if f&flagBotnet == 0 {
-			family = ""
+			x.family = ""
 		}
-		k := recKey{f, family, connection}
+		k := recKey{f, x}
 		m, ok := cache[k]
 		if !ok {
-			m = riskRecord(f, family, connection)
+			m = riskRecord(f, x)
 			cache[k] = m
 		}
 		if m == nil {
@@ -463,24 +560,47 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		}
 		return m
 	}
-	// merge adds a flag (and a family) to the record there; the smallest known family wins.
-	merge := func(add riskFlags, family, connection string) inserter.Func {
+	// merge adds a flag and the extras in add to the record there: the smallest known family
+	// wins, a connection or a cloud provider replaces the one there.
+	merge := func(addFlags riskFlags, add riskExtra) inserter.Func {
 		return func(existing mmdbtype.DataType) (mmdbtype.DataType, error) {
-			f, old, oldConn := recordFlags(existing)
-			conn := connection
-			if conn == "" {
-				conn = oldConn
+			f, old := recordFlags(existing)
+			x := old
+			if add.connection != "" {
+				x.connection = add.connection
+			}
+			if add.provider != "" {
+				x.provider, x.region = add.provider, add.region
 			}
 			// hosting wins: a record with the hosting flag keeps no connection
-			if (f|add)&flagHosting != 0 && conn != "" {
-				conn = ""
+			if (f|addFlags)&flagHosting != 0 && x.connection != "" {
+				x.connection = ""
 				stats.connectionOnHosting++
 			}
-			fam := family
-			if old != "" && (fam == "" || old < fam) {
-				fam = old
+			if add.family != "" && (old.family == "" || add.family < old.family) {
+				x.family = add.family
 			}
-			return record(f|add, fam, conn), nil
+			return record(f|addFlags, x), nil
+		}
+	}
+	// Every public address starts as unannounced; the network rows (the announced prefixes)
+	// then replace or clear it. Without a network row nothing is known, so nothing is added.
+	hasNetwork := false
+	for _, row := range rows {
+		if row.kind == "network" {
+			hasNetwork = true
+			break
+		}
+	}
+	if hasNetwork {
+		un := record(flagUnannounced, riskExtra{})
+		for _, base := range []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), globalV6} {
+			for _, p := range publicBlocks(base) {
+				if err := writer.InsertFunc(ipNet(p), inserter.ReplaceWith(un)); err != nil {
+					return stats, errors.New("insert an unannounced block")
+				}
+				stats.unannounced++
+			}
 		}
 	}
 	for _, row := range rows {
@@ -488,16 +608,20 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		switch row.kind {
 		case "network":
 			if row.value == "hosting" {
-				fn = inserter.ReplaceWith(record(flagHosting, "", ""))
+				fn = inserter.ReplaceWith(record(flagHosting, riskExtra{}))
 				stats.hosting++
 			} else {
 				fn = inserter.Remove
 			}
 		case "connection":
-			fn = merge(0, "", row.value)
+			fn = merge(0, riskExtra{connection: row.value})
 			stats.connection++
+		case "cloud":
+			id, region, _ := strings.Cut(row.value, "/")
+			fn = merge(0, riskExtra{provider: id, region: region})
+			stats.cloud++
 		case "relay":
-			fn = merge(flagRelay, "", "")
+			fn = merge(flagRelay, riskExtra{})
 			stats.relay++
 		case "tor":
 			add := flagTor
@@ -505,10 +629,10 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 				add |= flagTorExit
 				stats.exits++
 			}
-			fn = merge(add, "", "")
+			fn = merge(add, riskExtra{})
 			stats.tor++
 		case "botnet":
-			fn = merge(flagBotnet, row.value, "")
+			fn = merge(flagBotnet, riskExtra{family: row.value})
 			stats.botnet++
 		}
 		if err := writer.InsertFunc(ipNet(row.prefix), fn); err != nil {

@@ -7,6 +7,7 @@ package main
 
 import (
 	"net/netip"
+	"regexp"
 	"strconv"
 )
 
@@ -14,26 +15,41 @@ import (
 // positive signal (hosting is already the Hosting row).
 var connLabel = map[string]string{"residential": "Home connection", "mobile": "Mobile network", "isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network"}
 
+// cloudNames are the providers of the risk file's cloud_provider key and how the
+// Cloud row shows them.
+var cloudNames = map[string]string{"aws": "AWS", "google": "Google Cloud", "azure": "Microsoft Azure", "oracle": "Oracle Cloud", "cloudflare": "Cloudflare", "fastly": "Fastly", "linode": "Akamai (Linode)", "digitalocean": "DigitalOcean", "vultr": "Vultr", "huawei": "Huawei Cloud", "hostinger": "Hostinger"}
+
+var cloudRegionRE = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
+
 // riskRecord is a record of the ip2risk MMDB. A key is present only when true
 // or known.
 type riskRecord struct {
-	Hosting      bool     `maxminddb:"hosting"`
-	Tor          bool     `maxminddb:"tor"`
-	TorExit      bool     `maxminddb:"tor_exit"`
-	Relay        bool     `maxminddb:"relay"`
-	Botnet       bool     `maxminddb:"botnet"`
-	BotnetFamily string   `maxminddb:"botnet_family"`
-	Score        uint16   `maxminddb:"risk_score"`
-	Level        string   `maxminddb:"risk_level"`
-	Reasons      []string `maxminddb:"risk_reasons"`
-	Connection   string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
-	hasConn      bool     // set by norm: the record had a connection key, whatever its value
+	Hosting       bool     `maxminddb:"hosting"`
+	Tor           bool     `maxminddb:"tor"`
+	TorExit       bool     `maxminddb:"tor_exit"`
+	Relay         bool     `maxminddb:"relay"`
+	Unannounced   bool     `maxminddb:"unannounced"`
+	Botnet        bool     `maxminddb:"botnet"`
+	BotnetFamily  string   `maxminddb:"botnet_family"`
+	Score         uint16   `maxminddb:"risk_score"`
+	Level         string   `maxminddb:"risk_level"`
+	Reasons       []string `maxminddb:"risk_reasons"`
+	Connection    string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
+	CloudProvider string   `maxminddb:"cloud_provider"`
+	CloudRegion   string   `maxminddb:"cloud_region"`
+	hasConn       bool     // set by norm: the record had a connection key, whatever its value
 }
 
 // norm trims what a page or the API repeats: the strings are short in a good
 // file and are cut here in a bad one.
 func (r *riskRecord) norm() {
-	r.hasConn = r.Connection != ""
+	r.hasConn = r.Connection != "" || r.CloudProvider != ""
+	if _, ok := cloudNames[r.CloudProvider]; !ok {
+		r.CloudProvider = ""
+	}
+	if r.CloudProvider == "" || !cloudRegionRE.MatchString(r.CloudRegion) {
+		r.CloudRegion = ""
+	}
 	if r.Hosting {
 		r.Connection = "" // hosting wins: the network category is shown instead
 	}
@@ -62,7 +78,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -96,7 +112,7 @@ func riskDecide(rec riskRecord) (riskRecord, riskState) {
 		return rec, riskFound
 	}
 	if rec.Score == 0 && rec.Level == "" && !rec.flags() && rec.hasConn {
-		return riskRecord{Connection: rec.Connection}, riskNone
+		return riskRecord{Connection: rec.Connection, CloudProvider: rec.CloudProvider, CloudRegion: rec.CloudRegion}, riskNone
 	}
 	return riskRecord{}, riskUnknown
 }
@@ -123,7 +139,7 @@ type riskPanel struct {
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
 // is not loaded or the lookup gave nothing usable.
-func (s *server) riskPanelFor(a netip.Addr, conn string) *riskPanel {
+func (s *server) riskPanelFor(a netip.Addr, conn, host string) *riskPanel {
 	if !s.public(a) {
 		return nil
 	}
@@ -145,25 +161,42 @@ func (s *server) riskPanelFor(a netip.Addr, conn string) *riskPanel {
 	}
 	// Information only: the score never reads it. Hosting has no positive row.
 	p.Conn = connLabel[connectionOf(rec, st, conn)]
+	p.Rows = riskRows(rec, host)
+	if n := cloudNames[rec.CloudProvider]; n != "" {
+		if rec.CloudRegion != "" {
+			n += " \u00b7 " + rec.CloudRegion
+		}
+		p.Rows = append([]kv{{K: "Cloud", V: n}}, p.Rows...)
+	}
+	return p
+}
+
+// riskRows are the flag rows of a record: only the flags that are set. The
+// Hosting row names the provider when its name is known.
+func riskRows(rec riskRecord, host string) []kv {
+	var rows []kv
 	// Only the flags that are set are rows; an address on no list has none.
 	switch {
 	case rec.TorExit:
-		p.Rows = append(p.Rows, kv{K: "Tor", V: "Exit relay"})
+		rows = append(rows, kv{K: "Tor", V: "Exit relay"})
 	case rec.Tor:
-		p.Rows = append(p.Rows, kv{K: "Tor", V: "Relay"})
+		rows = append(rows, kv{K: "Tor", V: "Relay"})
 	}
 	if rec.Hosting {
-		p.Rows = append(p.Rows, kv{K: "Hosting", V: "Yes"})
+		rows = append(rows, kv{K: "Hosting", V: firstNonEmpty(clip(host, 64), "Yes")})
+	}
+	if rec.Unannounced {
+		rows = append(rows, kv{K: "Unannounced", V: "Yes"})
 	}
 	if rec.Botnet {
 		v := "Yes"
 		if rec.BotnetFamily != "" {
 			v = rec.BotnetFamily
 		}
-		p.Rows = append(p.Rows, kv{K: "Botnet", V: v})
+		rows = append(rows, kv{K: "Botnet", V: v})
 	}
 	if rec.Relay {
-		p.Rows = append(p.Rows, kv{K: "Private Relay", V: "Yes"})
+		rows = append(rows, kv{K: "Private Relay", V: "Yes"})
 	}
-	return p
+	return rows
 }

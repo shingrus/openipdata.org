@@ -48,10 +48,12 @@ type Pipeline struct {
 	Progress    func(string)
 
 	// The fields below are for tests; the zero values are the real source, client and clock.
-	RelayURL string
-	Client   *http.Client
-	Now      func() time.Time
-	Upload   func(ctx context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error)
+	RelayURL    string
+	CloudBudget time.Duration       // 0 = 6 minutes
+	CloudURLs   map[string][]string // nil = the real sources; else only these ids (azure: the page URL)
+	Client      *http.Client
+	Now         func() time.Time
+	Upload      func(ctx context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error)
 }
 
 func (p *Pipeline) dir() string       { return filepath.Join(p.DataDir, "risk") }
