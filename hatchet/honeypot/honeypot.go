@@ -28,7 +28,7 @@ const (
 	maxPath    = 64       // bytes per path
 	maxHits    = 1000000000
 	maxFuture  = 24 * time.Hour
-	pruneAfter = 60 * 24 * time.Hour
+	pruneAfter = 120 * 24 * time.Hour
 )
 
 // Pipeline runs sync-honeypots.

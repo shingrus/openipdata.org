@@ -31,8 +31,9 @@ type riskRecord struct {
 	Relay         bool     `maxminddb:"relay"`
 	Unannounced   bool     `maxminddb:"unannounced"`
 	Abuse         bool     `maxminddb:"abuse"`           // probed the trap paths of our own sites
-	AbuseHits     uint32   `maxminddb:"abuse_hits"`      // hits in the last 30 days
+	AbuseHits     uint32   `maxminddb:"abuse_hits"`      // hits in the 30 day window (90 days when AbuseOld)
 	AbuseLastSeen string   `maxminddb:"abuse_last_seen"` // YYYY-MM-DD
+	AbuseOld      bool     `maxminddb:"abuse_old"`       // met only over the last 90 days
 	Botnet        bool     `maxminddb:"botnet"`
 	BotnetFamily  string   `maxminddb:"botnet_family"`
 	Score         uint16   `maxminddb:"risk_score"`
@@ -63,6 +64,9 @@ func (r *riskRecord) norm() {
 		r.Connection = ""
 	}
 	r.BotnetFamily = clip(r.BotnetFamily, 48)
+	if !r.Abuse {
+		r.AbuseOld = false
+	}
 	if _, err := time.Parse("2006-01-02", r.AbuseLastSeen); err != nil {
 		r.AbuseLastSeen = ""
 	}

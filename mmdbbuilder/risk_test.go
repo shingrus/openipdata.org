@@ -892,3 +892,65 @@ func TestWriteSiteRiskSkippedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRiskAbuseOld(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,abuse,5 2026-10-20 old",
+		"8.8.4.5/32,abuse,9 2026-10-20 old",
+		"8.8.4.5/32,abuse,2 2026-11-20 recent",
+		"8.8.4.6/32,abuse,2 2026-11-20 recent",
+		"8.8.4.6/32,abuse,9 2026-10-01 old",
+		"8.8.4.7/32,abuse,3 2026-10-01 old",
+		"8.8.4.7/32,abuse,7 2026-10-05 old",
+		"8.8.4.8/32,abuse,3 2026-10-01 old",
+		"8.8.4.8/32,tor,exit",
+		"8.8.4.9/32,abuse,3 2026-10-01 later",
+		"8.8.4.10/32,abuse,3 2026-10-01 recent",
+	})
+	if stats.abuse != 9 || stats.skipped != 1 {
+		t.Fatalf("stats %+v", stats)
+	}
+	type res struct {
+		Abuse bool     `maxminddb:"abuse"`
+		Old   bool     `maxminddb:"abuse_old"`
+		Hits  uint32   `maxminddb:"abuse_hits"`
+		Last  string   `maxminddb:"abuse_last_seen"`
+		Score int      `maxminddb:"risk_score"`
+		Level string   `maxminddb:"risk_level"`
+		Why   []string `maxminddb:"risk_reasons"`
+	}
+	get := func(ip string) res {
+		var x res
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	if x := get("8.8.4.4"); !x.Abuse || !x.Old || x.Score != 40 || x.Level != "medium" || x.Hits != 5 || !reflect.DeepEqual(x.Why, []string{"abuse"}) {
+		t.Errorf("old: %+v", x)
+	}
+	// recent wins over old in either order, even with fewer hits and an earlier date
+	for _, ip := range []string{"8.8.4.5", "8.8.4.6"} {
+		if x := get(ip); x.Old || x.Score != 80 || x.Hits != 2 || x.Last != "2026-11-20" {
+			t.Errorf("%s: %+v", ip, x)
+		}
+	}
+	// two old rows: the higher hits and the later date
+	if x := get("8.8.4.7"); !x.Old || x.Hits != 7 || x.Last != "2026-10-05" {
+		t.Errorf("two old: %+v", x)
+	}
+	// old abuse (40) with a Tor exit (70): 70 + 5
+	if x := get("8.8.4.8"); x.Score != 75 {
+		t.Errorf("old + tor exit: %+v", x)
+	}
+	// no third field = recent
+	if x := get("8.8.4.10"); x.Old || x.Score != 80 {
+		t.Errorf("recent: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "8.8.4.9"); raw["abuse"] != nil {
+		t.Error("bad age word accepted")
+	}
+	if raw := lookupRaw(t, r, "8.8.4.5"); raw["abuse_old"] != nil {
+		t.Errorf("recent record has abuse_old: %v", raw)
+	}
+}

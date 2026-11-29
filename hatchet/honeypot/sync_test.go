@@ -157,8 +157,8 @@ func TestSync(t *testing.T) {
 	if out, err = p.Sync(ctx); err != nil || out.Removed != 1 || count(t, conn, "true") != 2 {
 		t.Fatalf("removed: %+v %v", out, err)
 	}
-	// rows older than 60 days go
-	if _, err := conn.Exec(ctx, `UPDATE public.honeypot_hits SET last_seen_at = $1 WHERE ip = '47.1.1.2'`, testNow.Add(-61*24*time.Hour)); err != nil {
+	// rows older than 120 days go
+	if _, err := conn.Exec(ctx, `UPDATE public.honeypot_hits SET last_seen_at = $1 WHERE ip = '47.1.1.2'`, testNow.Add(-121*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	down.Store(true)

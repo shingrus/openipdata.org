@@ -32,6 +32,7 @@ const (
 	flagBotnet
 	flagUnannounced
 	flagAbuse
+	flagAbuseOld // with flagAbuse: the rule was met only in the 30 to 90 day window
 )
 
 // Reason weights. The values are a first guess, not measured. vpn and proxy are
@@ -45,6 +46,7 @@ const (
 	weightVPN         = 50 // reserved
 	weightProxy       = 75 // reserved
 	weightAbuse       = 80
+	weightAbuseOld    = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
 	weightBotnet      = 100
 	furtherReason     = 5 // added for each reason after the heaviest
 	riskScoreLimit    = 100
@@ -76,7 +78,11 @@ func riskReasons(f riskFlags) []riskReason {
 		out = append(out, riskReason{"tor", w})
 	}
 	if f&flagAbuse != 0 {
-		out = append(out, riskReason{"abuse", weightAbuse})
+		w := weightAbuse
+		if f&flagAbuseOld != 0 {
+			w = weightAbuseOld
+		}
+		out = append(out, riskReason{"abuse", w})
 	}
 	if f&flagBotnet != 0 {
 		out = append(out, riskReason{"botnet", weightBotnet})
@@ -157,6 +163,9 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 	}
 	if f&flagAbuse != 0 {
 		m["abuse"] = mmdbtype.Bool(true)
+		if f&flagAbuseOld != 0 {
+			m["abuse_old"] = mmdbtype.Bool(true)
+		}
 		if x.abuseHits > 0 {
 			m["abuse_hits"] = mmdbtype.Uint32(x.abuseHits)
 		}
@@ -201,7 +210,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
@@ -343,25 +352,39 @@ func botnetFamily(v string) string {
 	return v
 }
 
-// parseAbuse reads an abuse value "<hits> <YYYY-MM-DD>": hits 1 to 4e9, a valid date.
-func parseAbuse(v string) (hits uint32, last string, ok bool) {
+// parseAbuse reads an abuse value "<hits> <YYYY-MM-DD> [recent|old]": hits 1 to 4e9, a valid date;
+// no third field is recent.
+func parseAbuse(v string) (hits uint32, last string, old, ok bool) {
 	f := strings.Fields(v)
-	if len(f) != 2 {
-		return 0, "", false
+	if len(f) != 2 && len(f) != 3 {
+		return 0, "", false, false
+	}
+	if len(f) == 3 {
+		switch f[2] {
+		case "recent":
+		case "old":
+			old = true
+		default:
+			return 0, "", false, false
+		}
 	}
 	n, err := strconv.ParseUint(f[0], 10, 32)
 	if err != nil || n < 1 || n > 4_000_000_000 {
-		return 0, "", false
+		return 0, "", false, false
 	}
 	d, err := time.Parse("2006-01-02", f[1])
 	if err != nil || d.Format("2006-01-02") != f[1] {
-		return 0, "", false
+		return 0, "", false, false
 	}
-	return uint32(n), f[1], true
+	return uint32(n), f[1], old, true
 }
 
-func formatAbuse(hits uint32, last string) string {
-	return strconv.FormatUint(uint64(hits), 10) + " " + last
+func formatAbuse(hits uint32, last string, old bool) string {
+	age := "recent"
+	if old {
+		age = "old"
+	}
+	return strconv.FormatUint(uint64(hits), 10) + " " + last + " " + age
 }
 
 // riskSummary is the line printed after a build.
@@ -426,11 +449,11 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 		if (is4 && bits != 32) || (!is4 && bits < 64) {
 			return riskRow{}, false
 		}
-		hits, last, ok := parseAbuse(value)
+		hits, last, old, ok := parseAbuse(value)
 		if !ok {
 			return riskRow{}, false
 		}
-		value = formatAbuse(hits, last)
+		value = formatAbuse(hits, last, old)
 	default:
 		return riskRow{}, false
 	}
@@ -659,6 +682,7 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		}
 		if f&flagAbuse == 0 {
 			x.abuseHits, x.abuseLast = 0, ""
+			f &^= flagAbuseOld
 		}
 		k := recKey{f, x}
 		m, ok := cache[k]
@@ -691,14 +715,30 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			if add.family != "" && (old.family == "" || add.family < old.family) {
 				x.family = add.family
 			}
-			// the higher abuse hits and the later date win
-			if add.abuseHits > x.abuseHits {
-				x.abuseHits = add.abuseHits
+			nf := f | addFlags
+			if addFlags&flagAbuse != 0 {
+				// recent wins over old, then the higher hits, then the later date
+				addOld := addFlags&flagAbuseOld != 0
+				had := f&flagAbuse != 0
+				oldThere := had && f&flagAbuseOld != 0
+				switch {
+				case !had:
+					x.abuseHits, x.abuseLast = add.abuseHits, add.abuseLast
+				case oldThere && !addOld:
+					nf &^= flagAbuseOld
+					x.abuseHits, x.abuseLast = add.abuseHits, add.abuseLast
+				case !oldThere && addOld:
+					nf &^= flagAbuseOld
+				default:
+					if add.abuseHits > x.abuseHits {
+						x.abuseHits = add.abuseHits
+					}
+					if add.abuseLast > x.abuseLast {
+						x.abuseLast = add.abuseLast
+					}
+				}
 			}
-			if add.abuseLast > x.abuseLast {
-				x.abuseLast = add.abuseLast
-			}
-			return record(f|addFlags, x), nil
+			return record(nf, x), nil
 		}
 	}
 	// Every public address starts as unannounced; the network rows (the announced prefixes)
@@ -753,8 +793,12 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			fn = merge(flagBotnet, riskExtra{family: row.value})
 			stats.botnet++
 		case "abuse":
-			hits, last, _ := parseAbuse(row.value)
-			fn = merge(flagAbuse, riskExtra{abuseHits: hits, abuseLast: last})
+			hits, last, old, _ := parseAbuse(row.value)
+			add := flagAbuse
+			if old {
+				add |= flagAbuseOld
+			}
+			fn = merge(add, riskExtra{abuseHits: hits, abuseLast: last})
 			stats.abuse++
 		}
 		if err := writer.InsertFunc(ipNet(row.prefix), fn); err != nil {

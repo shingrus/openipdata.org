@@ -309,20 +309,24 @@ func TestCollect(t *testing.T) {
 		('47.1.1.4', 'a.example', 2, ARRAY['/x'], $1, $1),
 		('2001:4860:1:2::/64', 'a.example', 2, NULL, $1, $1), ('2001:4860:1:2::/64', 'b.example', 1, NULL, $1, $1),
 		('2001:4860:1:2::5', 'a.example', 1, NULL, $1, $1),
-		('47.1.1.5', 'a.example', 9, NULL, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-abuseWindow-time.Hour)); err != nil {
+		('47.1.1.5', 'a.example', 9, NULL, $2, $2),
+		('47.1.1.6', 'a.example', 1, NULL, $1, $1), ('47.1.1.6', 'b.example', 3, NULL, $2, $2),
+		('47.1.1.7', 'a.example', 9, NULL, $3, $3)`, testNow.Add(-time.Hour), testNow.Add(-abuseWindow-time.Hour), testNow.Add(-abuseOldWindow-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 4 || out.AbuseNewestAgeHours != 1 || slices.Contains(out.SkippedFlags, "abuse") {
+	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 6 || out.AbuseRecent != 4 || out.AbuseOld != 2 || out.AbuseNewestAgeHours != 1 || slices.Contains(out.SkippedFlags, "abuse") {
 		t.Fatalf("abuse: %+v %v", out, err)
 	}
 	day := testNow.Add(-time.Hour).UTC().Format("2006-01-02")
 	text = readInput(t, p.inputPath())
-	for _, want := range []string{"\n47.1.1.1/32,abuse,3 " + day + "\n", "\n47.1.1.2/32,abuse,2 " + day + "\n", "\n47.1.1.3/32,abuse,3 " + day + "\n", "\n2001:4860:1:2::/64,abuse,3 " + day + "\n"} {
+	for _, want := range []string{"\n47.1.1.1/32,abuse,3 " + day + " recent\n", "\n47.1.1.2/32,abuse,2 " + day + " recent\n", "\n47.1.1.3/32,abuse,3 " + day + " recent\n", "\n2001:4860:1:2::/64,abuse,3 " + day + " recent\n",
+		// the rule met only in the 90-day window: old, with the hits and the last day of that window
+		"\n47.1.1.5/32,abuse,9 " + testNow.Add(-abuseWindow-time.Hour).UTC().Format("2006-01-02") + " old\n", "\n47.1.1.6/32,abuse,4 " + day + " old\n"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("abuse row %q missing", want)
 		}
 	}
-	if strings.Contains(text, "47.1.1.4/32") || strings.Contains(text, "47.1.1.5/32") {
+	if strings.Contains(text, "47.1.1.4/32") || strings.Contains(text, "47.1.1.7/32") {
 		t.Error("an address below the rule or outside the window was written")
 	}
 	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
@@ -330,6 +334,34 @@ func TestCollect(t *testing.T) {
 		t.Fatalf("abuse too old: %+v %v", out, err)
 	}
 	p.Now = func() time.Time { return testNow }
+
+	// the 30-day boundary and kinds that reach 2 only over 90 days
+	if _, err := conn.Exec(ctx, `DELETE FROM public.honeypot_hits`); err != nil {
+		t.Fatal(err)
+	}
+	newest := testNow.Add(-time.Hour)
+	if _, err := conn.Exec(ctx, `INSERT INTO public.honeypot_hits VALUES
+		('47.9.9.9', 'a.example', 1, NULL, $1, $1),
+		('47.9.0.1', 'a.example', 3, NULL, $2, $2),
+		('47.9.0.2', 'a.example', 3, NULL, $3, $3),
+		('47.9.0.3', 'a.example', 1, ARRAY['env'], $4, $4), ('47.9.0.3', 'b.example', 1, ARRAY['vcs'], $5, $5)`,
+		newest, newest.Add(-abuseWindow), newest.Add(-abuseWindow+time.Second), newest.Add(-24*time.Hour), newest.Add(-40*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 3 || out.AbuseRecent != 1 || out.AbuseOld != 2 {
+		t.Fatalf("abuse boundary: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	d := func(t time.Time) string { return t.UTC().Format("2006-01-02") }
+	for _, want := range []string{
+		"\n47.9.0.1/32,abuse,3 " + d(newest.Add(-abuseWindow)) + " old\n",                // exactly 30 days: not within the window
+		"\n47.9.0.2/32,abuse,3 " + d(newest.Add(-abuseWindow+time.Second)) + " recent\n", // one second inside
+		"\n47.9.0.3/32,abuse,2 " + d(newest.Add(-24*time.Hour)) + " old\n",               // 1 kind recently, 2 over 90 days
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("abuse row %q missing", want)
+		}
+	}
 
 	// too few announced prefixes: not the data, the old input stays
 	before, _ := os.ReadFile(p.inputPath())

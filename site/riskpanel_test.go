@@ -96,8 +96,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-15:], ","); got != want {
+	want := "cloud_provider,cloud_region,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-16:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -488,6 +488,13 @@ func TestAbuseRecord(t *testing.T) {
 	b, _ := json.Marshal(ipJSON{Unannounced: true, Abuse: true, AbuseHits: 4, AbuseLastSeen: "2026-12-05", Tor: true})
 	if string(b) != `{"ip":"","unannounced":true,"abuse":true,"abuse_hits":4,"abuse_last_seen":"2026-12-05","tor":true}` {
 		t.Errorf("json %s", b)
+	}
+	b, _ = json.Marshal(ipJSON{Abuse: true, AbuseHits: 4, AbuseLastSeen: "2026-12-05", AbuseOld: true, Tor: true})
+	if string(b) != `{"ip":"","abuse":true,"abuse_hits":4,"abuse_last_seen":"2026-12-05","abuse_old":true,"tor":true}` {
+		t.Errorf("json old %s", b)
+	}
+	if o := (riskRecord{AbuseOld: true}); func() bool { o.norm(); return o.AbuseOld }() {
+		t.Error("abuse_old kept without abuse")
 	}
 }
 

@@ -33,6 +33,8 @@ type CollectOutput struct {
 	RelayPrefixes       int            `json:"relay_prefixes"`
 	BotnetAddresses     int            `json:"botnet_addresses"`
 	AbuseAddresses      int            `json:"abuse_addresses"`
+	AbuseRecent         int            `json:"abuse_recent"`
+	AbuseOld            int            `json:"abuse_old"`
 	AbuseNewestAgeHours int            `json:"abuse_newest_age_hours"`
 	RelayBad            int            `json:"relay_bad"`
 	ConnectionNets      int            `json:"connection_nets"`
@@ -55,7 +57,7 @@ type CollectOutput struct {
 type inputRow struct {
 	prefix netip.Prefix
 	kind   string // network, connection, cloud, relay, tor, botnet or abuse
-	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), "<hits> <YYYY-MM-DD>" (abuse), else empty
+	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -212,48 +214,70 @@ func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inpu
 	return rows, age, len(rows) > 0, nil
 }
 
-// readAbuse reads the honeypot hits seen within abuseWindow before the newest seen time of the
-// table, sums them per exact prefix (an address, or an IPv6 /64; the builder merges an address inside a /64) over all sources and keeps the addresses with at least
-// abuseMinHits hits or at least abuseMinPaths different trap paths. ok is false when the table is
-// missing or empty or its newest time is older than abuseMaxAge; the caller then skips the flag.
-func readAbuse(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+// readAbuse reads the honeypot hits seen within abuseOldWindow before the newest seen time of the
+// table and sums them per exact prefix (an address, or an IPv6 /64; the builder merges an address
+// inside a /64) over all sources. The rule (at least abuseMinHits hits or abuseMinPaths different
+// trap kinds) is checked on the last 30 days first (value "<hits> <last day> recent"), else on the
+// last 90 days (value "<hits> <last day> old"), else no row. ok is false when the table is missing
+// or empty or its newest time is older than abuseMaxAge; the caller then skips the flag.
+//
+// "Recent" is decided by the feed rows' last_seen_at (a row last seen within 30 days), while a
+// row's hits and kinds are the totals its feed reports for its own window: openipdata's own feed
+// already sums only the last 30 days, another feed may report totals over a longer time.
+func readAbuse(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, recent, old int, age time.Duration, ok bool, err error) {
 	newest, ok, err := newestSeen(ctx, conn, "public.honeypot_hits", now, abuseMaxAge)
 	if err != nil || !ok {
-		return nil, 0, false, err
+		return nil, 0, 0, 0, false, err
 	}
 	age = now.Sub(newest)
 	res, err := conn.Query(ctx, `WITH w AS (
-			SELECT ip, hits, paths, last_seen_at FROM public.honeypot_hits WHERE last_seen_at > $1
+			SELECT ip, hits, paths, last_seen_at, last_seen_at > $1 AS r FROM public.honeypot_hits WHERE last_seen_at > $2
 		), h AS (
-			SELECT ip, sum(hits)::bigint AS hits, max(last_seen_at) AS last_seen FROM w GROUP BY ip
-		), p AS (
+			SELECT ip,
+				COALESCE(sum(hits) FILTER (WHERE r), 0)::bigint AS h30, max(last_seen_at) FILTER (WHERE r) AS l30,
+				sum(hits)::bigint AS h90, max(last_seen_at) AS l90
+			FROM w GROUP BY ip
+		), p30 AS (
+			SELECT w.ip, count(DISTINCT t.path) AS n FROM w, unnest(w.paths) AS t(path) WHERE w.r GROUP BY w.ip
+		), p90 AS (
 			SELECT w.ip, count(DISTINCT t.path) AS n FROM w, unnest(w.paths) AS t(path) GROUP BY w.ip
 		)
-		SELECT text(h.ip), h.hits, h.last_seen FROM h LEFT JOIN p ON p.ip = h.ip
-		WHERE h.hits >= $2 OR COALESCE(p.n, 0) >= $3`,
-		newest.Add(-abuseWindow), abuseMinHits, abuseMinPaths)
+		SELECT text(h.ip), h.h30, h.l30, COALESCE(p30.n, 0), h.h90, h.l90, COALESCE(p90.n, 0)
+		FROM h LEFT JOIN p30 ON p30.ip = h.ip LEFT JOIN p90 ON p90.ip = h.ip`,
+		newest.Add(-abuseWindow), newest.Add(-abuseOldWindow))
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, 0, 0, false, err
 	}
 	defer res.Close()
 	for res.Next() {
 		var text string
-		var hits int64
-		var last time.Time
-		if err := res.Scan(&text, &hits, &last); err != nil {
-			return nil, 0, false, err
+		var h30, h90, k30, k90 int64
+		var l30 *time.Time
+		var l90 time.Time
+		if err := res.Scan(&text, &h30, &l30, &k30, &h90, &l90, &k90); err != nil {
+			return nil, 0, 0, 0, false, err
 		}
 		prefix, perr := netip.ParsePrefix(text)
 		if perr != nil {
 			continue
 		}
-		rows = append(rows, inputRow{prefix: prefix, kind: "abuse",
-			value: fmt.Sprintf("%d %s", min(hits, abuseMaxHits), last.UTC().Format("2006-01-02"))})
+		var value string
+		switch {
+		case l30 != nil && (h30 >= abuseMinHits || k30 >= abuseMinPaths):
+			value = fmt.Sprintf("%d %s recent", min(h30, abuseMaxHits), l30.UTC().Format("2006-01-02"))
+			recent++
+		case h90 >= abuseMinHits || k90 >= abuseMinPaths:
+			value = fmt.Sprintf("%d %s old", min(h90, abuseMaxHits), l90.UTC().Format("2006-01-02"))
+			old++
+		default:
+			continue
+		}
+		rows = append(rows, inputRow{prefix: prefix, kind: "abuse", value: value})
 	}
 	if err := res.Err(); err != nil {
-		return nil, 0, false, err
+		return nil, 0, 0, 0, false, err
 	}
-	return rows, age, len(rows) > 0, nil
+	return rows, recent, old, age, len(rows) > 0, nil
 }
 
 // Collect reads the inputs and writes risk-input.csv.gz. Only the announced prefixes are
@@ -317,13 +341,13 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: botnet: no command-and-control address seen within 60 days, the flag is skipped")
 	}
 
-	abuse, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
+	abuse, abuseRecent, abuseOld, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read honeypot hits: %w", err)
 	}
 	if ok {
 		rows = append(rows, abuse...)
-		out.AbuseAddresses = len(abuse)
+		out.AbuseAddresses, out.AbuseRecent, out.AbuseOld = len(abuse), abuseRecent, abuseOld
 		out.AbuseNewestAgeHours = int(abuseAge / time.Hour)
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "abuse")
