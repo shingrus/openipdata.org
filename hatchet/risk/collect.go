@@ -58,6 +58,10 @@ type CollectOutput struct {
 	CloudByProvider     map[string]int `json:"cloud_by_provider,omitempty"`
 	CloudRegions        map[string]int `json:"cloud_regions,omitempty"`
 	CloudSkipped        []string       `json:"cloud_skipped,omitempty"`
+	BotPrefixes         int            `json:"bot_prefixes"`
+	Bots                map[string]int `json:"bots,omitempty"`
+	BotsLeftOut         []string       `json:"bots_left_out,omitempty"`
+	BotsBad             int            `json:"bots_bad"`
 	SkippedFlags        []string       `json:"skipped_flags,omitempty"`
 	Rows                int            `json:"rows"`
 	Bytes               int64          `json:"bytes"`
@@ -66,8 +70,8 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, relay, tor, vpn, botnet, attacker or abuse
-	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
+	kind   string // network, connection, cloud, bot, relay, tor, vpn, botnet, attacker or abuse
+	value  string // the bot slug (bot), hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -609,6 +613,16 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		return out, err
 	}
 	rows = append(rows, cloud.Rows...)
+	bots, err := p.readBots(ctx)
+	if err != nil {
+		return out, err
+	}
+	rows = append(rows, bots.Rows...)
+	out.BotPrefixes, out.Bots, out.BotsLeftOut, out.BotsBad = len(bots.Rows), bots.BySlug, bots.LeftOut, bots.Bad
+	if len(bots.BySlug) == 0 {
+		out.SkippedFlags = append(out.SkippedFlags, "known_bot")
+		p.log("collect: bots: no source is usable, the flag is skipped")
+	}
 	// Botnet rows inside a Cloudflare or Fastly range are dropped; the counts are distinct addresses
 	// after the drop.
 	var dropped int

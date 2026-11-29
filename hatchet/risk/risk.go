@@ -65,6 +65,8 @@ type Pipeline struct {
 	RelayURL    string
 	CloudBudget time.Duration       // 0 = 6 minutes
 	CloudURLs   map[string][]string // nil = the real sources; else only these ids (azure: the page URL)
+	BotBudget   time.Duration       // 0 = 5 minutes
+	BotURLs     map[string]string   // nil = the real sources; else only these slugs
 	Client      *http.Client
 	Now         func() time.Time
 	Upload      func(ctx context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error)

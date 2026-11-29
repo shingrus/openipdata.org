@@ -199,11 +199,13 @@ func TestWriteInputIsSortedAndStable(t *testing.T) {
 }
 
 func TestParseBuilderLine(t *testing.T) {
-	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 12 vpn prefixes, 40 relay prefixes, 6 botnet addresses, 13 attacker addresses, 8 abuse addresses, 9 connection prefixes, 11 cloud prefixes, 150 unannounced seed blocks, 3 skipped)\n")
-	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.VPNPrefixes != 12 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.AttackerAddresses != 13 || out.AbuseAddresses != 8 || out.ConnectionPrefixes != 9 || out.CloudPrefixes != 11 || out.UnannouncedSeedBlocks != 150 || out.Skipped != 3 {
+	out, ok := parseBuilderLine("some noise\nwrote /var/lib/x/ip2risk.mmdb (1200 rows, 300 hosting prefixes, 20 tor addresses, 5 exits, 12 vpn prefixes, 40 relay prefixes, 6 botnet addresses, 13 attacker addresses, 8 abuse addresses, 9 connection prefixes, 11 cloud prefixes, 77 bot prefixes, 150 unannounced seed blocks, 3 skipped)\n")
+	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.VPNPrefixes != 12 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.AttackerAddresses != 13 || out.AbuseAddresses != 8 || out.ConnectionPrefixes != 9 || out.CloudPrefixes != 11 || out.BotPrefixes != 77 || out.UnannouncedSeedBlocks != 150 || out.Skipped != 3 {
 		t.Errorf("%+v %v", out, ok)
 	}
-	for _, s := range []string{"", "wrote x (1 rows)", "done"} {
+	// the line of the builder before the bot count (no "bot prefixes") is not read
+	old := "wrote x (1 rows, 1 hosting prefixes, 1 tor addresses, 1 exits, 1 vpn prefixes, 1 relay prefixes, 1 botnet addresses, 1 attacker addresses, 1 abuse addresses, 1 connection prefixes, 1 cloud prefixes, 1 unannounced seed blocks, 1 skipped)"
+	for _, s := range []string{"", "wrote x (1 rows)", "done", old} {
 		if _, ok := parseBuilderLine(s); ok {
 			t.Errorf("%q parsed", s)
 		}
@@ -227,7 +229,7 @@ func TestBuildMMDBRunsBuilder(t *testing.T) {
 	body := `#!/bin/sh
 # args: risk -in IN -out OUT
 echo data > "$5"
-echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 14 vpn prefixes, 4 relay prefixes, 7 botnet addresses, 15 attacker addresses, 9 abuse addresses, 5 connection prefixes, 6 cloud prefixes, 8 unannounced seed blocks, 0 skipped)"
+echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 14 vpn prefixes, 4 relay prefixes, 7 botnet addresses, 15 attacker addresses, 9 abuse addresses, 5 connection prefixes, 6 cloud prefixes, 12 bot prefixes, 8 unannounced seed blocks, 0 skipped)"
 `
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
@@ -243,7 +245,7 @@ echo "wrote $5 (10 rows, 2 hosting prefixes, 3 tor addresses, 1 exits, 14 vpn pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Rows != 10 || out.TorExits != 1 || out.VPNPrefixes != 14 || out.RelayPrefixes != 4 || out.BotnetAddresses != 7 || out.AttackerAddresses != 15 || out.AbuseAddresses != 9 || out.CloudPrefixes != 6 || out.UnannouncedSeedBlocks != 8 || out.Bytes != 5 {
+	if out.Rows != 10 || out.TorExits != 1 || out.VPNPrefixes != 14 || out.RelayPrefixes != 4 || out.BotnetAddresses != 7 || out.AttackerAddresses != 15 || out.AbuseAddresses != 9 || out.CloudPrefixes != 6 || out.BotPrefixes != 12 || out.UnannouncedSeedBlocks != 8 || out.Bytes != 5 {
 		t.Errorf("%+v", out)
 	}
 }

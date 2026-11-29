@@ -390,8 +390,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, vpn: 10, relay: 4, botnet: 5, attacker: 11, abuse: 6, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 10 vpn prefixes, 4 relay prefixes, 5 botnet addresses, 11 attacker addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, vpn: 10, relay: 4, botnet: 5, attacker: 11, abuse: 6, connection: 7, cloud: 9, bot: 12, unannounced: 8, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 10 vpn prefixes, 4 relay prefixes, 5 botnet addresses, 11 attacker addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 12 bot prefixes, 8 unannounced seed blocks, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -463,6 +463,10 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"198.51.100.176/28,vpn,",
 		"198.51.100.240/28,network,",
 		"198.51.100.241/32,attacker,5",
+		"198.51.100.128/28,network,",
+		"198.51.100.128/28,bot,googlebot",
+		"198.51.100.144/28,network,",
+		"198.51.100.144/28,bot,chatgpt-user",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -1064,7 +1068,7 @@ func TestRiskVPNSkippedFlag(t *testing.T) {
 
 func TestRiskFlagsMetadata(t *testing.T) {
 	r, _ := buildBotnet(t, []string{"8.8.4.4/32,tor,"})
-	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,relay,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
+	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
 		t.Errorf("flags %q", got)
 	}
 }
@@ -1121,5 +1125,168 @@ func TestRiskAttackerOrderDoesNotMatter(t *testing.T) {
 	b, _ := buildBotnet(t, rev)
 	if ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7"); !reflect.DeepEqual(ra, rb) || ra["attacker_lists"] != uint64(9) && ra["attacker_lists"] != uint16(9) {
 		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskBotTable(t *testing.T) {
+	if strings.Join(riskBotOrder, " ") != "googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot" {
+		t.Errorf("order %v", riskBotOrder)
+	}
+	if len(riskBots) != len(riskBotOrder) {
+		t.Errorf("%d kinds for %d slugs", len(riskBots), len(riskBotOrder))
+	}
+	users := 0
+	for _, slug := range riskBotOrder {
+		switch riskBots[slug] {
+		case "crawler":
+		case "user":
+			users++
+		default:
+			t.Errorf("%s: kind %q", slug, riskBots[slug])
+		}
+	}
+	if users != 3 || riskBots["google-fetcher"] != "user" || riskBots["chatgpt-user"] != "user" || riskBots["perplexity-user"] != "user" {
+		t.Errorf("user kinds %d", users)
+	}
+}
+
+func TestRiskBot(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.0.0.0/8,network,",
+		"9.0.0.0/8,network,hosting",
+		"66.249.64.0/24,bot,googlebot", // announced, no flag
+		"9.1.0.0/16,bot,gptbot",        // hosting: no score
+		"9.2.0.0/16,bot,applebot",      // hosting and attacker: the attacker score
+		"9.2.0.7/32,attacker,5",
+		"9.3.0.0/16,bot,chatgpt-user", // a crawler beats a user fetcher
+		"9.3.0.0/16,bot,gptbot",
+		"9.3.5.0/24,bot,ccbot", // the smallest slug of two crawlers
+		"9.3.5.0/24,bot,bingbot",
+		"9.4.0.0/16,bot,perplexity-user", // the smallest slug of two users
+		"9.4.0.0/16,bot,google-fetcher",
+		"9.5.0.0/16,bot,nosuchbot",          // bad
+		"9.5.0.0/16,bot,",                   // bad
+		"9.6.0.0/15,bot,googlebot",          // /15 is too broad for IPv4: bad
+		"2001:4860:4801::/48,bot,googlebot", // IPv6, in the global space
+		"9.7.0.0/16,bot,Googlebot",          // upper case is lower-cased: fine
+		"9.8.0.1/32,bot,gptbot",             // a bot on a Tor exit keeps the Tor score
+		"9.8.0.1/32,tor,exit",
+		"20.0.0.0/16,bot,applebot", // unannounced space: the reason is dropped
+	})
+	if stats.bot != 13 || stats.skipped != 3 {
+		t.Errorf("stats %+v", stats)
+	}
+	type rec struct {
+		Bot     string   `maxminddb:"known_bot"`
+		Kind    string   `maxminddb:"known_bot_kind"`
+		Score   int      `maxminddb:"risk_score"`
+		Level   string   `maxminddb:"risk_level"`
+		Reasons []string `maxminddb:"risk_reasons"`
+		Hosting bool     `maxminddb:"hosting"`
+		Unann   bool     `maxminddb:"unannounced"`
+		Attack  bool     `maxminddb:"attacker"`
+	}
+	get := func(ip string) rec {
+		t.Helper()
+		var x rec
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	// a bot with no other reason: the keys, no score
+	if x := get("66.249.64.9"); x.Bot != "googlebot" || x.Kind != "crawler" || x.Score != 0 || x.Level != "" || x.Reasons != nil {
+		t.Errorf("googlebot: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "66.249.64.9"); raw["risk_score"] != nil || raw["risk_level"] != nil || raw["risk_reasons"] != nil || raw["unannounced"] != nil || raw["hosting"] != nil {
+		t.Errorf("googlebot raw: %v", raw)
+	}
+	// bot + hosting = no score, no hosting key
+	if raw := lookupRaw(t, r, "9.1.2.3"); raw["known_bot"] != "gptbot" || raw["risk_score"] != nil || raw["hosting"] != nil {
+		t.Errorf("bot on hosting: %v", raw)
+	}
+	// bot + attacker = the attacker score alone
+	if x := get("9.2.0.7"); x.Bot != "applebot" || !x.Attack || x.Score != 60 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) || x.Hosting {
+		t.Errorf("bot and attacker: %+v", x)
+	}
+	if x := get("9.2.0.8"); x.Bot != "applebot" || x.Score != 0 {
+		t.Errorf("neighbour: %+v", x)
+	}
+	// bot + tor exit = the Tor score
+	if x := get("9.8.0.1"); x.Bot != "gptbot" || x.Score != 70 || !reflect.DeepEqual(x.Reasons, []string{"tor"}) {
+		t.Errorf("bot and tor: %+v", x)
+	}
+	// a crawler beats a user fetcher; then the smallest slug
+	if x := get("9.3.0.1"); x.Bot != "gptbot" || x.Kind != "crawler" {
+		t.Errorf("crawler over user: %+v", x)
+	}
+	if x := get("9.3.5.5"); x.Bot != "bingbot" {
+		t.Errorf("smallest crawler: %+v", x)
+	}
+	if x := get("9.4.0.1"); x.Bot != "google-fetcher" || x.Kind != "user" {
+		t.Errorf("smallest user: %+v", x)
+	}
+	// bad rows are skipped, the upper case is read
+	if x := get("9.5.0.1"); x.Bot != "" {
+		t.Errorf("bad slug: %+v", x)
+	}
+	if x := get("9.6.0.1"); x.Bot != "" {
+		t.Errorf("too broad: %+v", x)
+	}
+	if x := get("9.7.0.1"); x.Bot != "googlebot" {
+		t.Errorf("upper case: %+v", x)
+	}
+	if x := get("2001:4860:4801::1"); x.Bot != "googlebot" {
+		t.Errorf("IPv6: %+v", x)
+	}
+	// unannounced space: the bot drops the reason
+	if x := get("20.0.1.1"); x.Bot != "applebot" || x.Unann || x.Score != 0 {
+		t.Errorf("unannounced: %+v", x)
+	}
+	if x := get("21.1.1.1"); !x.Unann || x.Score != 20 || x.Bot != "" {
+		t.Errorf("unannounced elsewhere: %+v", x)
+	}
+}
+
+func TestRiskBotOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"8.0.0.0/8,network,", "9.0.0.0/8,network,hosting", "9.3.0.0/16,bot,chatgpt-user", "9.3.0.0/16,bot,gptbot", "9.3.5.0/24,bot,ccbot", "9.3.5.9/32,tor,", "9.3.0.0/16,connection,mobile", "9.3.5.9/32,bot,applebot"}
+	rev := slices.Clone(lines)
+	slices.Reverse(rev)
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	for _, ip := range []string{"9.3.0.1", "9.3.5.1", "9.3.5.9", "9.4.0.1"} {
+		if x, y := lookupRaw(t, a, ip), lookupRaw(t, b, ip); !reflect.DeepEqual(x, y) {
+			t.Errorf("%s: %v vs %v", ip, x, y)
+		}
+	}
+	if raw := lookupRaw(t, a, "9.3.5.9"); raw["known_bot"] != "applebot" || raw["tor"] != true || raw["risk_score"] == nil {
+		t.Errorf("9.3.5.9: %v", raw)
+	}
+}
+
+// TestSkippedKnownBot: every flag the collector can list as skipped is accepted (known_bot has
+// an underscore); a name that is not in riskKnownFlags still fails the build.
+func TestSkippedKnownBot(t *testing.T) {
+	dir := t.TempDir()
+	build := func(line string) (*maxminddb.Reader, error) {
+		out := filepath.Join(dir, "k.mmdb")
+		if _, err := buildRisk(writeRiskCSV(t, dir, "k.csv.gz", []string{line, "prefix,kind,value", "8.8.4.4/32,tor,"}), out); err != nil {
+			return nil, err
+		}
+		r, err := maxminddb.Open(out)
+		if err == nil {
+			t.Cleanup(func() { r.Close() })
+		}
+		return r, err
+	}
+	r, err := build("#skipped abuse,attacker,botnet,connection,known_bot,relay,tor,vpn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Metadata.Description["skipped"] != "abuse,attacker,botnet,connection,known_bot,relay,tor,vpn" {
+		t.Errorf("description %v", r.Metadata.Description)
+	}
+	if _, err := build("#skipped known_bot,nosuchflag"); err == nil {
+		t.Error("unknown flag accepted")
 	}
 }

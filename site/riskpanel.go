@@ -24,6 +24,15 @@ var cloudNames = map[string]string{"aws": "AWS", "google": "Google Cloud", "azur
 // Joe12387 lists) and how the VPN pair shows them; an unknown slug shows "Yes".
 var vpnNames = map[string]string{"airvpn": "AirVPN", "ivpn": "IVPN", "mullvad": "Mullvad", "nordvpn": "NordVPN", "ovpn": "OVPN", "pia": "Private Internet Access", "protonvpn": "Proton VPN", "riseupvpn": "Riseup VPN", "surfshark": "Surfshark", "windscribe": "Windscribe"}
 
+// botNames are the known bots of the risk file's known_bot key (the slugs and kinds are copies of
+// mmdbbuilder riskBots, pinned by TestBotNames) and how the Bot pair shows them.
+var botNames = map[string]struct{ name, kind string }{
+	"googlebot": {"Googlebot", "crawler"}, "google-special": {"Google special crawler", "crawler"}, "google-fetcher": {"Google fetcher", "user"},
+	"bingbot": {"Bingbot", "crawler"}, "gptbot": {"GPTBot", "crawler"}, "oai-searchbot": {"OAI-SearchBot", "crawler"}, "oai-adsbot": {"OAI-AdsBot", "crawler"},
+	"chatgpt-user": {"ChatGPT-User", "user"}, "applebot": {"Applebot", "crawler"}, "perplexitybot": {"PerplexityBot", "crawler"}, "perplexity-user": {"Perplexity-User", "user"},
+	"duckduckbot": {"DuckDuckBot", "crawler"}, "claudebot": {"ClaudeBot", "crawler"}, "ccbot": {"CCBot", "crawler"}, "ahrefsbot": {"AhrefsBot", "crawler"}, "mojeekbot": {"MojeekBot", "crawler"},
+}
+
 var vpnSlugRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 var cloudRegionRE = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
@@ -52,13 +61,20 @@ type riskRecord struct {
 	Connection    string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
 	CloudProvider string   `maxminddb:"cloud_provider"`
 	CloudRegion   string   `maxminddb:"cloud_region"`
+	KnownBot      string   `maxminddb:"known_bot"`      // a slug of botNames
+	KnownBotKind  string   `maxminddb:"known_bot_kind"` // crawler or user
 	hasConn       bool     // set by norm: the record had a connection key, whatever its value
 }
 
 // norm trims what a page or the API repeats: the strings are short in a good
 // file and are cut here in a bad one.
 func (r *riskRecord) norm() {
-	r.hasConn = r.Connection != "" || r.CloudProvider != ""
+	r.hasConn = r.Connection != "" || r.CloudProvider != "" || r.KnownBot != ""
+	if b, ok := botNames[r.KnownBot]; ok {
+		r.KnownBotKind = b.kind // the table decides, whatever the file says
+	} else {
+		r.KnownBot, r.KnownBotKind = "", ""
+	}
 	if _, ok := cloudNames[r.CloudProvider]; !ok {
 		r.CloudProvider = ""
 	}
@@ -132,14 +148,14 @@ func (s *server) riskCheck(a netip.Addr) (rec riskRecord, st riskState) {
 }
 
 // riskDecide classifies a decoded record. A usable score and level is riskFound.
-// A record with only a connection (no flag, no score, no level) means "no flag;
-// connection known": riskNone, carrying the connection. Anything else is unusable.
+// A record with only a connection, cloud provider or known bot (no flag, no score, no
+// level) means "no flag; information known": riskNone, carrying it. Anything else is unusable.
 func riskDecide(rec riskRecord) (riskRecord, riskState) {
 	if rec.valid() {
 		return rec, riskFound
 	}
 	if rec.Score == 0 && rec.Level == "" && !rec.flags() && rec.hasConn {
-		return riskRecord{Connection: rec.Connection, CloudProvider: rec.CloudProvider, CloudRegion: rec.CloudRegion}, riskNone
+		return riskRecord{Connection: rec.Connection, CloudProvider: rec.CloudProvider, CloudRegion: rec.CloudRegion, KnownBot: rec.KnownBot, KnownBotKind: rec.KnownBotKind}, riskNone
 	}
 	return riskRecord{}, riskUnknown
 }
@@ -198,7 +214,7 @@ func (s *server) riskPanelFor(a netip.Addr, conn, host string) *riskPanel {
 }
 
 // riskPairs are the pairs of the band: Connection (a positive label, with the
-// tick), Cloud, Hosting (the organisation's name), Unannounced, Private Relay and Attacker
+// tick), Cloud, Bot (a known crawler or fetcher, only when set), Hosting (the organisation's name), Unannounced, Private Relay and Attacker
 // only when set or known, then Tor, VPN, Botnet and Abuse always (`no` when not set, a
 // dash when the build skipped that flag: unknown stays unknown).
 func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []riskPair {
@@ -211,6 +227,13 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 			n += " \u00b7 " + rec.CloudRegion
 		}
 		p = append(p, riskPair{K: "Cloud", V: n})
+	}
+	if b, ok := botNames[rec.KnownBot]; ok {
+		v := b.name
+		if rec.KnownBotKind == "user" {
+			v += " (user fetch)"
+		}
+		p = append(p, riskPair{K: "Bot", V: v})
 	}
 	if rec.Hosting {
 		p = append(p, riskPair{K: "Hosting", V: firstNonEmpty(clip(host, 64), "yes")})

@@ -63,6 +63,8 @@ func TestRiskJSON(t *testing.T) {
 		{"198.51.100.241", []string{"attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}, `"attacker":true,"attacker_lists":5,"risk_score":60,"risk_level":"medium","risk_reasons":["attacker"]`},
 		{"198.51.100.70", []string{"cloud_provider", "cloud_region", "risk_score", "risk_level"}, `"cloud_provider":"aws","cloud_region":"eu-west-1","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.100", []string{"cloud_provider", "risk_score", "risk_level"}, `"cloud_provider":"cloudflare","risk_score":0,"risk_level":"none"`},
+		{"198.51.100.130", []string{"known_bot", "known_bot_kind", "risk_score", "risk_level"}, `"known_bot":"googlebot","known_bot_kind":"crawler","risk_score":0,"risk_level":"none"`},
+		{"198.51.100.150", []string{"known_bot", "known_bot_kind", "risk_score", "risk_level"}, `"known_bot":"chatgpt-user","known_bot_kind":"user","risk_score":0,"risk_level":"none"`},
 		{"2001:db8::5", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`}, // a network but no record
 		{"198.51.100.200", []string{"risk_score", "risk_level"}, `"risk_score":0,"risk_level":"none"`},
 	} {
@@ -99,8 +101,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-20:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-22:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -137,6 +139,8 @@ func TestRiskPanel(t *testing.T) {
 		{"198.51.100.200", "l", 2, `0`, "No risk found", pairs(none, "no", "no", "no", "no")},
 		{"198.51.100.70", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "AWS \u00b7 eu-west-1"}, "no", "no", "no", "no")},
 		{"198.51.100.100", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "Cloudflare"}, "no", "no", "no", "no")},
+		{"198.51.100.130", "l", 2, `0`, "No risk found", pairs([]string{"Bot", "Googlebot"}, "no", "no", "no", "no")},
+		{"198.51.100.150", "l", 2, `0`, "No risk found", pairs([]string{"Bot", "ChatGPT-User (user fetch)"}, "no", "no", "no", "no")},
 		{"198.51.100.241", "m", 1, `60`, "Medium risk", pairs([]string{"Attacker", "on 5 lists"}, "no", "no", "no", "no")},
 		{"198.51.100.161", "m", 1, `40`, "Medium risk", pairs(none, "no", "Mullvad", "no", "no")},
 		{"198.51.100.180", "m", 1, `40`, "Medium risk", pairs(none, "no", "yes", "no", "no")},
@@ -664,5 +668,94 @@ func TestAttackerPair(t *testing.T) {
 	// never a dash or a no pair when the file knows no attacker flag
 	if got := get(riskRecord{AttackerLists: 4}); strings.Contains(got, "Attacker") {
 		t.Errorf("pair without the flag: %s", got)
+	}
+}
+
+// TestBotNames pins the slugs and kinds: they are copies of mmdbbuilder riskBotOrder and riskBots.
+func TestBotNames(t *testing.T) {
+	var got []string
+	for _, slug := range strings.Fields("googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot") {
+		b, ok := botNames[slug]
+		if !ok || b.name == "" {
+			t.Errorf("%s missing", slug)
+		}
+		got = append(got, slug+":"+b.kind)
+	}
+	if len(botNames) != 16 {
+		t.Errorf("%d bots", len(botNames))
+	}
+	want := "googlebot:crawler google-special:crawler google-fetcher:user bingbot:crawler gptbot:crawler oai-searchbot:crawler oai-adsbot:crawler chatgpt-user:user applebot:crawler perplexitybot:crawler perplexity-user:user duckduckbot:crawler claudebot:crawler ccbot:crawler ahrefsbot:crawler mojeekbot:crawler"
+	if strings.Join(got, " ") != want {
+		t.Errorf("bots %v", got)
+	}
+}
+
+func TestBotRecord(t *testing.T) {
+	// a record with only a bot is "no risk found", carrying the bot (the table decides the kind)
+	r := riskRecord{KnownBot: "google-fetcher", KnownBotKind: "crawler"}
+	r.norm()
+	rec, st := riskDecide(r)
+	if st != riskNone || rec.KnownBot != "google-fetcher" || rec.KnownBotKind != "user" || rec.Score != 0 {
+		t.Errorf("bot only: %+v %v", rec, st)
+	}
+	// an unknown slug is dropped; the record is still the "information only" kind of none
+	bad := riskRecord{KnownBot: "evilbot", KnownBotKind: "crawler"}
+	bad.norm()
+	if rec, st := riskDecide(bad); st != riskNone || rec.KnownBot != "" || rec.KnownBotKind != "" {
+		t.Errorf("unknown slug: %+v %v", rec, st)
+	}
+	// a bot with a usable score keeps the bot
+	f := riskRecord{KnownBot: "gptbot", Attacker: true, Score: 60, Level: "medium", Reasons: []string{"attacker"}}
+	f.norm()
+	if rec, st := riskDecide(f); st != riskFound || rec.KnownBot != "gptbot" || rec.KnownBotKind != "crawler" {
+		t.Errorf("bot and attacker: %+v %v", rec, st)
+	}
+	// a bot record with a flag but no score is unusable, as for every other key
+	if _, st := riskDecide(riskRecord{KnownBot: "gptbot", Attacker: true}); st != riskUnknown {
+		t.Errorf("flag without score: %v", st)
+	}
+}
+
+// TestBotPair: the Bot pair is after Cloud and before Hosting, only when set; a user fetcher says so.
+func TestBotPair(t *testing.T) {
+	get := func(rec riskRecord) string {
+		rec.norm()
+		var l []string
+		for _, x := range riskPairs(rec, "", "Acme", nil) {
+			l = append(l, x.K+"="+x.V)
+		}
+		return strings.Join(l, ";")
+	}
+	const tail = ";Tor=no;VPN=no;Botnet=no;Abuse=no"
+	for _, c := range []struct {
+		rec  riskRecord
+		want string
+	}{
+		{riskRecord{}, "Tor=no;VPN=no;Botnet=no;Abuse=no"},
+		{riskRecord{KnownBot: "bingbot"}, "Bot=Bingbot" + tail},
+		{riskRecord{KnownBot: "perplexity-user"}, "Bot=Perplexity-User (user fetch)" + tail},
+		{riskRecord{KnownBot: "googlebot", CloudProvider: "aws", Hosting: true}, "Cloud=AWS;Bot=Googlebot;Hosting=Acme" + tail},
+		{riskRecord{KnownBot: "nosuchbot"}, "Tor=no;VPN=no;Botnet=no;Abuse=no"},
+		{riskRecord{KnownBot: "gptbot", Attacker: true}, "Bot=GPTBot;Attacker=yes" + tail},
+	} {
+		if got := get(c.rec); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.rec, got, c.want)
+		}
+	}
+}
+
+// TestLlmsBots: llms.txt names the two keys, every slug, the score rule and the credit line.
+func TestLlmsBots(t *testing.T) {
+	s, _ := asnServer(t)
+	llms := get(s, "GET", "/llms.txt").Body.String()
+	for slug := range botNames {
+		if !strings.Contains(llms, "`"+slug+"`") {
+			t.Errorf("llms.txt lacks %s", slug)
+		}
+	}
+	for _, want := range []string{"`known_bot`, `known_bot_kind`", "A known bot is not a risk", "`risk_score` is 0", "crawler ranges published by their operators (Google: CC BY 4.0)"} {
+		if !strings.Contains(llms, want) {
+			t.Errorf("llms.txt lacks %q", want)
+		}
 	}
 }

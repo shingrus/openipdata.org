@@ -214,6 +214,10 @@ func TestCollect(t *testing.T) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
+		if r.URL.Path == "/gb" {
+			w.Write([]byte(botGood))
+			return
+		}
 		if r.URL.Path == "/cf" {
 			w.Write([]byte("172.64.0.0/13\n173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n"))
 			return
@@ -222,7 +226,7 @@ func TestCollect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, Now: func() time.Time { return testNow }}
+	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, BotURLs: map[string]string{}, Now: func() time.Time { return testNow }}
 	out, err := p.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -230,14 +234,14 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "known_bot"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 
@@ -494,6 +498,27 @@ func TestCollect(t *testing.T) {
 			t.Errorf("abuse row %q missing", want)
 		}
 	}
+
+	// known bots: one source read (the rows carry the slug), the others left out and named; with a
+	// source the flag is not skipped
+	p.BotURLs = map[string]string{"googlebot": srv.URL + "/gb", "bingbot": srv.URL + "/down"}
+	fail.Store(true)
+	if out, err = p.Collect(ctx); err != nil || out.BotPrefixes != 0 || !slices.Contains(out.SkippedFlags, "known_bot") || !slices.Equal(out.BotsLeftOut, []string{"googlebot", "bingbot"}) {
+		t.Fatalf("bots down: %+v %v", out, err)
+	}
+	fail.Store(false)
+	p.BotURLs["bingbot"] = srv.URL + "/cf" // not a bot file
+	if out, err = p.Collect(ctx); err != nil || out.BotPrefixes != 4 || out.Bots["googlebot"] != 4 || !slices.Equal(out.BotsLeftOut, []string{"bingbot"}) || slices.Contains(out.SkippedFlags, "known_bot") {
+		t.Fatalf("bots: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	if !strings.Contains(text, "\n66.249.64.0/27,bot,googlebot\n") || !strings.Contains(text, "\n66.249.64.96/27,bot,googlebot\n") || strings.Contains(text, "bingbot") {
+		t.Error("bot rows wrong")
+	}
+	if strings.HasPrefix(text, "#skipped") && strings.Contains(strings.SplitN(text, "\n", 2)[0], "known_bot") {
+		t.Error("known_bot listed as skipped with a usable source")
+	}
+	p.BotURLs = map[string]string{}
 
 	// too few announced prefixes: not the data, the old input stays
 	before, _ := os.ReadFile(p.inputPath())

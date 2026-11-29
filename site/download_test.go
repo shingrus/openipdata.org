@@ -295,7 +295,7 @@ func TestGoExampleImports(t *testing.T) {
 }
 
 func TestIPJSONFieldsMatchStruct(t *testing.T) {
-	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "cloud_provider", "cloud_region", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "abuse_old", "tor", "tor_exit", "relay", "vpn", "vpn_provider", "botnet", "botnet_family", "attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}
+	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "city_guess", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "cloud_provider", "cloud_region", "known_bot", "known_bot_kind", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "abuse_old", "tor", "tor_exit", "relay", "vpn", "vpn_provider", "botnet", "botnet_family", "attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}
 	if strings.Join(ipJSONFields, ",") != strings.Join(want, ",") {
 		t.Errorf("fields %v", ipJSONFields)
 	}

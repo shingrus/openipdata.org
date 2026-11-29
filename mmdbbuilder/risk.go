@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,7 +58,30 @@ const (
 
 // riskKnownFlags are the flags this builder knows (metadata description "flags", sorted); a new
 // flag is added here, and a site treats a flag missing from the list as unknown.
-var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "relay", "tor", "unannounced", "vpn"}
+var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "known_bot", "relay", "tor", "unannounced", "vpn"}
+
+// riskBotOrder is the list of known bots (verified crawlers and fetchers that publish their
+// ranges), in the order of hatchet/risk (a copy, pinned by a test there).
+var riskBotOrder = []string{"googlebot", "google-special", "google-fetcher", "bingbot", "gptbot", "oai-searchbot", "oai-adsbot", "chatgpt-user", "applebot", "perplexitybot", "perplexity-user", "duckduckbot", "claudebot", "ccbot", "ahrefsbot", "mojeekbot"}
+
+// riskBots maps each slug to its kind, `crawler` or `user` (a fetch a person triggered); a slug
+// that is not here is a bad row.
+var riskBots = map[string]string{"googlebot": "crawler", "google-special": "crawler", "google-fetcher": "user", "bingbot": "crawler", "gptbot": "crawler", "oai-searchbot": "crawler", "oai-adsbot": "crawler", "chatgpt-user": "user", "applebot": "crawler", "perplexitybot": "crawler", "perplexity-user": "user", "duckduckbot": "crawler", "claudebot": "crawler", "ccbot": "crawler", "ahrefsbot": "crawler", "mojeekbot": "crawler"}
+
+// betterBot reports whether slug a beats slug b on one address: a crawler beats a user fetcher,
+// then the smaller slug; any slug beats none.
+func betterBot(a, b string) bool {
+	if b == "" {
+		return a != ""
+	}
+	if a == "" {
+		return false
+	}
+	if ka, kb := riskBots[a], riskBots[b]; ka != kb {
+		return ka == "crawler"
+	}
+	return a < b
+}
 
 // riskReason is a reason of a record with its weight.
 type riskReason struct {
@@ -135,8 +159,16 @@ func riskScore(f riskFlags) (int, string, []string) {
 // true or known.
 func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 	family := x.family
+	if x.bot != "" {
+		// a known bot is not hosting or unannounced risk
+		f &^= flagHosting | flagUnannounced
+	}
 	score, level, reasons := riskScore(f)
 	m := mmdbtype.Map{}
+	if x.bot != "" {
+		m["known_bot"] = mmdbtype.String(x.bot)
+		m["known_bot_kind"] = mmdbtype.String(riskBots[x.bot])
+	}
 	if x.connection != "" {
 		m["connection"] = mmdbtype.String(x.connection)
 	}
@@ -147,7 +179,7 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 		}
 	}
 	if score == 0 {
-		// A connection or cloud provider with no flag has no score keys.
+		// A connection, cloud provider or known bot with no reason has no score keys.
 		if len(m) == 0 {
 			return nil
 		}
@@ -211,6 +243,7 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 // riskExtra is what a record holds besides its flags.
 type riskExtra struct {
 	family, connection, provider, region string
+	bot                                  string // a known bot's slug
 	vpnProvider                          string // with flagVPN
 	attackerLists                        uint16 // with flagAttacker: the most blocklists that name the address
 	abuseHits                            uint32 // with flagAbuse
@@ -246,6 +279,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	conn, _ := m["connection"].(mmdbtype.String)
 	prov, _ := m["cloud_provider"].(mmdbtype.String)
 	region, _ := m["cloud_region"].(mmdbtype.String)
+	bot, _ := m["known_bot"].(mmdbtype.String)
 	var hits uint32
 	if v, ok := m["abuse_hits"].(mmdbtype.Uint32); ok {
 		hits = uint32(v)
@@ -256,7 +290,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	if v, ok := m["attacker_lists"].(mmdbtype.Uint16); ok {
 		lists = uint16(v)
 	}
-	return f, riskExtra{attackerLists: lists, vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
+	return f, riskExtra{attackerLists: lists, bot: string(bot), vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
 }
 
 // riskRow is one valid input row.
@@ -267,7 +301,7 @@ type riskRow struct {
 }
 
 type riskStats struct {
-	rows, hosting, tor, exits, vpn, relay, botnet, attacker, abuse, connection, cloud, unannounced, skipped int
+	rows, hosting, tor, exits, vpn, relay, botnet, attacker, abuse, connection, cloud, bot, unannounced, skipped int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -435,8 +469,8 @@ func formatAbuse(hits uint32, last string, old bool) string {
 
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
-	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d vpn prefixes, %d relay prefixes, %d botnet addresses, %d attacker addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
-		path, s.rows, s.hosting, s.tor, s.exits, s.vpn, s.relay, s.botnet, s.attacker, s.abuse, s.connection, s.cloud, s.unannounced, s.skipped)
+	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d vpn prefixes, %d relay prefixes, %d botnet addresses, %d attacker addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d bot prefixes, %d unannounced seed blocks, %d skipped)",
+		path, s.rows, s.hosting, s.tor, s.exits, s.vpn, s.relay, s.botnet, s.attacker, s.abuse, s.connection, s.cloud, s.bot, s.unannounced, s.skipped)
 }
 
 // parseRiskRow checks one row; ok is false for a row to skip.
@@ -472,6 +506,13 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 			return riskRow{}, false
 		}
 		if (is4 && (bits < 8 || bits > 32)) || (!is4 && bits < 16) {
+			return riskRow{}, false
+		}
+	case "bot":
+		if riskBots[value] == "" {
+			return riskRow{}, false
+		}
+		if (is4 && (bits < 16 || bits > 32)) || (!is4 && (bits < 32 || bits > 128)) {
 			return riskRow{}, false
 		}
 	case "connection":
@@ -652,7 +693,7 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 // skippedLine starts the optional first line of the input: "#skipped tor,botnet".
 const skippedLine = "#skipped "
 
-// parseSkipped reads a skipped list: comma-separated flag names of lower-case letters;
+// parseSkipped reads a skipped list: comma-separated names from riskKnownFlags;
 // the result is sorted and without repeats. An empty text is none.
 func parseSkipped(text string) ([]string, error) {
 	set := map[string]bool{}
@@ -664,10 +705,8 @@ func parseSkipped(text string) ([]string, error) {
 		if name == "" || len(name) > 32 {
 			return nil, errors.New("#skipped: a flag name is empty or too long")
 		}
-		for i := 0; i < len(name); i++ {
-			if name[i] < 'a' || name[i] > 'z' {
-				return nil, errors.New("#skipped: flag names are lower-case letters")
-			}
+		if !slices.Contains(riskKnownFlags, name) {
+			return nil, errors.New("#skipped: an unknown flag name")
 		}
 		set[name] = true
 	}
@@ -690,7 +729,7 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "vpn": 5, "botnet": 6, "abuse": 7, "attacker": 8}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "bot": 3, "relay": 4, "tor": 5, "vpn": 6, "botnet": 7, "abuse": 8, "attacker": 9}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -736,6 +775,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		if f&flagTorExit != 0 {
 			f |= flagTor
 		}
+		if x.bot != "" {
+			f &^= flagHosting | flagUnannounced
+		}
 		if f&flagBotnet == 0 {
 			x.family = ""
 		}
@@ -776,6 +818,10 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			if (f|addFlags)&flagHosting != 0 && x.connection != "" {
 				x.connection = ""
 				stats.connectionOnHosting++
+			}
+			// a crawler beats a user fetcher, then the smallest slug
+			if betterBot(add.bot, old.bot) {
+				x.bot = add.bot
 			}
 			// the most blocklists win
 			if add.attackerLists > old.attackerLists {
@@ -851,6 +897,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			id, region, _ := strings.Cut(row.value, "/")
 			fn = merge(0, riskExtra{provider: id, region: region})
 			stats.cloud++
+		case "bot":
+			fn = merge(0, riskExtra{bot: row.value})
+			stats.bot++
 		case "relay":
 			fn = merge(flagRelay, riskExtra{})
 			stats.relay++
