@@ -108,6 +108,7 @@ func inputsSummary(ctx context.Context, conn *pgx.Conn) ([5]string, error) {
 		}
 	}
 	parts[2] += "|hoiho:" + hoihoFingerprint
+	parts[2] += "|fixes:" + codeFixesHash()
 	if err := conn.QueryRow(ctx, fingerprintASNQuery).Scan(&parts[3]); err != nil {
 		return parts, dbError("fingerprint asn", err)
 	}

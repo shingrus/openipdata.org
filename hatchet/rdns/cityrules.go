@@ -2,7 +2,10 @@ package rdns
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -128,7 +131,37 @@ func (r *cityRule) match(ptr string) (cityKey, bool) {
 		key += capture
 	}
 	c, ok := r.places[key]
+	if ok {
+		if fix, found := codeFixes[r.domain+" "+key]; found {
+			c = cityKey{Country: fix[0], City: fix[1]}
+		}
+	}
 	return c, ok
+}
+
+// codeFixes are router-name codes the rules read wrong, with the right city: key "<domain> <token>"
+// (the token as the rule produces it: the lower-case captures joined with a comma), value country
+// and city. It is applied in cityRule.match, so every rule kind (LLM, Hoiho, learned) and every
+// consumer (locate, named scope, import-mlab through LoadDecoder) gets it, and the database is never
+// written. It is part of the locate fingerprint (codeFixesHash). To add a fix: one line here.
+// sntcca is the CLLI code of Santa Clara, CA (RIPE Atlas, 2026-11-27: 18 probes carry it, Santa Clara
+// right for 10, Santa Clarita for 0); the AI rule and the Hoiho CLLI guess read Santa Clarita.
+var codeFixes = map[string][2]string{
+	"sbcglobal.net sntcca": {"US", "Santa Clara"},
+}
+
+// codeFixesHash is a short hash of codeFixes (sorted keys and values).
+func codeFixesHash() string {
+	keys := make([]string, 0, len(codeFixes))
+	for k := range codeFixes {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", k, codeFixes[k][0], codeFixes[k][1])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // cityRuleIndex holds the rules of each domain in rank order.

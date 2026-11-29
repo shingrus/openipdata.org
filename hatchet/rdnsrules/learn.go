@@ -27,7 +27,8 @@ var roleTokens = map[string]bool{}
 func init() {
 	for _, t := range strings.Fields(`ccr core edge gw bb agg bng bras pe cr ar br dr sr mx lag rtr swi sw
 		router cs cor cbr ear er ir lns olt ont dsl cmts ge gi te xe fa eth ae be po vlan lo
-		border bdr csr dist ags cpe nas nat fw lb vpn mpls ospf bgp`) {
+		border bdr csr dist ags cpe nas nat fw lb vpn mpls ospf bgp
+		fdr`) {
 		roleTokens[t] = true
 	}
 	// Common network and product words: GeoNames knows tiny places called `ip`, `pool`,
