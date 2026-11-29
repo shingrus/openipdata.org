@@ -4,14 +4,17 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -326,5 +329,38 @@ func TestPostJSONPlainList(t *testing.T) {
 	var arr []map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &arr); err != nil || w.Code != 200 || len(arr) != 2 {
 		t.Errorf("%d %q", w.Code, w.Body)
+	}
+}
+
+// TestLlmsRiskNumbers reads the weights, the further-reason step, the cap and the level
+// bounds from ../mmdbbuilder/risk.go (a plain file read, like TestGuessSourcesMatchBuilder)
+// and checks that llms.txt states the same numbers.
+func TestLlmsRiskNumbers(t *testing.T) {
+	b, err := os.ReadFile("../mmdbbuilder/risk.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	num := func(re string) string {
+		m := regexp.MustCompile(re).FindStringSubmatch(src)
+		if m == nil {
+			t.Fatalf("not found in risk.go: %s", re)
+		}
+		return m[1]
+	}
+	w := func(name string) string { return num(`(?m)^\s*` + name + `\s*=\s*(\d+)`) }
+	medium := num(`case score >= (\d+):\s*\n\s*level = "medium"`)
+	high := num(`case score >= (\d+):\s*\n\s*level = "high"`)
+	medMax := fmt.Sprint(func() int { n, _ := strconv.Atoi(high); return n - 1 }())
+	l := get(fixtureServer(t), "GET", "/llms.txt").Body.String()
+	for _, want := range []string{
+		"botnet " + w("weightBotnet") + ", Tor exit " + w("weightTorExit") + ", Tor relay " + w("weightTor") +
+			", Private Relay " + w("weightRelay") + ", hosting " + w("weightHosting"),
+		"plus " + w("furtherReason") + " for each further reason, at most " + w("riskScoreLimit"),
+		"`low` (below " + medium + "), `medium` (" + medium + " to " + medMax + "), `high` (" + high + " and up)",
+	} {
+		if !strings.Contains(l, want) {
+			t.Errorf("llms.txt lacks %q", want)
+		}
 	}
 }

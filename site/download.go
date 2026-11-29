@@ -257,6 +257,7 @@ func (s *server) llmsText() string {
 		b.WriteString(c[0] + strings.Repeat(" ", col+2-len(c[0])) + c[1] + "\n")
 	}
 	b.WriteString("```\n\nFields: `" + strings.Join(ipJSONFields, "`, `") + "`. A field is absent when unknown. An address that cannot be looked up gives `{\"ip\" or \"input\", \"error\"}` instead.\n\n")
+	b.WriteString(riskLlms)
 	b.WriteString("## Download\n\n")
 	for _, f := range []struct{ name, what string }{
 		{geoFile, "IP to country, city and coordinates (MMDB)"},
@@ -304,3 +305,14 @@ func (s *server) serveLLMs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	writeBody(w, r, http.StatusOK, "text/plain; charset=utf-8", s.static().llms)
 }
+
+// riskLlms describes the risk keys of /json in llms.txt. The weights, the further-reason
+// 5 and the level limits 40 and 70 are copies of mmdbbuilder/risk.go (kept equal by
+// TestLlmsRiskNumbers, which reads that file).
+const riskLlms = "## Risk keys\n\n" +
+	"- `connection`: the kind of line the address is on: `residential`, `mobile`, `business` or `education` (per /24, from customer reverse-DNS names), else the network's category (`isp`, `business`, `education`, `government`, `hosting`); the hosting flag always gives `hosting`. Information only, not in the score.\n" +
+	"- `hosting`: a hosting or cloud network. `tor`: a running Tor relay, seen within a day of the newest relay list. `tor_exit`: a Tor exit. `relay`: Apple iCloud Private Relay egress. `botnet`: a botnet command-and-control server seen in the last 30 days (abuse.ch ThreatFox). `botnet_family`: its malware family, when known. Each is present only when true.\n" +
+	"- `risk_score`: 0 to 100. 0 means on none of the lists, 100 is the highest risk. It is the weight of the heaviest reason plus 5 for each further reason, at most 100. Weights (a first guess, not measured): botnet 100, Tor exit 70, Tor relay 40, Private Relay 30, hosting 25.\n" +
+	"- `risk_level`: `none` (score 0: nothing known against the address, which does not prove it is safe), `low` (below 40), `medium` (40 to 69), `high` (70 and up).\n" +
+	"- `risk_reasons`: the reasons behind the score, heaviest first.\n" +
+	"- When the risk data is not loaded, the risk keys are absent.\n\n"
