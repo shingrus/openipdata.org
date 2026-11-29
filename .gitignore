@@ -18,6 +18,7 @@
 
 #test data
 *.csv
+!/hatchet/c2feeds/testdata/*.csv
 
 # Website
 /site/openipdata-site
