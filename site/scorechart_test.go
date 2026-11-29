@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"math"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +209,73 @@ func TestScoreChartShortSpanLabels(t *testing.T) {
 	}
 	if strings.Contains(h, `class="chart" role=`) || !strings.Contains(h, `<div class="pw" role="img"`) {
 		t.Error("role=img must be on the plot only, not on the legend and credit line")
+	}
+}
+
+// The hover script and its data block are only on a page that shows the chart,
+// and only that page's policy has its hash.
+func TestChartScriptOnlyWithChart(t *testing.T) {
+	hs := historyServer(t)
+	for _, path := range []string{"/status", "/geolite2-alternative"} {
+		w := get(hs, "GET", path)
+		if !strings.Contains(w.Body.String(), "<script>"+chartJS+"</script>\n</body>") && !strings.Contains(w.Body.String(), "<script>"+chartJS+"</script>\n<script type=\"module\"") {
+			t.Errorf("%s: no chart script", path)
+		}
+		if !strings.Contains(w.Header().Get("Content-Security-Policy"), scriptHash(chartJS)) {
+			t.Errorf("%s: no chart hash in the policy", path)
+		}
+	}
+	plain, _ := asnServer(t)
+	nodata, err := newServer("testdata/lookup-geo.mmdb", "testdata/lookup-asn.mmdb", "X-Real-IP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]*server{"no history": plain, "no ASN data": nodata} {
+		for _, path := range []string{"/", "/download", "/geolite2-alternative", "/status"} {
+			w := get(s, "GET", path)
+			if strings.Contains(w.Body.String(), `.querySelector(".chd")`) || strings.Contains(w.Body.String(), `class="chd"`) || strings.Contains(w.Header().Get("Content-Security-Policy"), scriptHash(chartJS)) {
+				t.Errorf("%s %s: chart script without a chart", name, path)
+			}
+		}
+	}
+	// The history server's other pages are unchanged.
+	for _, path := range []string{"/", "/download"} {
+		w := get(hs, "GET", path)
+		if strings.Contains(w.Body.String(), `.querySelector(".chd")`) || strings.Contains(w.Header().Get("Content-Security-Policy"), scriptHash(chartJS)) {
+			t.Errorf("%s: chart script on another page", path)
+		}
+	}
+}
+
+// The data block is valid JSON with one entry per point: x in plot units, the
+// label, then the shown series in legend order.
+func TestChartDataBlock(t *testing.T) {
+	pts := []scorePoint{
+		pt("2026-11-10", map[int]float64{2: 60, 1: 90}),
+		pt("2026-11-12", map[int]float64{2: 61.26}),
+		pt("2026-11-20", map[int]float64{2: 64, 1: 95}),
+	}
+	h := string(drawScoreChart(pts))
+	m := regexp.MustCompile(`<script type="application/json" class="chd">(.*?)</script>`).FindStringSubmatch(h)
+	if m == nil {
+		t.Fatal("no data block")
+	}
+	var got [][]any
+	if err := json.Unmarshal([]byte(m[1]), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d points", len(got))
+	}
+	for i, wantX := range []float64{0, 200, 1000} {
+		if got[i][0].(float64) != wantX || len(got[i]) != 4 {
+			t.Errorf("point %d: %v", i, got[i])
+		}
+	}
+	if got[1][1] != "12 Nov 00:00 UTC" || got[1][2] != nil || got[1][3].(float64) != 61.3 {
+		t.Errorf("point 1: %v", got[1])
+	}
+	if strings.Count(h, `class="chd"`) != 1 || strings.Contains(m[1], "<") {
+		t.Error("data block")
 	}
 }

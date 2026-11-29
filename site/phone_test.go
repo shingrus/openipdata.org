@@ -79,7 +79,7 @@ func TestScriptTextProcessing(t *testing.T) {
 	if got := scriptText("x.js", "// first\n// second\nvar a = 1; // kept? no: only whole lines go\n\n  // note\n  if (a) {\n    a = \"//x\";\n  }\n"); got != "var a = 1; // kept? no: only whole lines go\nif (a) {\na = \"//x\";\n}" {
 		t.Errorf("scriptText = %q", got)
 	}
-	for name, js := range map[string]string{"head": headJS, "theme": themeJS, "fill": fillJS, "resolver": resolverJS, "panel": panelJS, "share": shareJS} {
+	for name, js := range map[string]string{"head": headJS, "theme": themeJS, "fill": fillJS, "resolver": resolverJS, "panel": panelJS, "share": shareJS, "chart": chartJS} {
 		if regexp.MustCompile(`(?m)^\s`).MatchString(js) || regexp.MustCompile(`(?m)^//`).MatchString(js) || strings.HasPrefix(js, "\n") || strings.HasSuffix(js, "\n") || strings.Contains(js, "\n\n") {
 			t.Errorf("%s.js: a comment line, white space or an empty line is left", name)
 		}

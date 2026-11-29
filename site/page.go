@@ -152,7 +152,19 @@ var panelSrc string
 //go:embed static/share.js
 var shareSrc string
 
+//go:embed static/chart.js
+var chartSrcJS string
+
 var headJS, themeJS, fillJS, resolverJS, panelJS, shareJS = scriptText("head.js", headSrc), scriptText("theme.js", themeSrc), scriptText("fill.js", fillSrc), scriptText("resolver.js", resolverSrc), scriptText("panel.js", panelSrc), scriptText("share.js", shareSrc)
+
+// chartJS is the hover cursor of the score history chart (static/chart.js); a
+// page puts it in only when it shows the chart, and withChartCSP adds its hash.
+var chartJS = scriptText("chart.js", chartSrcJS)
+
+// withChartCSP adds the hash of chart.js to the script-src of a policy.
+func withChartCSP(csp string) string {
+	return strings.Replace(csp, "script-src ", "script-src "+scriptHash(chartJS)+" ", 1)
+}
 
 // scriptText returns the text that goes between <script> and </script>: the file
 // without its first comment line, without every line that is only a // comment,
@@ -201,6 +213,7 @@ type pageBase struct {
 	PnlJS           template.JS
 	Share           bool // the page has the Share button for shareJS (after panelJS)
 	ShareJS         template.JS
+	ChartJS         template.JS // hover cursor of the score history chart; empty = no script
 	CSS             template.CSS
 	Title           string      // the page title
 	Desc            string      // meta description; empty = no tag

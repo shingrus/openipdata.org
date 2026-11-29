@@ -137,9 +137,10 @@ type cmpCache struct {
 	pg  *cachedPage
 }
 
-// comparePage returns the rendered page for the scores now loaded, and whether
-// the stamp was there (else the page has dashes and keeps the short cache).
-func (s *server) comparePage() (*cachedPage, bool, error) {
+// comparePage returns the rendered page for the scores now loaded, whether the
+// page is complete (else it has dashes and keeps the short cache) and whether it
+// has the chart script (its CSP then needs the hash).
+func (s *server) comparePage() (*cachedPage, bool, bool, error) {
 	sc := *s.scores.Load()
 	v := &cmpView{pageBase: pageBase{HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: compareCSS,
 		Title: compareTitle, Desc: compareDesc, Canon: s.canon(comparePath), Pnl: true, PnlJS: template.JS(panelJS)},
@@ -173,6 +174,7 @@ func (s *server) comparePage() (*cachedPage, bool, error) {
 		if d.chart != "" {
 			v.Chart = d.chart
 			v.CSS += template.CSS(chartCSS)
+			v.ChartJS = template.JS(chartJS)
 		}
 	}
 	h := sha256.Sum256([]byte(v.Chart))
@@ -193,22 +195,26 @@ func (s *server) comparePage() (*cachedPage, bool, error) {
 	defer c.mu.Unlock()
 	complete := asnLoaded && !sc.Built.IsZero() && have.Text != dash
 	if c.pg != nil && c.key == k.String() {
-		return c.pg, complete, nil
+		return c.pg, complete, v.ChartJS != "", nil
 	}
 	body, err := render(s.tmpl, "compare.html", v)
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	c.key, c.pg = k.String(), newPage(body)
-	return c.pg, complete, nil
+	return c.pg, complete, v.ChartJS != "", nil
 }
 
 func (s *server) serveCompare(w http.ResponseWriter, r *http.Request) {
-	pg, complete, err := s.comparePage()
+	pg, complete, chart, err := s.comparePage()
 	if err != nil {
 		plain(w, http.StatusInternalServerError, "error\n")
 		return
 	}
-	pageHeaders(w.Header(), s.pageCSP(false, false, true, false))
+	csp := s.pageCSP(false, false, true, false)
+	if chart {
+		csp = withChartCSP(csp)
+	}
+	pageHeaders(w.Header(), csp)
 	servePage(w, r, pg, "text/html; charset=utf-8", pageCache(complete))
 }

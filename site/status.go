@@ -146,13 +146,17 @@ func (s *server) statusFacts() []fact {
 }
 
 func (s *server) serveStatus(w http.ResponseWriter, r *http.Request) {
-	pageHeaders(w.Header(), s.csp)
 	w.Header().Set("Cache-Control", "no-store")
 	v := &asnView{pageBase: s.asnBase("Status · openipdata.org", true), Facts: s.statusFacts()}
 	body, err := s.renderASN(v) // rendered here, nothing is written under a lock
 	if err != nil {
 		plain(w, http.StatusInternalServerError, "error\n")
 		return
+	}
+	if v.ChartJS != "" {
+		pageHeaders(w.Header(), withChartCSP(s.csp))
+	} else {
+		pageHeaders(w.Header(), s.csp)
 	}
 	writeBody(w, r, http.StatusOK, "text/html; charset=utf-8", body)
 }

@@ -139,6 +139,7 @@ func (s *server) renderASN(v *asnView) ([]byte, error) {
 		for _, f := range v.Facts {
 			if f.Chart != "" {
 				v.CSS += template.CSS(chartCSS) // the score history chart
+				v.ChartJS = template.JS(chartJS)
 				break
 			}
 		}

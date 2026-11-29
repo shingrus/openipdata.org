@@ -2,13 +2,16 @@ package main
 
 // The geo score history on /status: the worker writes one row per published
 // geo build into the table geo_scores of the ASN SQLite file; it is read while
-// the data loads and drawn once per load as one inline SVG (no script, no
-// request). A file without the table has no history.
+// the data loads and drawn once per load as one inline SVG plus a JSON data
+// block for static/chart.js (the hover cursor, only on pages with the chart;
+// the chart itself needs no script and makes no request). A file without the
+// table has no history.
 
 import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"html/template"
 	"math"
 	"sort"
@@ -237,6 +240,23 @@ func drawScoreChart(pts []scorePoint) template.HTML {
 		b.WriteString(`<li><i class="` + sw + `"></i>` + template.HTMLEscapeString(scoreSeries[i].name) + " " + val + "</li>")
 	}
 	b.WriteString(`</ul>`)
+	// Data block of chart.js: per build its x in plot units, its label and the
+	// shown series in legend order (null = unknown). json.Marshal escapes < > &.
+	pd := make([][]any, len(pts))
+	for k, p := range pts {
+		row := []any{math.Round(x(p.t)*10) / 10, p.t.Format("2 Jan 15:04") + " UTC"}
+		for _, i := range shown {
+			if math.IsNaN(p.v[i]) {
+				row = append(row, nil)
+			} else {
+				row = append(row, math.Round(p.v[i]*10)/10)
+			}
+		}
+		pd[k] = row
+	}
+	if js, err := json.Marshal(pd); err == nil {
+		b.WriteString(`<script type="application/json" class="chd">` + string(js) + `</script>`)
+	}
 	if vendors {
 		b.WriteString(`<p class="note">MaxMind and DB-IP measured on the same RIPE Atlas probes. IP Geolocation by <a href="` + dbipURL + `">DB-IP</a> · includes GeoLite data created by MaxMind.</p>`)
 	}
