@@ -1,0 +1,113 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// connServer is the risk fixture with an ASN file in which AS64500 (the network
+// of 203.0.113.0/24 and 2001:db8::/32) has the given category.
+func connServer(t *testing.T, category string) *server {
+	t.Helper()
+	s := netServer(t, []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", slug: "example-net", cc: "PT", v4: 512,
+		country: "Portugal", category: category, v4Prefixes: []string{"203.0.113.0/24"}}})
+	s.useRisk("testdata/lookup-risk.mmdb")
+	return s
+}
+
+func TestConnectionJSON(t *testing.T) {
+	for _, c := range []struct{ cat, want string }{
+		{"isp", "isp"}, {"business", "business"}, {"education_research", "education"}, {"government_admin", "government"},
+		{"hosting", "hosting"}, {"cable_dsl_isp", ""}, {"", ""},
+	} {
+		s := connServer(t, c.cat)
+		// 203.0.113.11 is hosting in the risk file, .9 a Tor exit.
+		for _, ip := range []string{"203.0.113.11", "203.0.113.9"} {
+			b := get(s, "GET", "/json/"+ip).Body.String()
+			keys := jsonKeys(t, b)
+			i := -1
+			for j, k := range keys {
+				if k == "prefix" {
+					i = j
+				}
+			}
+			if i < 0 {
+				t.Fatalf("%s: no prefix key: %s", ip, b)
+			}
+			if c.want == "" {
+				if strings.Contains(b, `"connection"`) {
+					t.Errorf("%s %q: connection present: %s", ip, c.cat, b)
+				}
+				continue
+			}
+			if keys[i+1] != "connection" || keys[i+2] != "hosting" {
+				t.Errorf("%s %q: keys after prefix %v", ip, c.cat, keys[i+1:])
+			}
+			if !strings.Contains(b, `"prefix":"203.0.113.0/24","connection":"`+c.want+`","hosting":true`) {
+				t.Errorf("%s %q: %s", ip, c.cat, b)
+			}
+		}
+		// the risk keys do not depend on it
+		b := get(s, "GET", "/json/203.0.113.9").Body.String()
+		if !strings.Contains(b, `"risk_score":75,"risk_level":"high","risk_reasons":["tor","hosting"]`) {
+			t.Errorf("%q: risk keys changed: %s", c.cat, b)
+		}
+	}
+	// An address on no list: connection, then the zero score.
+	s := connServer(t, "isp")
+	b := get(s, "GET", "/json/2001:db8::5").Body.String()
+	if !strings.Contains(b, `"connection":"isp","risk_score":0,"risk_level":"none"`) {
+		t.Errorf("no record: %s", b)
+	}
+	// Without the risk file the key is still there.
+	nr := netServer(t, []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", cc: "PT", v4: 5, category: "business"}})
+	if b := get(nr, "GET", "/json/203.0.113.9").Body.String(); !strings.Contains(b, `"connection":"business"`) || strings.Contains(b, "risk") {
+		t.Errorf("no risk file: %s", b)
+	}
+	// Without ASN data there is none.
+	if b := get(riskServer(t), "GET", "/json/203.0.113.9").Body.String(); strings.Contains(b, "connection") {
+		t.Errorf("no ASN data: %s", b)
+	}
+	// A list uses the same lookup.
+	if b := get(s, "GET", "/json/203.0.113.9,2001:db8::5").Body.String(); strings.Count(b, `"connection":"isp"`) != 2 {
+		t.Errorf("list: %s", b)
+	}
+}
+
+func TestConnectionRow(t *testing.T) {
+	row := func(label string) string {
+		return `<div><dt>Connection</dt><dd>` + label + ` <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg></dd></div>`
+	}
+	for _, c := range []struct{ cat, label string }{
+		{"isp", "ISP network"}, {"business", "Business network"}, {"education_research", "Education network"},
+		{"government_admin", "Government network"}, {"hosting", ""}, {"other", ""}, {"", ""},
+	} {
+		s := connServer(t, c.cat)
+		for name, b := range map[string]string{
+			"lookup":  get(s, "GET", "/?2001:db8::5").Body.String(), // on no list
+			"hosted":  get(s, "GET", "/?203.0.113.11").Body.String(),
+			"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "2001:db8::5").Body.String(),
+		} {
+			r := b[strings.Index(b, "<h2>Risk</h2>"):]
+			r = r[:strings.Index(r, "</section>")]
+			if c.label == "" {
+				if strings.Contains(r, "Connection") {
+					t.Errorf("%s %q: row present", name, c.cat)
+				}
+				continue
+			}
+			if !strings.Contains(r, "<dl>\n"+row(c.label)+"\n") {
+				t.Errorf("%s %q: no first row in\n%s", name, c.cat, r)
+			}
+			if name == "hosted" && !strings.Contains(r, "<dt>Hosting</dt>") {
+				t.Errorf("hosted row missing")
+			}
+			if name != "hosted" && (strings.Count(r, "<dt>") != 1 || !strings.Contains(r, `<span class="lab">No risk found</span>`)) {
+				t.Errorf("%s %q: on no list: %s", name, c.cat, r)
+			}
+			if !strings.Contains(b, `<symbol id="i-ck"`) || !strings.Contains(b, `<use href="#i-ck"/>`) {
+				t.Errorf("%s: no i-ck symbol", name)
+			}
+		}
+	}
+}

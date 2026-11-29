@@ -43,6 +43,29 @@ type network struct {
 	slug     string // valid (see validSlug) or empty
 	cc       string // two upper-case letters or empty
 	hasPfxes bool   // the JSON was readable and had the prefix lists
+	conn     uint8  // connection type from $.metadata.category (connNames index), 0 = unknown
+}
+
+// connNames are the connection types a network category maps to, by index of
+// network.conn (0 = unknown, never shown). Information only: the risk score
+// never reads it.
+var connNames = [...]string{"", "isp", "business", "education", "government", "hosting"}
+
+// connOfCategory maps `$.metadata.category` to a connNames index.
+func connOfCategory(c string) uint8 {
+	switch strings.TrimSpace(c) {
+	case "isp":
+		return 1
+	case "business":
+		return 2
+	case "education_research":
+		return 3
+	case "government_admin":
+		return 4
+	case "hosting":
+		return 5
+	}
+	return 0
 }
 
 type orgRow struct {
@@ -145,7 +168,8 @@ func (d *asnData) countryName(cc string) string {
 const loadSQL = `SELECT asn, handle, organization, organization_slug, country, ipv4_amount, ipv6_amount,
  CASE WHEN json_valid(json) THEN json_array_length(json, '$.prefixes.ipv4') END,
  CASE WHEN json_valid(json) THEN json_array_length(json, '$.prefixes.ipv6') END,
- CASE WHEN json_valid(json) THEN json_extract(json, '$.metadata.country') END
+ CASE WHEN json_valid(json) THEN json_extract(json, '$.metadata.country') END,
+ CASE WHEN json_valid(json) THEN json_extract(json, '$.metadata.category') END
  FROM asn ORDER BY asn`
 
 // loadASN reads the table into memory.
@@ -159,13 +183,13 @@ func loadASN(ctx context.Context, db *sql.DB) (*asnData, error) {
 	d := &asnData{country: map[string]string{}}
 	for rows.Next() {
 		var (
-			asn                        int64
-			handle, org, slug, cc, cnm sql.NullString
-			v4                         sql.NullInt64
-			v6                         sql.NullFloat64
-			n4, n6                     sql.NullInt64
+			asn                             int64
+			handle, org, slug, cc, cnm, cat sql.NullString
+			v4                              sql.NullInt64
+			v6                              sql.NullFloat64
+			n4, n6                          sql.NullInt64
 		)
-		if err := rows.Scan(&asn, &handle, &org, &slug, &cc, &v4, &v6, &n4, &n6, &cnm); err != nil {
+		if err := rows.Scan(&asn, &handle, &org, &slug, &cc, &v4, &v6, &n4, &n6, &cnm, &cat); err != nil {
 			return nil, err
 		}
 		if asn < 1 || asn > maxASN {
@@ -177,6 +201,7 @@ func loadASN(ctx context.Context, db *sql.DB) (*asnData, error) {
 			org:    strings.TrimSpace(org.String),
 			v4:     max(v4.Int64, 0),
 			v6:     max(v6.Float64, 0),
+			conn:   connOfCategory(cat.String),
 		}
 		if validSlug(slug.String) {
 			n.slug = slug.String

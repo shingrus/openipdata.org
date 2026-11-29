@@ -23,6 +23,7 @@ type netSnap struct {
 	Domain   string `json:"domain,omitempty"` // the network's domain (asn_domain), shown as the Domain row
 	Org      string `json:"org,omitempty"`    // the organisation (or name) text of the ip2asn MMDB
 	Name     string `json:"name,omitempty"`   // the organization as the ASN data has it: the Organization row
+	Conn     string `json:"-"`                // connection type (isp, business, ...) from the ASN data; never stored
 	InData   bool   `json:"-"`                // the network is in the loaded ASN data (not stored)
 }
 
@@ -49,7 +50,7 @@ func (s *server) networkInfo(n asnRecord) netSnap {
 	if d := s.asnf.data(); d != nil {
 		if nw, found := d.find(num); found {
 			ns.Handle, ns.Slug, ns.Name = clip(nw.handle, 120), nw.slug, clip(nw.org, 200)
-			ns.InData = true
+			ns.InData, ns.Conn = true, connNames[nw.conn]
 		}
 	}
 	return ns

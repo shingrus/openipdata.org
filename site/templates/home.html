@@ -15,8 +15,9 @@
 <span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span>
 <div><span class="num">{{.Score}}<i>/100</i></span><span class="lab">{{.Line}}</span></div>
 </div>
-{{if .Rows}}<dl>
-{{range .Rows}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>
+{{if or .Conn .Rows}}<dl>
+{{if .Conn}}<div><dt>Connection</dt><dd>{{.Conn}} <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg></dd></div>
+{{end}}{{range .Rows}}<div><dt>{{.K}}</dt><dd>{{.V}}</dd></div>
 {{end}}</dl>
 {{end}}</section>
 {{end}}{{with .API}}<section class="panel">

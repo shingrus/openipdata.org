@@ -10,6 +10,10 @@ import (
 	"strconv"
 )
 
+// connLabel is the Connection row of the Risk panel, for the types that are a
+// positive signal (hosting is already the Hosting row).
+var connLabel = map[string]string{"isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network"}
+
 // riskRecord is a record of the ip2risk MMDB. A key is present only when true
 // or known.
 type riskRecord struct {
@@ -77,12 +81,13 @@ type riskPanel struct {
 	Lit   int
 	Score string
 	Line  string
+	Conn  string // positive first row (ISP network, ...); empty = none
 	Rows  []kv
 }
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
 // is not loaded or the lookup gave nothing usable.
-func (s *server) riskPanelFor(a netip.Addr) *riskPanel {
+func (s *server) riskPanelFor(a netip.Addr, conn string) *riskPanel {
 	if !s.public(a) {
 		return nil
 	}
@@ -102,6 +107,8 @@ func (s *server) riskPanelFor(a netip.Addr) *riskPanel {
 			p.Class, p.Lit, p.Line = "l", 2, "Low risk"
 		}
 	}
+	// Information only: the score never reads it. Hosting has no positive row.
+	p.Conn = connLabel[conn]
 	// Only the flags that are set are rows; an address on no list has none.
 	switch {
 	case rec.TorExit:

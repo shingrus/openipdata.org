@@ -35,6 +35,7 @@ type ipJSON struct {
 	ASName        string   `json:"as_name,omitempty"`
 	Org           string   `json:"org,omitempty"`
 	Prefix        string   `json:"prefix,omitempty"`
+	Connection    string   `json:"connection,omitempty"` // isp, business, education, government or hosting (network category; information only, never in the score)
 	// The risk file (ip2risk.mmdb); each key only when true or known. With the file
 	// loaded, an address with no record has risk_score 0 and risk_level "none";
 	// without the file there is no risk key at all.
@@ -67,7 +68,7 @@ func jsonNames(v any) []string {
 func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	g, n, info := s.addrData(a)
 	out := ipJSON{IP: a.String(), ContinentCode: g.Continent.Code, ContinentName: g.Continent.Names.EN, TimeZone: g.Location.TimeZone, CountryCode: g.CountryCode, CountryName: g.CountryName, CityName: g.CityName,
-		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix}
+		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix, Connection: info.Conn}
 	r, st := s.riskCheck(a)
 	if st == riskFound {
 		out.Hosting, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Tor, r.TorExit, r.Relay, r.Botnet
