@@ -13,7 +13,9 @@ import (
 	"net/netip"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/maxmind/mmdbwriter/inserter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
@@ -29,9 +31,10 @@ const (
 	flagRelay
 	flagBotnet
 	flagUnannounced
+	flagAbuse
 )
 
-// Reason weights. The values are a first guess, not measured. vpn, proxy and abuse are
+// Reason weights. The values are a first guess, not measured. vpn and proxy are
 // reserved for later input kinds: nothing sets them yet.
 const (
 	weightUnannounced = 20 // no network announces the address in BGP
@@ -41,7 +44,7 @@ const (
 	weightTorExit     = 70
 	weightVPN         = 50 // reserved
 	weightProxy       = 75 // reserved
-	weightAbuse       = 80 // reserved
+	weightAbuse       = 80
 	weightBotnet      = 100
 	furtherReason     = 5 // added for each reason after the heaviest
 	riskScoreLimit    = 100
@@ -71,6 +74,9 @@ func riskReasons(f riskFlags) []riskReason {
 			w = weightTorExit
 		}
 		out = append(out, riskReason{"tor", w})
+	}
+	if f&flagAbuse != 0 {
+		out = append(out, riskReason{"abuse", weightAbuse})
 	}
 	if f&flagBotnet != 0 {
 		out = append(out, riskReason{"botnet", weightBotnet})
@@ -149,6 +155,15 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 			m["botnet_family"] = mmdbtype.String(family)
 		}
 	}
+	if f&flagAbuse != 0 {
+		m["abuse"] = mmdbtype.Bool(true)
+		if x.abuseHits > 0 {
+			m["abuse_hits"] = mmdbtype.Uint32(x.abuseHits)
+		}
+		if x.abuseLast != "" {
+			m["abuse_last_seen"] = mmdbtype.String(x.abuseLast)
+		}
+	}
 	m["risk_score"] = mmdbtype.Uint16(score)
 	m["risk_level"] = mmdbtype.String(level)
 	list := make(mmdbtype.Slice, len(reasons))
@@ -162,6 +177,8 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 // riskExtra is what a record holds besides its flags.
 type riskExtra struct {
 	family, connection, provider, region string
+	abuseHits                            uint32 // with flagAbuse
+	abuseLast                            string // YYYY-MM-DD, with flagAbuse
 }
 
 // cloudProviderOrder is the fixed list of cloud provider ids; the earlier one wins when two
@@ -184,7 +201,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
@@ -193,7 +210,12 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	conn, _ := m["connection"].(mmdbtype.String)
 	prov, _ := m["cloud_provider"].(mmdbtype.String)
 	region, _ := m["cloud_region"].(mmdbtype.String)
-	return f, riskExtra{string(family), string(conn), string(prov), string(region)}
+	var hits uint32
+	if v, ok := m["abuse_hits"].(mmdbtype.Uint32); ok {
+		hits = uint32(v)
+	}
+	last, _ := m["abuse_last_seen"].(mmdbtype.String)
+	return f, riskExtra{family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
 }
 
 // riskRow is one valid input row.
@@ -204,7 +226,7 @@ type riskRow struct {
 }
 
 type riskStats struct {
-	rows, hosting, tor, exits, relay, botnet, connection, cloud, unannounced, skipped int
+	rows, hosting, tor, exits, relay, botnet, abuse, connection, cloud, unannounced, skipped int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -321,10 +343,31 @@ func botnetFamily(v string) string {
 	return v
 }
 
+// parseAbuse reads an abuse value "<hits> <YYYY-MM-DD>": hits 1 to 4e9, a valid date.
+func parseAbuse(v string) (hits uint32, last string, ok bool) {
+	f := strings.Fields(v)
+	if len(f) != 2 {
+		return 0, "", false
+	}
+	n, err := strconv.ParseUint(f[0], 10, 32)
+	if err != nil || n < 1 || n > 4_000_000_000 {
+		return 0, "", false
+	}
+	d, err := time.Parse("2006-01-02", f[1])
+	if err != nil || d.Format("2006-01-02") != f[1] {
+		return 0, "", false
+	}
+	return uint32(n), f[1], true
+}
+
+func formatAbuse(hits uint32, last string) string {
+	return strconv.FormatUint(uint64(hits), 10) + " " + last
+}
+
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
-	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
-		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.connection, s.cloud, s.unannounced, s.skipped)
+	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d relay prefixes, %d botnet addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d unannounced seed blocks, %d skipped)",
+		path, s.rows, s.hosting, s.tor, s.exits, s.relay, s.botnet, s.abuse, s.connection, s.cloud, s.unannounced, s.skipped)
 }
 
 // parseRiskRow checks one row; ok is false for a row to skip.
@@ -379,6 +422,15 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 			return riskRow{}, false
 		}
 		value = botnetFamily(value)
+	case "abuse":
+		if (is4 && bits != 32) || (!is4 && bits < 64) {
+			return riskRow{}, false
+		}
+		hits, last, ok := parseAbuse(value)
+		if !ok {
+			return riskRow{}, false
+		}
+		value = formatAbuse(hits, last)
 	default:
 		return riskRow{}, false
 	}
@@ -506,7 +558,7 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "botnet": 5}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "relay": 3, "tor": 4, "botnet": 5, "abuse": 6}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -549,6 +601,9 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		if f&flagBotnet == 0 {
 			x.family = ""
 		}
+		if f&flagAbuse == 0 {
+			x.abuseHits, x.abuseLast = 0, ""
+		}
 		k := recKey{f, x}
 		m, ok := cache[k]
 		if !ok {
@@ -579,6 +634,13 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 			}
 			if add.family != "" && (old.family == "" || add.family < old.family) {
 				x.family = add.family
+			}
+			// the higher abuse hits and the later date win
+			if add.abuseHits > x.abuseHits {
+				x.abuseHits = add.abuseHits
+			}
+			if add.abuseLast > x.abuseLast {
+				x.abuseLast = add.abuseLast
 			}
 			return record(f|addFlags, x), nil
 		}
@@ -634,6 +696,10 @@ func buildRisk(inPath, outPath string) (riskStats, error) {
 		case "botnet":
 			fn = merge(flagBotnet, riskExtra{family: row.value})
 			stats.botnet++
+		case "abuse":
+			hits, last, _ := parseAbuse(row.value)
+			fn = merge(flagAbuse, riskExtra{abuseHits: hits, abuseLast: last})
+			stats.abuse++
 		}
 		if err := writer.InsertFunc(ipNet(row.prefix), fn); err != nil {
 			return stats, fmt.Errorf("insert a %s row: %w", row.kind, err)

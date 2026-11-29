@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // connLabel is the Connection row of the Risk panel, for the types that are a
@@ -29,6 +30,9 @@ type riskRecord struct {
 	TorExit       bool     `maxminddb:"tor_exit"`
 	Relay         bool     `maxminddb:"relay"`
 	Unannounced   bool     `maxminddb:"unannounced"`
+	Abuse         bool     `maxminddb:"abuse"`           // probed the trap paths of our own sites
+	AbuseHits     uint32   `maxminddb:"abuse_hits"`      // hits in the last 30 days
+	AbuseLastSeen string   `maxminddb:"abuse_last_seen"` // YYYY-MM-DD
 	Botnet        bool     `maxminddb:"botnet"`
 	BotnetFamily  string   `maxminddb:"botnet_family"`
 	Score         uint16   `maxminddb:"risk_score"`
@@ -59,6 +63,9 @@ func (r *riskRecord) norm() {
 		r.Connection = ""
 	}
 	r.BotnetFamily = clip(r.BotnetFamily, 48)
+	if _, err := time.Parse("2006-01-02", r.AbuseLastSeen); err != nil {
+		r.AbuseLastSeen = ""
+	}
 	if len(r.Reasons) > 8 {
 		r.Reasons = r.Reasons[:8]
 	}
@@ -78,7 +85,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Unannounced || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -187,6 +194,19 @@ func riskRows(rec riskRecord, host string) []kv {
 	}
 	if rec.Unannounced {
 		rows = append(rows, kv{K: "Unannounced", V: "Yes"})
+	}
+	if rec.Abuse {
+		v := "Probed our traps"
+		if rec.AbuseHits > 0 {
+			v += " \u00b7 " + strconv.FormatUint(uint64(rec.AbuseHits), 10) + " hit"
+			if rec.AbuseHits != 1 {
+				v += "s"
+			}
+		}
+		if t, err := time.Parse("2006-01-02", rec.AbuseLastSeen); err == nil {
+			v += " \u00b7 last " + t.Format("2 Jan 2006")
+		}
+		rows = append(rows, kv{K: "Abuse", V: v})
 	}
 	if rec.Botnet {
 		v := "Yes"

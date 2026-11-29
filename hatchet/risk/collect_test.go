@@ -225,7 +225,7 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet", "connection"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "botnet", "abuse", "connection"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
@@ -294,6 +294,39 @@ func TestCollect(t *testing.T) {
 	p.Now = func() time.Time { return testNow.Add(61 * 24 * time.Hour) }
 	if out, err = p.Collect(ctx); err != nil || out.BotnetAddresses != 0 || !slices.Contains(out.SkippedFlags, "botnet") {
 		t.Fatalf("botnet too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
+
+	// honeypot hits: summed over sources, at least 3 hits or 2 different trap paths in the window
+	if err := schema.EnsureHoneypotHits(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.honeypot_hits VALUES
+		('47.1.1.1', 'a.example', 2, NULL, $1, $1), ('47.1.1.1', 'b.example', 1, NULL, $1, $1),
+		('47.1.1.2', 'a.example', 1, ARRAY['/wp-login.php'], $1, $1), ('47.1.1.2', 'b.example', 1, ARRAY['/.env','/wp-login.php'], $1, $1),
+		('47.1.1.3', 'a.example', 2, ARRAY['/.env'], $1, $1), ('47.1.1.3', 'b.example', 1, ARRAY['/.env'], $1, $1),
+		('47.1.1.4', 'a.example', 2, ARRAY['/x'], $1, $1),
+		('2001:4860:1:2::/64', 'a.example', 2, NULL, $1, $1), ('2001:4860:1:2::/64', 'b.example', 1, NULL, $1, $1),
+		('2001:4860:1:2::5', 'a.example', 1, NULL, $1, $1),
+		('47.1.1.5', 'a.example', 9, NULL, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-abuseWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 4 || out.AbuseNewestAgeHours != 1 || slices.Contains(out.SkippedFlags, "abuse") {
+		t.Fatalf("abuse: %+v %v", out, err)
+	}
+	day := testNow.Add(-time.Hour).UTC().Format("2006-01-02")
+	text = readInput(t, p.inputPath())
+	for _, want := range []string{"\n47.1.1.1/32,abuse,3 " + day + "\n", "\n47.1.1.2/32,abuse,2 " + day + "\n", "\n47.1.1.3/32,abuse,3 " + day + "\n", "\n2001:4860:1:2::/64,abuse,3 " + day + "\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("abuse row %q missing", want)
+		}
+	}
+	if strings.Contains(text, "47.1.1.4/32") || strings.Contains(text, "47.1.1.5/32") {
+		t.Error("an address below the rule or outside the window was written")
+	}
+	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 0 || !slices.Contains(out.SkippedFlags, "abuse") {
+		t.Fatalf("abuse too old: %+v %v", out, err)
 	}
 	p.Now = func() time.Time { return testNow }
 

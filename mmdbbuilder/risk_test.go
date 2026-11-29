@@ -383,8 +383,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, relay: 4, botnet: 5, abuse: 6, connection: 7, cloud: 9, unannounced: 8, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 4 relay prefixes, 5 botnet addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 8 unannounced seed blocks, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -740,5 +740,88 @@ func TestCloudDeterministic(t *testing.T) {
 func TestCloudProviderOrder(t *testing.T) {
 	if strings.Join(cloudProviderOrder, " ") != "aws google azure oracle cloudflare fastly linode digitalocean vultr huawei hostinger" {
 		t.Errorf("order %v", cloudProviderOrder)
+	}
+}
+
+type abuseResult struct {
+	Abuse bool     `maxminddb:"abuse"`
+	Hits  uint32   `maxminddb:"abuse_hits"`
+	Last  string   `maxminddb:"abuse_last_seen"`
+	Score int      `maxminddb:"risk_score"`
+	Level string   `maxminddb:"risk_level"`
+	Why   []string `maxminddb:"risk_reasons"`
+}
+
+func TestRiskAbuse(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,abuse,5 2026-11-20",
+		"8.8.4.5/32,abuse,3 2026-11-21",
+		"8.8.4.5/32,abuse,7 2026-11-19",
+		"2606:4700::1/128,abuse,2 2026-11-22",
+		"8.8.4.6/32,tor,exit",
+		"8.8.4.6/32,abuse,4 2026-11-22",
+		"8.8.4.7/32,abuse,0 2026-11-22",
+		"8.8.4.8/32,abuse,5 2026-13-45",
+		"8.8.4.9/32,abuse,5",
+		"8.8.4.10/32,abuse,x 2026-11-22",
+		"8.8.4.11/32,abuse,4294967295 2026-11-22",
+		"8.8.4.0/24,abuse,5 2026-11-22",
+		"2606:4700:1:2::/64,abuse,4 2026-11-20",
+		"2606:4700:1:2::9/128,abuse,2 2026-11-25",
+		"2606:4700:1:2::/48,abuse,4 2026-11-20",
+		"2606:4700:1::/48,abuse,4 2026-11-20",
+		"fd00:1:2:3::/64,abuse,4 2026-11-20",
+	})
+	if stats.abuse != 7 || stats.skipped != 9 {
+		t.Fatalf("stats %+v", stats)
+	}
+	var rec abuseResult
+	if err := r.Lookup(netip.MustParseAddr("8.8.4.4")).Decode(&rec); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.Abuse || rec.Hits != 5 || rec.Last != "2026-11-20" || rec.Score != 80 || rec.Level != "high" || !reflect.DeepEqual(rec.Why, []string{"abuse"}) {
+		t.Errorf("abuse record: %+v", rec)
+	}
+	// two rows for one address: the higher hits and the later date
+	if raw := lookupRaw(t, r, "8.8.4.5"); raw["abuse_hits"] != uint64(7) && raw["abuse_hits"] != uint32(7) || raw["abuse_last_seen"] != "2026-11-21" {
+		t.Errorf("merged abuse: %v", raw)
+	}
+	// with a Tor exit: 80 + 5
+	var both abuseResult
+	if err := r.Lookup(netip.MustParseAddr("8.8.4.6")).Decode(&both); err != nil {
+		t.Fatal(err)
+	}
+	if both.Score != 85 || !reflect.DeepEqual(both.Why, []string{"abuse", "tor"}) && !reflect.DeepEqual(both.Why, []string{"tor", "abuse"}) {
+		t.Errorf("abuse + tor: %+v", both)
+	}
+	for _, ip := range []string{"8.8.4.7", "8.8.4.8", "8.8.4.9", "8.8.4.10", "8.8.4.12"} {
+		if raw := lookupRaw(t, r, ip); raw["abuse"] != nil {
+			t.Errorf("%s was flagged", ip)
+		}
+	}
+	if raw := lookupRaw(t, r, "8.8.4.11"); raw["abuse_hits"] != nil {
+		t.Error("4294967295 hits is over 4e9 and must be skipped")
+	}
+	// a /64 row and an address row inside it: the higher hits and the later date for the address
+	if raw := lookupRaw(t, r, "2606:4700:1:2::9"); raw["abuse_hits"] != uint64(4) && raw["abuse_hits"] != uint32(4) || raw["abuse_last_seen"] != "2026-11-25" {
+		t.Errorf("v6 merge: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "2606:4700:1:2::8"); raw["abuse_last_seen"] != "2026-11-20" {
+		t.Errorf("v6 /64: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "2606:4700:1:3::1"); raw["abuse"] != nil {
+		t.Errorf("outside the /64: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "2606:4700::1"); raw["abuse"] != true {
+		t.Errorf("ipv6: %v", raw)
+	}
+}
+
+func TestRiskAbuseDeterministic(t *testing.T) {
+	lines := []string{"8.8.4.4/32,abuse,5 2026-11-20", "8.8.4.4/32,abuse,5 2026-11-22", "8.8.4.4/32,tor,"}
+	ra, rb := lookupRaw(t, func() *maxminddb.Reader { r, _ := buildBotnet(t, lines); return r }(), "8.8.4.4"),
+		lookupRaw(t, func() *maxminddb.Reader { r, _ := buildBotnet(t, []string{lines[2], lines[1], lines[0]}); return r }(), "8.8.4.4")
+	if !reflect.DeepEqual(ra, rb) || ra["abuse_last_seen"] != "2026-11-22" {
+		t.Errorf("not deterministic: %v %v", ra, rb)
 	}
 }

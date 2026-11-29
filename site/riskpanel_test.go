@@ -96,8 +96,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,hosting,unannounced,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-12:], ","); got != want {
+	want := "cloud_provider,cloud_region,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,tor,tor_exit,relay,botnet,botnet_family,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-15:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -450,5 +450,35 @@ func TestUnannouncedFromFixture(t *testing.T) {
 		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, "<dt>Unannounced</dt><dd>Yes</dd>") {
 			t.Errorf("%s page lacks the row", ip)
 		}
+	}
+}
+
+func TestAbuseRecord(t *testing.T) {
+	r := riskRecord{Abuse: true, AbuseHits: 12, AbuseLastSeen: "2026-12-05"}
+	r.norm()
+	if !r.flags() {
+		t.Error("abuse is a flag")
+	}
+	rows := riskRows(r, "")
+	if len(rows) != 1 || rows[0].K != "Abuse" || rows[0].V != "Probed our traps \u00b7 12 hits \u00b7 last 5 Dec 2026" {
+		t.Errorf("rows %v", rows)
+	}
+	one := riskRows(riskRecord{Abuse: true, AbuseHits: 1}, "")
+	if one[0].V != "Probed our traps \u00b7 1 hit" {
+		t.Errorf("one hit: %v", one)
+	}
+	bad := riskRecord{Abuse: true, AbuseHits: 3, AbuseLastSeen: "yesterday"}
+	bad.norm()
+	if bad.AbuseLastSeen != "" {
+		t.Error("bad date kept")
+	}
+	// Order: after Unannounced, before Botnet.
+	all := riskRows(riskRecord{Unannounced: true, Abuse: true, Botnet: true}, "")
+	if len(all) != 3 || all[0].K != "Unannounced" || all[1].K != "Abuse" || all[2].K != "Botnet" {
+		t.Errorf("order %v", all)
+	}
+	b, _ := json.Marshal(ipJSON{Unannounced: true, Abuse: true, AbuseHits: 4, AbuseLastSeen: "2026-12-05", Tor: true})
+	if string(b) != `{"ip":"","unannounced":true,"abuse":true,"abuse_hits":4,"abuse_last_seen":"2026-12-05","tor":true}` {
+		t.Errorf("json %s", b)
 	}
 }

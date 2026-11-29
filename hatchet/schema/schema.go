@@ -3,7 +3,7 @@
 // public.geofeed_urls, public.visitor_ips, public.network_traces, public.traced_networks,
 // public.ip_ptr_names, public.rdns_geo_layer, public.tor_relays and public.botnet_c2_servers. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
 // tables it writes (Ensure, EnsureGeoEval for the read-only build-geo-data, EnsureGeofeedURLs
-// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox).
+// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox, or EnsureHoneypotHits for sync-honeypots).
 package schema
 
 import (
@@ -321,6 +321,32 @@ var botnetC2Statements = []string{
 // of its task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
 func EnsureBotnetC2(ctx context.Context, db Execer) error {
 	for _, stmt := range botnetC2Statements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// honeypotStatements create public.honeypot_hits (EnsureHoneypotHits). sync-honeypots is the only
+// writer: per source (a feed's host name) the current window of trap hits, replaced as a whole.
+// build-risk-data reads it.
+var honeypotStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.honeypot_hits (
+		ip inet NOT NULL,
+		source text NOT NULL,
+		hits integer NOT NULL,
+		paths text[],
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL,
+		PRIMARY KEY (ip, source)
+	)`,
+}
+
+// EnsureHoneypotHits creates public.honeypot_hits only. sync-honeypots runs it once, at the start
+// of its task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureHoneypotHits(ctx context.Context, db Execer) error {
+	for _, stmt := range honeypotStatements {
 		if _, err := db.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("ensure schema: %w", err)
 		}

@@ -31,6 +31,8 @@ type CollectOutput struct {
 	BotnetNewestAgeDays int            `json:"botnet_newest_age_days"`
 	RelayPrefixes       int            `json:"relay_prefixes"`
 	BotnetAddresses     int            `json:"botnet_addresses"`
+	AbuseAddresses      int            `json:"abuse_addresses"`
+	AbuseNewestAgeHours int            `json:"abuse_newest_age_hours"`
 	RelayBad            int            `json:"relay_bad"`
 	ConnectionNets      int            `json:"connection_nets"`
 	ConnByWords         int            `json:"connection_by_words"`
@@ -51,8 +53,8 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, relay, tor or botnet
-	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), else empty
+	kind   string // network, connection, cloud, relay, tor, botnet or abuse
+	value  string // hosting (network), the kind (connection), exit (tor), the malware name (botnet), "<hits> <YYYY-MM-DD>" (abuse), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -203,6 +205,50 @@ func readBotnet(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inpu
 	return rows, age, len(rows) > 0, nil
 }
 
+// readAbuse reads the honeypot hits seen within abuseWindow before the newest seen time of the
+// table, sums them per exact prefix (an address, or an IPv6 /64; the builder merges an address inside a /64) over all sources and keeps the addresses with at least
+// abuseMinHits hits or at least abuseMinPaths different trap paths. ok is false when the table is
+// missing or empty or its newest time is older than abuseMaxAge; the caller then skips the flag.
+func readAbuse(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.honeypot_hits", now, abuseMaxAge)
+	if err != nil || !ok {
+		return nil, 0, false, err
+	}
+	age = now.Sub(newest)
+	res, err := conn.Query(ctx, `WITH w AS (
+			SELECT ip, hits, paths, last_seen_at FROM public.honeypot_hits WHERE last_seen_at > $1
+		), h AS (
+			SELECT ip, sum(hits)::bigint AS hits, max(last_seen_at) AS last_seen FROM w GROUP BY ip
+		), p AS (
+			SELECT w.ip, count(DISTINCT t.path) AS n FROM w, unnest(w.paths) AS t(path) GROUP BY w.ip
+		)
+		SELECT text(h.ip), h.hits, h.last_seen FROM h LEFT JOIN p ON p.ip = h.ip
+		WHERE h.hits >= $2 OR COALESCE(p.n, 0) >= $3`,
+		newest.Add(-abuseWindow), abuseMinHits, abuseMinPaths)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer res.Close()
+	for res.Next() {
+		var text string
+		var hits int64
+		var last time.Time
+		if err := res.Scan(&text, &hits, &last); err != nil {
+			return nil, 0, false, err
+		}
+		prefix, perr := netip.ParsePrefix(text)
+		if perr != nil {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: prefix, kind: "abuse",
+			value: fmt.Sprintf("%d %s", min(hits, abuseMaxHits), last.UTC().Format("2006-01-02"))})
+	}
+	if err := res.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	return rows, age, len(rows) > 0, nil
+}
+
 // Collect reads the inputs and writes risk-input.csv.gz. Only the announced prefixes are
 // required: Tor and the relay file only skip their flag when they cannot be used.
 func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
@@ -264,6 +310,19 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: botnet: no command-and-control address seen within 60 days, the flag is skipped")
 	}
 
+	abuse, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read honeypot hits: %w", err)
+	}
+	if ok {
+		rows = append(rows, abuse...)
+		out.AbuseAddresses = len(abuse)
+		out.AbuseNewestAgeHours = int(abuseAge / time.Hour)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "abuse")
+		p.log("collect: abuse: no honeypot hit seen within 7 days (or no table), the flag is skipped")
+	}
+
 	connRes, connBad, ok, err := readConnection(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read customer names: %w", err)
@@ -302,6 +361,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, botnet %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.BotnetAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

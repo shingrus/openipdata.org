@@ -192,3 +192,105 @@ func (c *redisClient) ping() bool {
 	_, err := c.call(redisMaxValue, "HGET", "status:none", "x")
 	return err == nil
 }
+
+// A value of a pipelined answer: a status or integer line, a bulk string or an
+// array of these (SCAN, HGETALL).
+type rvalue struct {
+	kind byte // '+', ':', '$' or '*'
+	text string
+	null bool
+	arr  []rvalue
+}
+
+const (
+	redisMaxArray = 100000 // longest array in an answer
+	redisMaxDepth = 3
+)
+
+// pipeline sends all commands on one connection, then reads one answer for
+// each. The deadline covers the whole exchange. A bulk longer than max, an
+// array longer than redisMaxArray, an error reply and anything unexpected are
+// errors of fixed kinds; nothing of a command or an answer is logged.
+func (c *redisClient) pipeline(dl time.Duration, max int, cmds [][]string) ([]rvalue, error) {
+	end := time.Now().Add(dl)
+	conn, err := (&net.Dialer{Deadline: end}).Dial("tcp", c.addr)
+	if err != nil {
+		c.note(errRedisConnect)
+		return nil, errRedisConnect
+	}
+	defer conn.Close()
+	conn.SetDeadline(end)
+	bw := bufio.NewWriterSize(conn, 64<<10)
+	for _, args := range cmds {
+		fmt.Fprintf(bw, "*%d\r\n", len(args))
+		for _, a := range args {
+			fmt.Fprintf(bw, "$%d\r\n%s\r\n", len(a), a)
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		err = redisErr(err)
+		c.note(err)
+		return nil, err
+	}
+	br := bufio.NewReaderSize(conn, 16<<10)
+	out := make([]rvalue, 0, len(cmds))
+	for range cmds {
+		v, err := readRvalue(br, max, 0)
+		if err != nil {
+			c.note(err)
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	c.note(nil)
+	return out, nil
+}
+
+func readRvalue(br *bufio.Reader, max, depth int) (rvalue, error) {
+	line, err := br.ReadSlice('\n') // a longer line is bufio.ErrBufferFull: unexpected
+	if err != nil {
+		return rvalue{}, redisErr(err)
+	}
+	if len(line) < 4 || line[len(line)-2] != '\r' {
+		return rvalue{}, errRedisReply
+	}
+	body := string(line[1 : len(line)-2])
+	switch line[0] {
+	case '+', ':':
+		return rvalue{kind: line[0], text: body}, nil
+	case '$':
+		n, err := strconv.Atoi(body)
+		if err != nil || n < -1 || n > max {
+			return rvalue{}, errRedisReply
+		}
+		if n == -1 {
+			return rvalue{kind: '$', null: true}, nil
+		}
+		buf := make([]byte, n+2)
+		if _, err := io.ReadFull(br, buf); err != nil {
+			return rvalue{}, redisErr(err)
+		}
+		if buf[n] != '\r' || buf[n+1] != '\n' {
+			return rvalue{}, errRedisReply
+		}
+		return rvalue{kind: '$', text: string(buf[:n])}, nil
+	case '*':
+		n, err := strconv.Atoi(body)
+		if err != nil || n < -1 || n > redisMaxArray || depth >= redisMaxDepth {
+			return rvalue{}, errRedisReply
+		}
+		if n == -1 {
+			return rvalue{kind: '*', null: true}, nil
+		}
+		v := rvalue{kind: '*', arr: make([]rvalue, 0, n)}
+		for i := 0; i < n; i++ {
+			e, err := readRvalue(br, max, depth+1)
+			if err != nil {
+				return rvalue{}, err
+			}
+			v.arr = append(v.arr, e)
+		}
+		return v, nil
+	}
+	return rvalue{}, errRedisReply // error reply or garbage
+}

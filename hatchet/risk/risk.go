@@ -30,9 +30,17 @@ const (
 	torMaxAge           = 7 * 24 * time.Hour
 	botnetMaxAge        = 60 * 24 * time.Hour
 	botnetMinConfidence = 50
-	minPrefixes         = 100000 // fewer valid announced prefixes: not the data
-	keepOutputDir       = 3
-	maxCategories       = 50
+	// honeypot hits (public.honeypot_hits): the window counts back from the newest last_seen_at
+	// like Tor and the botnet list; an address is flagged with at least abuseMinHits hits or at
+	// least abuseMinPaths different trap paths in the window.
+	abuseWindow   = 30 * 24 * time.Hour
+	abuseMaxAge   = 7 * 24 * time.Hour
+	abuseMinHits  = 3
+	abuseMinPaths = 2
+	abuseMaxHits  = 4000000000 // the builder's limit
+	minPrefixes   = 100000     // fewer valid announced prefixes: not the data
+	keepOutputDir = 3
+	maxCategories = 50
 )
 
 // ErrNotData is returned when an input is too small to be the real data. A retry would read the

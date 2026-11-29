@@ -41,16 +41,19 @@ type ipJSON struct {
 	// The risk file (ip2risk.mmdb); each key only when true or known. With the file
 	// loaded, an address with no record has risk_score 0 and risk_level "none";
 	// without the file there is no risk key at all.
-	Hosting      bool     `json:"hosting,omitempty"`
-	Unannounced  bool     `json:"unannounced,omitempty"`
-	Tor          bool     `json:"tor,omitempty"`
-	TorExit      bool     `json:"tor_exit,omitempty"`
-	Relay        bool     `json:"relay,omitempty"`
-	Botnet       bool     `json:"botnet,omitempty"`
-	BotnetFamily string   `json:"botnet_family,omitempty"`
-	RiskScore    *uint16  `json:"risk_score,omitempty"`
-	RiskLevel    string   `json:"risk_level,omitempty"`
-	RiskReasons  []string `json:"risk_reasons,omitempty"`
+	Hosting       bool     `json:"hosting,omitempty"`
+	Unannounced   bool     `json:"unannounced,omitempty"`
+	Abuse         bool     `json:"abuse,omitempty"`
+	AbuseHits     uint32   `json:"abuse_hits,omitempty"`
+	AbuseLastSeen string   `json:"abuse_last_seen,omitempty"`
+	Tor           bool     `json:"tor,omitempty"`
+	TorExit       bool     `json:"tor_exit,omitempty"`
+	Relay         bool     `json:"relay,omitempty"`
+	Botnet        bool     `json:"botnet,omitempty"`
+	BotnetFamily  string   `json:"botnet_family,omitempty"`
+	RiskScore     *uint16  `json:"risk_score,omitempty"`
+	RiskLevel     string   `json:"risk_level,omitempty"`
+	RiskReasons   []string `json:"risk_reasons,omitempty"`
 }
 
 // ipJSONFields are the JSON field names of ipJSON in struct order (for llms.txt),
@@ -79,6 +82,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	}
 	if st == riskFound {
 		out.Hosting, out.Unannounced, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Unannounced, r.Tor, r.TorExit, r.Relay, r.Botnet
+		out.Abuse, out.AbuseHits, out.AbuseLastSeen = r.Abuse, r.AbuseHits, r.AbuseLastSeen
 		out.BotnetFamily, out.RiskScore, out.RiskLevel, out.RiskReasons = r.BotnetFamily, &r.Score, r.Level, r.Reasons
 	} else if st == riskNone && s.public(a) {
 		zero := uint16(0)

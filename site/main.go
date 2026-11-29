@@ -39,6 +39,10 @@
 //	SITE_ORIGIN  origin of the share links, the canonical URLs, robots.txt and the
 //	          sitemaps (default https://openipdata.org; an absolute https URL
 //	          without path).
+//	HONEYPOT_TOKEN  secret of the honeypot trap (16 to 200 printable characters): with
+//	          it set, hits on the trap paths are counted and flushed to Redis every
+//	          minute, and GET /api/honeypot answers a bearer of the token; empty
+//	          (the default) = off, the trap paths and the endpoint are plain 404s.
 //
 // The MMDBs are opened again when their file changes; a missing file only
 // means unknown values on the page. The ASN SQLite file is loaded again when
@@ -112,6 +116,7 @@ type server struct {
 	origins     []string  // origins of V4_URL and V6_URL
 	zone        string    // names of the DNS row are <token>.<zone>; empty = no DNS row
 	redis       *redisClient
+	hp          *honeypot                 // the trap paths; nil = off (HONEYPOT_TOKEN)
 	share       bool                      // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
 	origin      string                    // SITE_ORIGIN: the origin of the share links
 	seo         atomic.Pointer[seoStatic] // robots.txt, llms.txt and the fixed sitemaps for s.origin
@@ -305,6 +310,7 @@ const (
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
+	s.trap(r)
 	h.Set("Strict-Transport-Security", hstsValue)
 	h.Set("Permissions-Policy", permissionsVal)
 	p, post := r.URL.Path, r.Method == http.MethodPost
@@ -377,6 +383,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/robots.txt":
 		s.serveRobots(w, r)
 	case strings.HasPrefix(p, "/sitemap") && s.serveSitemap(w, r):
+	case p == "/api/honeypot" && s.serveHoneypot(w, r):
 	case s.serveASN(w, r):
 	case p == "/healthz":
 		w.Header().Set("Cache-Control", "no-store")
@@ -405,6 +412,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(b)
 	case s.serveMoved(w, r):
 	default:
+		// Never cached: a shared cache must not answer a repeated probe (the trap paths) without us.
+		w.Header().Set("Cache-Control", "no-store")
 		plain(w, http.StatusNotFound, "not found\n")
 	}
 }
@@ -716,9 +725,15 @@ func main() {
 	s.useBeacon(zone, redisAddr)
 	s.useASN(asnSQLite)
 	s.useRisk(riskDB)
+	s.useHoneypot(os.Getenv("HONEYPOT_TOKEN"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.watch(ctx)
+	hctx, hstop := context.WithCancel(context.Background())
+	defer hstop()
+	if s.hp != nil {
+		go s.hp.run(hctx, s.redis) // stopped only after Shutdown, so the last flush has every hit
+	}
 
 	srv := &http.Server{
 		Addr:              listen,
@@ -741,10 +756,14 @@ func main() {
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
+		hstop()
 		close(done)
 	}()
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		fatal("serve", err)
 	}
 	<-done
+	if s.hp != nil {
+		<-s.hp.done // the last flush
+	}
 }

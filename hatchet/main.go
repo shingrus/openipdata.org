@@ -10,6 +10,7 @@
 //	openipdata-worker run-bgp [-skip-upload | -force-upload] [-mrt file] # sync-bgp (-mrt: read a local dump, no download, no upload)
 //	openipdata-worker run-tor                    # sync-tor (Tor relay addresses -> public.tor_relays)
 //	openipdata-worker run-threatfox [-force]     # sync-threatfox (abuse.ch ThreatFox botnet C2 addresses -> public.botnet_c2_servers)
+//	openipdata-worker run-honeypots              # sync-honeypots (honeypot feeds of HONEYPOT_FEEDS -> public.honeypot_hits)
 //	openipdata-worker run-risk [-skip-upload]    # build-risk-data (collect, mmdbbuilder risk, upload to private R2; not published)
 //	openipdata-worker run-mlab [-sites] [-file path] [-skip-upload | -force-upload] # import-mlab (-file: any local CSV instead of the newest in the inbox); -sites: import-mlab-sites instead (layer 35-speedtest-site, from the sites inbox or -file)
 //	openipdata-worker run-hosting-ping [-skip-upload | -force-upload] # sync-hosting-ping (the tasks targets, ping and publish in order; needs GCP_PING_KEY)
@@ -27,7 +28,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
-// sync-tor writes public.tor_relays; sync-threatfox writes public.botnet_c2_servers; build-risk-data reads public.asn, public.tor_relays and public.botnet_c2_servers and writes files only (the MMDB goes to private R2);
+// sync-tor writes public.tor_relays; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.botnet_c2_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -40,6 +41,7 @@
 // GITHUB_TOKEN (the release uploads; also read by sync-geofeeds, for the GitHub repository search only),
 // GITHUB_REPO (default shingrus/openipdata.org), HC_PING_ASN and
 // ABUSE_CH_KEY (optional secret: the abuse.ch key of sync-threatfox, part of its download URL; absent = the workflow does nothing),
+// HONEYPOT_FEEDS (optional secret: the honeypot feeds of sync-honeypots, comma-separated "URL" or "URL|token"; empty = the workflow does nothing),
 // HC_PING_GEO, HC_PING_BGP and HC_PING_HOSTING (optional), GCP_PING_KEY (a secret: a Google Cloud service-account JSON key,
 // base64; without it sync-hosting-ping does nothing) and GCP_PING_PROJECT (optional, default the project of the key), MAXMIND_LICENSE_KEY (optional secret: the
 // MaxMind GeoLite2 City reference of build-geo-data's evaluate task), OPENIPDATA_DATA_DIR (default /var/lib/openipdata).
@@ -69,6 +71,7 @@ import (
 	"openipdata.org/hatchet/domains"
 	"openipdata.org/hatchet/geo"
 	"openipdata.org/hatchet/geofeeds"
+	"openipdata.org/hatchet/honeypot"
 	"openipdata.org/hatchet/mlab"
 	"openipdata.org/hatchet/pdb"
 	"openipdata.org/hatchet/ping"
@@ -106,6 +109,9 @@ type SyncThreatFoxInput struct {
 	// the stored addresses (a manual run after checking that the drop is real).
 	ForceReplace bool `json:"force_replace"`
 }
+
+// The honeypot workflow takes no input options.
+type SyncHoneypotsInput struct{}
 
 // BuildRiskDataInput is the build-risk-data input; cron runs use the zero value.
 type BuildRiskDataInput struct {
@@ -254,6 +260,8 @@ func main() {
 		err = runTor(ctx, os.Args[2:])
 	case "run-threatfox":
 		err = runThreatFox(ctx, os.Args[2:])
+	case "run-honeypots":
+		err = runHoneypots(ctx, os.Args[2:])
 	case "run-risk":
 		err = runRisk(ctx, os.Args[2:])
 	case "run-mlab":
@@ -269,7 +277,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-threatfox, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -303,6 +311,11 @@ func newBGPPipeline(progress func(string)) *bgp.Pipeline {
 // newTorPipeline reads the environment; progress receives log lines.
 func newTorPipeline(progress func(string)) *tor.Pipeline {
 	return &tor.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newHoneypotPipeline reads the environment; progress receives log lines. The feed list holds URLs and tokens.
+func newHoneypotPipeline(progress func(string)) *honeypot.Pipeline {
+	return &honeypot.Pipeline{PGSQL: pgsql(), Feeds: env("HONEYPOT_FEEDS"), Progress: progress}
 }
 
 // newThreatFoxPipeline reads the environment; progress receives log lines. The key is a secret.
@@ -455,6 +468,7 @@ func serve(ctx context.Context) error {
 			syncBGPWorkflow(client),
 			syncTorWorkflow(client),
 			syncThreatFoxWorkflow(client),
+			syncHoneypotsWorkflow(client),
 			buildRiskDataWorkflow(client),
 			importMLabWorkflow(client),
 			importMLabSitesWorkflow(client),
@@ -803,12 +817,26 @@ func syncThreatFoxWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	return wf
 }
 
+// syncHoneypotsWorkflow keeps the trap hits of the honeypot feeds in public.honeypot_hits for
+// build-risk-data. The feed list (URLs and tokens) is a secret.
+func syncHoneypotsWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-honeypots",
+		hatchet.WithWorkflowDescription("honeypot feeds (HONEYPOT_FEEDS) -> public.honeypot_hits (address, source, hits, trap paths, first/last seen)"),
+		hatchet.WithWorkflowCron("27 * * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("honeypot")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncHoneypotsInput) (honeypot.SyncOutput, error) {
+		return newHoneypotPipeline(taskLog(ctx)).Sync(ctx)
+	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
+	return wf
+}
+
 // buildRiskDataWorkflow collects the risk inputs (announced prefixes with the network category,
 // Tor relays, botnet servers, iCloud Private Relay ranges) into one CSV, builds the risk MMDB with
 // mmdbbuilder risk and uploads it to the private R2 bucket (not published). It reads Postgres only.
 func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("build-risk-data",
-		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + public.botnet_c2_servers + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB -> private R2 (not published)"),
+		hatchet.WithWorkflowDescription("public.asn categories + public.tor_relays + public.botnet_c2_servers + public.honeypot_hits + iCloud Private Relay ranges -> risk-input.csv.gz -> ip2risk MMDB -> private R2 (not published)"),
 		hatchet.WithWorkflowCron("33 * * * *"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("risk")),
 	)
@@ -1414,6 +1442,15 @@ func runTor(ctx context.Context, args []string) error {
 		return fmt.Errorf("run-tor: unexpected argument %q", args[0])
 	}
 	_, err := newTorPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runHoneypots runs the sync-honeypots task once, without Hatchet.
+func runHoneypots(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-honeypots: unexpected argument %q", args[0])
+	}
+	_, err := newHoneypotPipeline(cliLog).Sync(ctx)
 	return err
 }
 
