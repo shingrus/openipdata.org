@@ -259,8 +259,7 @@ func (s *server) serveCLIHome(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // serveOwnJSON answers with the JSON of the visitor's own address (the same
-// clientAddr rules as /ip); used by /json and, for command-line clients, by
-// /ip on the v4 and v6 names.
+// clientAddr rules as /ip).
 func (s *server) serveOwnJSON(w http.ResponseWriter, r *http.Request) {
 	a, ok := clientAddr(r, s.realIP)
 	switch {

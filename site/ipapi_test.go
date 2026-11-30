@@ -243,62 +243,16 @@ func TestCLIHome(t *testing.T) {
 	}
 }
 
-func TestCLIIPHosts(t *testing.T) {
+// The plain address for every client, on openipdata.org and on the v4 and v6 names.
+func TestIPIsPlainForEveryClient(t *testing.T) {
 	s := fillServer(t, u4, u6)
-	const curl, chrome = "curl/8.7.1", "Mozilla/5.0 Chrome/120.0 Safari/537.36"
-	for _, c := range []struct {
-		url, ua string
-		json    bool
-	}{
-		{"http://v4.openipdata.org/ip", curl, true},
-		{"https://V6.OPENIPDATA.ORG:443/ip", curl, true},
-		{"http://v4.openipdata.org/ip", chrome, false},
-		{"http://openipdata.org/ip", curl, false},
-	} {
-		w := fromPeer(s, c.url, "127.0.0.1:1", "X-Real-IP", "203.0.113.9", "User-Agent", c.ua)
-		if w.Header().Get("Vary") != "User-Agent" {
-			t.Errorf("%s: no Vary", c.url)
-		}
-		if c.json {
-			if w.Code != 200 || jsonBody(t, w.Body.String())["ip"] != "203.0.113.9" {
-				t.Errorf("%s: %d %q", c.url, w.Code, w.Body)
+	for _, u := range []string{"http://openipdata.org/ip", "http://v4.openipdata.org/ip", "https://V6.OPENIPDATA.ORG:443/ip"} {
+		for _, ua := range []string{"curl/8.7.1", "Mozilla/5.0 Chrome/120.0 Safari/537.36"} {
+			w := fromPeer(s, u, "127.0.0.1:1", "X-Real-IP", "203.0.113.9", "User-Agent", ua)
+			if w.Code != 200 || w.Body.String() != "203.0.113.9\n" {
+				t.Errorf("%s %s: %d %q", u, ua, w.Code, w.Body)
 			}
-		} else if w.Body.String() != "203.0.113.9\n" {
-			t.Errorf("%s %s: %q", c.url, c.ua, w.Body)
 		}
-	}
-}
-
-func TestCLIIPHostEdges(t *testing.T) {
-	s := fillServer(t, u4, "http://[::1]/")
-	for _, host := range []string{"[::1]", "[::1]:80"} {
-		w := fromPeer(s, "http://"+host+"/ip", "127.0.0.1:1", "X-Real-IP", "203.0.113.9", "User-Agent", "curl/8")
-		if w.Code != 200 || jsonBody(t, w.Body.String())["ip"] != "203.0.113.9" {
-			t.Errorf("%s: %d %q", host, w.Code, w.Body)
-		}
-	}
-	// A non-public address on the family host: 400 JSON.
-	w := fromPeer(s, "http://v4.openipdata.org/ip", "127.0.0.1:1", "X-Real-IP", "10.0.0.1", "User-Agent", "curl/8")
-	if w.Code != 400 || jsonBody(t, w.Body.String())["error"] != "not a public address" {
-		t.Errorf("private: %d %q", w.Code, w.Body)
-	}
-}
-
-// A command-line client on the family host never adds its address to a report.
-func TestCLIIPHostSkipsReport(t *testing.T) {
-	s, m := shareServer(t)
-	id := share(t, s, "203.0.113.9", "")
-	w := fromPeer(s, "http://v6.openipdata.org/ip?r="+id, "127.0.0.1:1", "X-Real-IP", "2001:db8::9", "User-Agent", "curl/8")
-	if w.Code != 200 || jsonBody(t, w.Body.String())["ip"] != "2001:db8::9" {
-		t.Fatalf("%d %q", w.Code, w.Body)
-	}
-	if m.snapshot(t, id).Other != "" {
-		t.Error("curl added other_ip")
-	}
-	// A browser on the same name does add it.
-	fromPeer(s, "http://v6.openipdata.org/ip?r="+id, "127.0.0.1:1", "X-Real-IP", "2001:db8::9", "User-Agent", "Mozilla/5.0 Chrome/120")
-	if m.snapshot(t, id).Other != "2001:db8::9" {
-		t.Error("browser did not add other_ip")
 	}
 }
 
