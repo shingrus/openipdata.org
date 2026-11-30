@@ -43,7 +43,7 @@ type bgpCut struct {
 }
 
 // popEntry is the population of a GeoNames name; a primary name (name or asciiname) beats an
-// alternate name, and of two primary names the larger population wins.
+// alternate name, and among primary names, and among alternate names, the larger population wins.
 type popEntry struct {
 	pop     int
 	primary bool
@@ -81,7 +81,7 @@ func readPopulations(path string) (map[string]popEntry, error) {
 				continue
 			}
 			k := popKey(cc, n)
-			if _, ok := m[k]; !ok {
+			if e, ok := m[k]; !ok || (!e.primary && pop > e.pop) {
 				m[k] = popEntry{pop, false}
 			}
 		}
@@ -126,8 +126,8 @@ func (c *bgpCut) decide(first uint32, country, city string) int {
 // The ASN prefixes are the file Download saved for this run (asnPrefixesFile). GeoNames is the
 // build's own copy in the eval dir: with a client it is fetched with the usual 7-day gate (the
 // build-mmdb step then finds it fresh), without one (the holdout build) only the saved copy is
-// read. Never an error: a missing input only turns its cut off.
-func (p *Pipeline) loadBGPCut(ctx context.Context, client *http.Client, now time.Time) (*bgpCut, string) {
+// read. logPrefix starts the log lines ("download" or "holdout"). Never an error: a missing input only turns its cut off.
+func (p *Pipeline) loadBGPCut(ctx context.Context, client *http.Client, now time.Time, logPrefix string) (*bgpCut, string) {
 	var pop map[string]popEntry
 	dir := p.evalDir()
 	path := filepath.Join(dir, geonamesEntry)
@@ -135,8 +135,12 @@ func (p *Pipeline) loadBGPCut(ctx context.Context, client *http.Client, now time
 		path = ""
 		if err := os.MkdirAll(dir, 0o750); err == nil {
 			fetchCtx, cancel := context.WithTimeout(ctx, geoNamesWait)
-			path, _ = p.fetchGeoNames(fetchCtx, client, dir, now)
+			var status string
+			path, status = p.fetchGeoNames(fetchCtx, client, dir, now)
 			cancel()
+			if path == "" {
+				p.log("%s: WARNING no GeoNames for the %s layer cut: %s", logPrefix, BGPLayer, status)
+			}
 		}
 	} else if !looksLikeGeoNames(path) {
 		path = ""
@@ -145,7 +149,7 @@ func (p *Pipeline) loadBGPCut(ctx context.Context, client *http.Client, now time
 		if m, err := readPopulations(path); err == nil && len(m) > 0 {
 			pop = m
 		} else {
-			p.log("download: WARNING GeoNames is unreadable; no city cut for the %s layer", BGPLayer)
+			p.log("%s: WARNING GeoNames is unreadable; no city cut for the %s layer", logPrefix, BGPLayer)
 		}
 	}
 	var announced []asnPrefix

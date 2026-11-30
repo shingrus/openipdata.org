@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// This test changes the package-level roleTokens table, so it must not run in parallel.
 func TestFdrIsARoleToken(t *testing.T) {
 	if !roleTokens["fdr"] {
 		t.Fatal("fdr is not a role token")

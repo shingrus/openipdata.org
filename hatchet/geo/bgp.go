@@ -635,7 +635,7 @@ func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, client *http.
 	var cut *bgpCut
 	src.BGPCut = "off: no GeoNames or ASN prefixes"
 	if client != nil {
-		cut, src.BGPCut = p.loadBGPCut(ctx, client, now)
+		cut, src.BGPCut = p.loadBGPCut(ctx, client, now, "download")
 	}
 	var stats bgpStats
 	rows, err := writeLayer(filepath.Join(layers, BGPLayer), func(w *csv.Writer) error {
@@ -673,9 +673,11 @@ func (p *Pipeline) downloadBGP(ctx context.Context, fetch r2Fetch, client *http.
 // of the holdout build (replace[...] = "") and the returned note says so.
 func (p *Pipeline) holdoutBGP(kept, out string, replace map[string]string) (note string, err error) {
 	replace[BGPLayer] = ""
+	cutStatus := ""
 	rows, err := writeLayer(out, func(w *csv.Writer) error {
 		// The same cut from the saved GeoNames copy and ASN prefixes (no fetch).
-		cut, _ := p.loadBGPCut(context.Background(), nil, time.Time{})
+		cut, status := p.loadBGPCut(context.Background(), nil, time.Time{}, "holdout")
+		cutStatus = status
 		_, err := bgpRows(filepath.Join(p.dir(), "downloads", bgp.OutFile), kept, cut, w)
 		return err
 	})
@@ -691,5 +693,5 @@ func (p *Pipeline) holdoutBGP(kept, out string, replace map[string]string) (note
 		return "; " + BGPLayer + " left out: no rows from the kept feeds", nil
 	}
 	replace[BGPLayer] = out
-	return "", nil
+	return "; " + BGPLayer + " cut: " + cutStatus, nil
 }

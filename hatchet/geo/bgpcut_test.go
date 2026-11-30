@@ -1,12 +1,14 @@
 package geo
 
 import (
+	"context"
 	"encoding/csv"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ipv4(s string) uint32 {
@@ -79,6 +81,8 @@ func TestReadPopulations(t *testing.T) {
 		line("3", "Smalltown", "Smalltown", "Big Town,Springfield", "US", "2000"),
 		line("4", "Other", "Other", "Alt Only", "US", "7000"),
 		line("5", "Another", "Another", "Alt Only", "US", "9000"),
+		line("6", "York", "York", "New York", "US", "7864"),
+		line("7", "New York City", "New York City", "New York", "US", "8000000"),
 	}, "\n") + "\n"
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
@@ -88,15 +92,19 @@ func TestReadPopulations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k, want := range map[string]int{
-		"US|springfield": 120000, // a primary beats an alternate; the larger primary wins
-		"US|big town":    50000,  // the first alternate
+		"US|springfield": 120000,  // a primary beats an alternate; the larger primary wins
+		"US|big town":    50000,   // the larger of the two alternates (50000 and 2000)
+		"US|new york":    8000000, // a small place listed first must not win
 		"US|springfeld":  50000,
-		"US|alt only":    7000,
+		"US|alt only":    9000,
 		"US|smalltown":   2000,
 	} {
 		if m[k].pop != want {
 			t.Errorf("%s = %d, want %d", k, m[k].pop, want)
 		}
+	}
+	if m["US|new york city"].pop != 8000000 {
+		t.Error("primary name lost")
 	}
 	if !m["US|springfield"].primary || m["US|big town"].primary {
 		t.Error("primary flags wrong")
@@ -134,5 +142,57 @@ func TestBGPRowsWithCut(t *testing.T) {
 		[]asnPrefix{{1, netip.MustParsePrefix("10.0.0.0/16")}}))
 	if st.Rows == 0 || st.CutSmallCity+st.CutBigASN != 0 || !strings.Contains(out, "10.0.9.0/24") {
 		t.Errorf("kept: rows %d out %q", st.Rows, out)
+	}
+}
+
+func TestLoadBGPCutStates(t *testing.T) {
+	cities := func() string {
+		f := make([]string, 19)
+		f[0], f[1], f[2], f[8], f[14] = "1", "Berlin", "Berlin", "DE", "3500000"
+		return strings.Join(f, "\t") + "\n"
+	}()
+	for _, tc := range []struct {
+		name         string
+		geonames, as bool
+		want         string
+	}{
+		{"both", true, true, "on"},
+		{"no geonames", false, true, "partial: no GeoNames"},
+		{"no asn", true, false, "partial: no ASN prefixes"},
+		{"neither", false, false, "off: no GeoNames or ASN prefixes"},
+	} {
+		p := &Pipeline{DataDir: t.TempDir()}
+		if tc.geonames {
+			if err := os.MkdirAll(p.evalDir(), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(p.evalDir(), geonamesEntry), []byte(cities), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.as {
+			if err := os.MkdirAll(p.dir(), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			rows := []asnPrefix{{1, netip.MustParsePrefix("10.0.0.0/8")}}
+			if err := writeAnnouncedFile(filepath.Join(p.dir(), asnPrefixesFile), rows); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cut, got := p.loadBGPCut(context.Background(), nil, time.Time{}, "holdout")
+		if got != tc.want {
+			t.Errorf("%s: status %q, want %q", tc.name, got, tc.want)
+		}
+		if tc.want == "on" {
+			if d := cut.decide(ipv4("10.1.0.0"), "DE", "Berlin"); d != bgpCutBigASN {
+				t.Errorf("on: big ASN decide = %d", d)
+			}
+			if d := cut.decide(ipv4("99.1.0.0"), "DE", "Berlin"); d != bgpKept {
+				t.Errorf("on: kept decide = %d", d)
+			}
+			if d := cut.decide(ipv4("99.1.0.0"), "DE", "Nowhere"); d != bgpCutSmallCity {
+				t.Errorf("on: small city decide = %d", d)
+			}
+		}
 	}
 }

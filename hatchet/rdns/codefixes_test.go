@@ -2,6 +2,7 @@ package rdns
 
 import "testing"
 
+// withFixes changes the package-level codeFixes table: tests that use it must not run in parallel.
 func withFixes(t *testing.T, m map[string][2]string) {
 	old := codeFixes
 	codeFixes = m
