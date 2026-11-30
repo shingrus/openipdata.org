@@ -8,8 +8,11 @@ document.getElementById("theme").onclick = function () {
   bar(t);
   try { localStorage.theme = t; } catch (e) {}
 };
+// Focus selects the lookup text; the timeout lets the click set its caret first.
+var f = document.querySelector(".lookup input");
+if (f) f.onfocus = function () { setTimeout(function () { f.select(); }); };
 addEventListener("keydown", function (e) {
-  var f = document.querySelector(".lookup input"), t = e.target;
+  var t = e.target;
   if (e.key == "Enter" && (e.ctrlKey || e.metaKey) && t.tagName == "TEXTAREA" && t.form) {
     e.preventDefault();
     if (t.form.requestSubmit) t.form.requestSubmit(); else t.form.submit();
@@ -18,6 +21,5 @@ addEventListener("keydown", function (e) {
   if (e.key == "/" && f && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
     e.preventDefault();
     f.focus();
-    f.select();
   }
 });

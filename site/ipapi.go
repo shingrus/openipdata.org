@@ -237,9 +237,30 @@ func isCLI(r *http.Request) bool {
 	return false
 }
 
+// serveCLIHome answers "/" for a command-line client: the client's own plain
+// address without a query (as /ip), the /json answer for an address, in any
+// spelling and without a redirect. Everything else is not its (false).
+func (s *server) serveCLIHome(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.RawQuery == "" {
+		s.serveIP(w, r)
+		return true
+	}
+	q := parseQuery(r.URL.RawQuery)
+	if !q.addr.IsValid() {
+		return false
+	}
+	// no-store: a cache that ignores Vary must not give this to a browser.
+	if s.public(q.addr) {
+		writeIPJSON(w, r, http.StatusOK, "no-store", s.ipJSONFor(q.addr))
+	} else {
+		writeIPJSON(w, r, http.StatusBadRequest, "no-store", errJSON{IP: q.addr.String(), Error: "not a public address"})
+	}
+	return true
+}
+
 // serveOwnJSON answers with the JSON of the visitor's own address (the same
 // clientAddr rules as /ip); used by /json and, for command-line clients, by
-// "/" and by /ip on the v4 and v6 names.
+// /ip on the v4 and v6 names.
 func (s *server) serveOwnJSON(w http.ResponseWriter, r *http.Request) {
 	a, ok := clientAddr(r, s.realIP)
 	switch {

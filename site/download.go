@@ -244,7 +244,7 @@ func (s *server) llmsText() string {
 	b.WriteString("## Quick start (agents, LLMs)\n\n")
 	b.WriteString("```sh\n")
 	cmds := [][2]string{
-		{"curl -sL " + o, "# your own IP"},
+		{"curl -sL " + o + "/json", "# your own IP"},
 		{"curl -sL " + o + "/json/8.8.8.8", "# any IP"},
 		{"curl -sL " + o + "/json/1.1.1.1,8.8.8.8", "# up to 100, in order"},
 		{"curl -s --data-binary @ips.txt " + o + "/json", "# up to 1000, one per line"},

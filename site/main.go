@@ -342,12 +342,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case p == "/":
-		if r.URL.RawQuery == "" { // the answer depends on the client, a lookup page never does
-			w.Header().Add("Vary", "User-Agent")
-			if isCLI(r) {
-				s.serveOwnJSON(w, r)
-				return
-			}
+		w.Header().Set("Vary", "User-Agent")
+		if isCLI(r) && s.serveCLIHome(w, r) {
+			return
 		}
 		s.serveHome(w, r)
 	case p == "/ip":
@@ -550,7 +547,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 // page's script (a browser) keeps the plain address.
 func (s *server) serveIP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Add("Vary", "User-Agent")
+	h.Set("Vary", "User-Agent")
 	if isCLI(r) && s.onFamilyHost(r) {
 		s.serveOwnJSON(w, r)
 		return

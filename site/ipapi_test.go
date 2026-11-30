@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 )
@@ -181,16 +182,26 @@ func TestIsCLI(t *testing.T) {
 	}
 }
 
+// The plain-HTTP client list of nginx is the list of isCLI.
+func TestNginxClientList(t *testing.T) {
+	b, err := os.ReadFile("../infra/site/nginx/openipdata.org.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{" (" + strings.Join(cliPrefixes, "|") + ")\" 1;", " (" + strings.Join(cliExact, "|") + ")$\" 1;"} {
+		if !strings.Contains(string(b), x) {
+			t.Errorf("the nginx map lacks %s", x)
+		}
+	}
+}
+
 func TestCLIHome(t *testing.T) {
 	s := fixtureServer(t)
 	const curl, chrome = "curl/8.7.1", "Mozilla/5.0 Chrome/120.0 Safari/537.36"
 	w := fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9", "User-Agent", curl)
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Vary") != "User-Agent" ||
-		!strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
-		t.Fatalf("curl /: %d %v", w.Code, w.Header())
-	}
-	if m := jsonBody(t, w.Body.String()); m["ip"] != "203.0.113.9" {
-		t.Errorf("ip = %v", m["ip"])
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") || w.Body.String() != "203.0.113.9\n" {
+		t.Fatalf("curl /: %d %v %q", w.Code, w.Header(), w.Body)
 	}
 	r := httptest.NewRequest("HEAD", "/", nil)
 	r.RemoteAddr = "127.0.0.1:1"
@@ -205,12 +216,29 @@ func TestCLIHome(t *testing.T) {
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Vary") != "User-Agent" {
 		t.Errorf("browser /: %v", w.Header())
 	}
-	w = fromPeer(s, "/?203.0.113.9", "127.0.0.1:1", "X-Real-IP", "203.0.113.9", "User-Agent", curl)
-	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
-		t.Errorf("curl lookup page: %v", w.Header())
+	// An address, in any spelling: the JSON of that address, not of the client.
+	for _, u := range []string{"/?203.0.113.9", "/?q=203.0.113.9", "/?::ffff:203.0.113.9"} {
+		w = fromPeer(s, u, "127.0.0.1:1", "X-Real-IP", "198.51.100.1", "User-Agent", curl)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Vary") != "User-Agent" ||
+			w.Body.String() != get(s, "GET", "/json/203.0.113.9").Body.String() {
+			t.Errorf("curl %s: %d %v %s", u, w.Code, w.Header(), w.Body)
+		}
+	}
+	w = fromPeer(s, "/?10.0.0.1", "127.0.0.1:1", "User-Agent", curl)
+	if w.Code != 400 || jsonBody(t, w.Body.String())["error"] != "not a public address" {
+		t.Errorf("private: %d %s", w.Code, w.Body)
+	}
+	// The browser's lookup page, and a query that is not an address, stay as they were.
+	w = fromPeer(s, "/?203.0.113.9", "127.0.0.1:1", "User-Agent", chrome)
+	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || w.Header().Get("Vary") != "User-Agent" {
+		t.Errorf("browser lookup: %v", w.Header())
+	}
+	w = fromPeer(s, "/?AS15169", "127.0.0.1:1", "User-Agent", curl)
+	if w.Code != 302 || w.Header().Get("Location") != "/as15169" {
+		t.Errorf("curl AS: %d %v", w.Code, w.Header())
 	}
 	w = fromPeer(s, "/", "127.0.0.1:1", "User-Agent", curl)
-	if w.Code != 503 || jsonBody(t, w.Body.String())["error"] == nil {
+	if w.Code != 503 || w.Body.String() != "unknown\n" {
 		t.Errorf("unknown: %d %s", w.Code, w.Body)
 	}
 }
