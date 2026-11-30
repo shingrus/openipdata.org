@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -64,6 +65,7 @@ type riskRecord struct {
 	KnownBot      string   `maxminddb:"known_bot"`      // a slug of botNames
 	KnownBotKind  string   `maxminddb:"known_bot_kind"` // crawler or user
 	hasConn       bool     // set by norm: the record had a connection key, whatever its value
+	clipped       bool     // set by norm: Reasons had more than 8 entries
 }
 
 // norm trims what a page or the API repeats: the strings are short in a good
@@ -103,6 +105,7 @@ func (r *riskRecord) norm() {
 		r.AbuseLastSeen = ""
 	}
 	if len(r.Reasons) > 8 {
+		r.clipped = true
 		r.Reasons = r.Reasons[:8]
 	}
 	for i, v := range r.Reasons {
@@ -183,8 +186,97 @@ type riskPanel struct {
 	Lit   int
 	Score string
 	Line  string
+	Why   []riskWhy // one row per reason, heaviest first; empty without reasons
 	Pairs []riskPair
 }
+
+// riskWhy is one reason row: the points (empty when they cannot be stated for sure),
+// the text and an optional muted detail.
+type riskWhy struct{ Pts, Text, Detail string }
+
+// cappedWeights are the weights (copies of mmdbbuilder/risk.go, pinned by TestLlmsRiskNumbers
+// through the llms.txt text) of the only reasons that can lead a score of 100: a recent
+// abuse and a Tor exit, the weaker forms never get there with 8 reasons.
+var cappedWeights = map[string]int{"botnet": 100, "abuse": 80, "tor": 70}
+
+// riskWhyRows lists the reasons with their points. The points are shown only when they are
+// certain: below 100 the first reason is the score less 5 for each further one (and must be
+// at least 1); at exactly 100 the score may be capped, so only when the first weight plus 5
+// for each further reason reaches 100; never when Reasons was cut to 8.
+func riskWhyRows(rec riskRecord, host string) []riskWhy {
+	n := len(rec.Reasons)
+	if n == 0 {
+		return nil
+	}
+	first := -1
+	if !rec.clipped {
+		if int(rec.Score) < 100 {
+			first = int(rec.Score) - 5*(n-1)
+		} else if w := cappedWeights[rec.Reasons[0]]; w+5*(n-1) >= 100 {
+			first = w
+		}
+		if first < 1 {
+			first = -1
+		}
+	}
+	out := make([]riskWhy, n)
+	for i, name := range rec.Reasons {
+		w := riskWhy{Text: strings.ReplaceAll(name, "_", " ")}
+		switch {
+		case first < 0:
+		case i == 0:
+			w.Pts = strconv.Itoa(first)
+		default:
+			w.Pts = "+5"
+		}
+		switch name {
+		case "abuse":
+			w.Text = "Attacked our trap pages"
+			switch {
+			case rec.AbuseHits == 1:
+				w.Text += " 1 time"
+			case rec.AbuseHits > 1:
+				w.Text += " " + fmtInt(int64(rec.AbuseHits)) + " times"
+			}
+			var d []string
+			if t, err := time.Parse("2006-01-02", rec.AbuseLastSeen); err == nil {
+				d = append(d, "last on "+t.Format("2 Jan"))
+			}
+			if rec.AbuseOld {
+				d = append(d, "over 30 days ago")
+			}
+			w.Detail = strings.Join(d, ", ")
+		case "tor":
+			w.Text = "Tor relay"
+			if rec.TorExit {
+				w.Text = "Tor exit relay"
+			}
+		case "vpn":
+			w.Text, w.Detail = "VPN", vpnNames[rec.VPNProvider]
+		case "hosting":
+			w.Text, w.Detail = "Hosting network", clip(host, 64)
+		case "unannounced":
+			w.Text = "Address space no network announces"
+		case "relay":
+			w.Text = "Apple Private Relay"
+		case "attacker":
+			w.Text = "On attacker blocklists"
+			switch {
+			case rec.AttackerLists == 1:
+				w.Text = "On 1 attacker blocklist"
+			case rec.AttackerLists > 1:
+				w.Text = "On " + strconv.Itoa(int(rec.AttackerLists)) + " attacker blocklists"
+			}
+		case "botnet":
+			w.Text, w.Detail = "Botnet control server", rec.BotnetFamily
+		}
+		out[i] = w
+	}
+	return out
+}
+
+// reasonPair names the pair a reason replaces.
+var reasonPair = map[string]string{"tor": "Tor", "vpn": "VPN", "botnet": "Botnet", "abuse": "Abuse", "hosting": "Hosting", "unannounced": "Unannounced", "relay": "Private Relay", "attacker": "Attacker"}
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
 // is not loaded or the lookup gave nothing usable.
@@ -210,6 +302,23 @@ func (s *server) riskPanelFor(a netip.Addr, conn, host string) *riskPanel {
 	}
 	// Connection and Cloud are information only: the score never reads them.
 	p.Pairs = riskPairs(rec, connLabel[connectionOf(rec, st, conn)], host, s.risk.skipped())
+	if st == riskFound {
+		if p.Why = riskWhyRows(rec, host); len(p.Why) > 0 {
+			// the reasons say what the pairs of their flags would: keep the rest, with no tick
+			drop := map[string]bool{}
+			for _, r := range rec.Reasons {
+				drop[reasonPair[r]] = true
+			}
+			kept := p.Pairs[:0]
+			for _, x := range p.Pairs {
+				if !drop[x.K] {
+					x.Tick = false
+					kept = append(kept, x)
+				}
+			}
+			p.Pairs = kept
+		}
+	}
 	return p
 }
 

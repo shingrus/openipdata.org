@@ -124,37 +124,55 @@ func TestRiskPanel(t *testing.T) {
 		return `<div class="rp">` + r + p("Tor", tor) + p("VPN", vpn) + p("Botnet", bot) + p("Abuse", abuse) + "</div>"
 	}
 	none := []string(nil)
+	li := func(pts, text, detail string) string {
+		if detail != "" {
+			detail = " <small>&middot; " + detail + "</small>"
+		}
+		return `<li><b class="mono">` + strings.ReplaceAll(pts, "+", "&#43;") + `</b><span>` + text + detail + `</span></li>`
+	}
+	only := func(kv ...string) string {
+		var r string
+		for i := 0; i < len(kv); i += 2 {
+			r += "<span>" + kv[i] + ` <b class="mono">` + kv[i+1] + "</b></span>"
+		}
+		return `<div class="rp">` + r + "</div>"
+	}
 	for _, c := range []struct {
 		ip, class string
 		on        int
 		score     string
 		line      string
+		why       string
 		pairs     string
 	}{
-		{"203.0.113.9", "h", 0, `75`, "High risk", pairs([]string{"Hosting", "Example Net"}, "exit relay", "no", "no", "no")},
-		{"203.0.113.10", "h", 0, `100`, "High risk", pairs([]string{"Hosting", "Example Net"}, "no", "no", "Cobalt Strike", "no")},
-		{"203.0.113.12", "m", 1, `45`, "Medium risk", pairs([]string{"Hosting", "Example Net"}, "relay", "no", "no", "no")},
-		{"203.0.113.11", "l", 2, `25`, "Low risk", pairs([]string{"Hosting", "Example Net"}, "no", "no", "no", "no")},
-		{"203.0.113.18", "l", 2, `35`, "Low risk", pairs([]string{"Hosting", "Example Net", "Private Relay", "yes"}, "no", "no", "no", "no")},
-		{"198.51.100.200", "l", 2, `0`, "No risk found", pairs(none, "no", "no", "no", "no")},
-		{"198.51.100.70", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "AWS \u00b7 eu-west-1"}, "no", "no", "no", "no")},
-		{"198.51.100.100", "l", 2, `0`, "No risk found", pairs([]string{"Cloud", "Cloudflare"}, "no", "no", "no", "no")},
-		{"198.51.100.130", "l", 2, `0`, "No risk found", pairs([]string{"Bot", "Googlebot"}, "no", "no", "no", "no")},
-		{"198.51.100.150", "l", 2, `0`, "No risk found", pairs([]string{"Bot", "ChatGPT-User (user fetch)"}, "no", "no", "no", "no")},
-		{"198.51.100.241", "m", 1, `60`, "Medium risk", pairs([]string{"Attacker", "on 5 lists"}, "no", "no", "no", "no")},
-		{"198.51.100.161", "m", 1, `40`, "Medium risk", pairs(none, "no", "Mullvad", "no", "no")},
-		{"198.51.100.180", "m", 1, `40`, "Medium risk", pairs(none, "no", "yes", "no", "no")},
+		{"203.0.113.9", "h", 0, `75`, "High risk", li("70", "Tor exit relay", "") + li("+5", "Hosting network", "Example Net"), only("VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"203.0.113.10", "h", 0, `100`, "High risk", li("100", "Botnet control server", "Cobalt Strike") + li("+5", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Abuse", "no")},
+		{"203.0.113.12", "m", 1, `45`, "Medium risk", li("40", "Tor relay", "") + li("+5", "Hosting network", "Example Net"), only("VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"203.0.113.11", "l", 2, `25`, "Low risk", li("25", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"203.0.113.18", "l", 2, `35`, "Low risk", li("30", "Apple Private Relay", "") + li("+5", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.200", "l", 2, `0`, "No risk found", "", pairs(none, "no", "no", "no", "no")},
+		{"198.51.100.70", "l", 2, `0`, "No risk found", "", pairs([]string{"Cloud", "AWS \u00b7 eu-west-1"}, "no", "no", "no", "no")},
+		{"198.51.100.100", "l", 2, `0`, "No risk found", "", pairs([]string{"Cloud", "Cloudflare"}, "no", "no", "no", "no")},
+		{"198.51.100.130", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "Googlebot"}, "no", "no", "no", "no")},
+		{"198.51.100.150", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "ChatGPT-User (user fetch)"}, "no", "no", "no", "no")},
+		{"198.51.100.241", "m", 1, `60`, "Medium risk", li("60", "On 5 attacker blocklists", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.161", "m", 1, `40`, "Medium risk", li("40", "VPN", "Mullvad"), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.180", "m", 1, `40`, "Medium risk", li("40", "VPN", ""), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 	} {
 		for name, b := range map[string]string{
 			"lookup":  get(s, "GET", "/?"+c.ip).Body.String(),
 			"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", c.ip).Body.String(),
 		} {
+			body := `<span class="sp" aria-hidden="true"></span>
+` + c.pairs
+			if c.why != "" {
+				body = `<ul class="rw">` + c.why + "</ul>\n" + c.pairs
+			}
 			want := `<section class="panel">
 <div class="head"><h2>Risk</h2></div>
 <div class="rk ` + c.class + `">
 <div class="rh">` + lamps(c.on) + `<span class="sc mono">` + c.score + `<i>/100</i></span><span class="lv">` + c.line + `</span></div>
-<span class="sp" aria-hidden="true"></span>
-` + c.pairs + `
+` + body + `
 </div>
 </section>`
 			if !strings.Contains(b, want) {
@@ -472,10 +490,10 @@ func TestUnannouncedFromFixture(t *testing.T) {
 			t.Errorf("%s json: %s", ip, b)
 		}
 		p := s.riskPanelFor(netip.MustParseAddr(ip), "", "")
-		if p == nil || p.Score != "20" || p.Class != "l" || len(p.Pairs) != 5 || p.Pairs[0].K != "Unannounced" || p.Pairs[0].V != "yes" {
+		if p == nil || p.Score != "20" || p.Class != "l" || len(p.Pairs) != 4 || p.Pairs[0].K != "Tor" || len(p.Why) != 1 {
 			t.Errorf("%s panel: %+v", ip, p)
 		}
-		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, `<span>Unannounced <b class="mono">yes</b></span>`) {
+		if b := get(s, "GET", "/?"+ip).Body.String(); !strings.Contains(b, `<span>Address space no network announces</span>`) {
 			t.Errorf("%s page lacks the row", ip)
 		}
 	}
@@ -756,6 +774,53 @@ func TestLlmsBots(t *testing.T) {
 	for _, want := range []string{"`known_bot`, `known_bot_kind`", "A known bot is not a risk", "`risk_score` is 0", "crawler ranges published by their operators (Google: CC BY 4.0)"} {
 		if !strings.Contains(llms, want) {
 			t.Errorf("llms.txt lacks %q", want)
+		}
+	}
+}
+
+func TestRiskWhyRows(t *testing.T) {
+	str := func(r riskRecord) string {
+		var o []string
+		for _, w := range riskWhyRows(r, "Acme") {
+			o = append(o, strings.TrimSpace(w.Pts+"|"+w.Text+"|"+w.Detail))
+		}
+		return strings.Join(o, "; ")
+	}
+	cases := []struct {
+		r    riskRecord
+		want string
+	}{
+		{riskRecord{Score: 85, Abuse: true, AbuseHits: 182848, AbuseLastSeen: "2026-10-15", AbuseOld: true, Hosting: true, Reasons: []string{"abuse", "hosting"}}, "80|Attacked our trap pages 182,848 times|last on 15 Oct, over 30 days ago; +5|Hosting network|Acme"},
+		{riskRecord{Score: 60, Abuse: true, AbuseHits: 1, Reasons: []string{"abuse"}}, "60|Attacked our trap pages 1 time|"},
+		{riskRecord{Score: 40, Abuse: true, AbuseOld: true, Reasons: []string{"abuse"}}, "40|Attacked our trap pages|over 30 days ago"},
+		{riskRecord{Score: 70, Tor: true, TorExit: true, Reasons: []string{"tor"}}, "70|Tor exit relay|"},
+		{riskRecord{Score: 45, VPN: true, VPNProvider: "mullvad", Hosting: true, Reasons: []string{"vpn", "hosting"}}, "40|VPN|Mullvad; +5|Hosting network|Acme"},
+		{riskRecord{Score: 35, Unannounced: true, Relay: true, Reasons: []string{"relay", "unannounced"}}, "30|Apple Private Relay|; +5|Address space no network announces|"},
+		{riskRecord{Score: 65, Attacker: true, AttackerLists: 10, Hosting: true, Reasons: []string{"attacker", "hosting"}}, "60|On 10 attacker blocklists|; +5|Hosting network|Acme"},
+		{riskRecord{Score: 60, Attacker: true, AttackerLists: 1, Reasons: []string{"attacker"}}, "60|On 1 attacker blocklist|"},
+		{riskRecord{Score: 100, Botnet: true, BotnetFamily: "Qakbot", Reasons: []string{"botnet"}}, "100|Botnet control server|Qakbot"},
+		{riskRecord{Score: 100, Botnet: true, Hosting: true, Reasons: []string{"botnet", "hosting"}}, "100|Botnet control server|; +5|Hosting network|Acme"},
+		{riskRecord{Score: 100, Abuse: true, Reasons: []string{"abuse", "tor", "relay", "hosting"}}, "|Attacked our trap pages|; |Tor relay|; |Apple Private Relay|; |Hosting network|Acme"},
+		{riskRecord{Score: 100, Abuse: true, Reasons: []string{"abuse", "tor", "relay", "hosting", "vpn"}}, "80|Attacked our trap pages|; +5|Tor relay|; +5|Apple Private Relay|; +5|Hosting network|Acme; +5|VPN|"},
+		{riskRecord{Score: 5, Reasons: []string{"hosting", "relay", "x_y"}}, "|Hosting network|Acme; |Apple Private Relay|; |x y|"},
+		{riskRecord{Score: 90, clipped: true, Reasons: []string{"botnet"}}, "|Botnet control server|"},
+	}
+	for i, c := range cases {
+		if got := str(c.r); got != c.want {
+			t.Errorf("case %d: %q, want %q", i, got, c.want)
+		}
+	}
+}
+
+func TestRiskPanelWithReasons(t *testing.T) {
+	s := riskServer(t)
+	p := s.riskPanelFor(netip.MustParseAddr("203.0.113.5"), "isp", "Acme")
+	if p == nil || len(p.Why) == 0 {
+		t.Fatalf("%+v", p)
+	}
+	for _, x := range p.Pairs {
+		if x.Tick || x.K == "Hosting" {
+			t.Errorf("pair %+v stays", x)
 		}
 	}
 }

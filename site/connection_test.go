@@ -87,7 +87,7 @@ func TestConnectionRow(t *testing.T) {
 		} {
 			r := b[strings.Index(b, "<h2>Risk</h2>"):]
 			r = r[:strings.Index(r, "</section>")]
-			if name == "hosted" && !strings.Contains(r, "<span>Hosting <b") {
+			if name == "hosted" && !strings.Contains(r, "Hosting network") {
 				t.Errorf("hosted row missing")
 			}
 			if c.label == "" || name == "hosted" { // hosting wins: no positive row beside Hosting
@@ -130,8 +130,8 @@ func TestConnectionPerSlash24(t *testing.T) {
 		t.Errorf("flagged mobile: %s", b)
 	}
 	h0 := get(s, "GET", "/?203.0.113.70").Body.String()
-	i, j := strings.Index(h0, "Mobile network"), strings.Index(h0, "<span>Tor <b")
-	if i < 0 || j < 0 || i > j || strings.Contains(h0, "ISP network") {
+	i, j := strings.Index(h0, "Mobile network"), strings.Index(h0, "Tor relay")
+	if i < 0 || j < 0 || j > i || strings.Contains(h0, "ISP network") {
 		t.Errorf("mobile panel: %d %d", i, j)
 	}
 	// hosting record under an isp network: still "hosting", no positive row
@@ -156,7 +156,7 @@ func TestConnectionPerSlash24(t *testing.T) {
 		t.Errorf("residential panel missing")
 	}
 	h = get(s, "GET", "/?203.0.113.32").Body.String()
-	if strings.Contains(h, "Mobile network") || !strings.Contains(h, "<span>Tor <b") {
+	if strings.Contains(h, "Mobile network") || !strings.Contains(h, "Tor relay") {
 		t.Errorf("hosting panel shows the mobile row")
 	}
 }

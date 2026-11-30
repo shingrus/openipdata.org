@@ -352,9 +352,10 @@ func TestLlmsRiskNumbers(t *testing.T) {
 	medium := num(`case score >= (\d+):\s*\n\s*level = "medium"`)
 	high := num(`case score >= (\d+):\s*\n\s*level = "high"`)
 	medMax := fmt.Sprint(func() int { n, _ := strconv.Atoi(high); return n - 1 }())
+	heavy, _ := strconv.Atoi(w("abuseHeavyHits"))
 	l := get(fixtureServer(t), "GET", "/llms.txt").Body.String()
 	for _, want := range []string{
-		"botnet " + w("weightBotnet") + ", abuse " + w("weightAbuse") + " (" + w("weightAbuseOld") + " when only 30 to 90 days old), attacker " + w("weightAttacker") + ", Tor exit " + w("weightTorExit") + ", Tor relay " + w("weightTor") + ", VPN " + w("weightVPN") +
+		"botnet " + w("weightBotnet") + ", abuse " + w("weightAbuse") + " (" + w("weightAbuseOld") + " when only 30 to 90 days old, " + w("weightAbuseOldHeavy") + " with " + fmtInt(int64(heavy)) + "+ hits), attacker " + w("weightAttacker") + ", Tor exit " + w("weightTorExit") + ", Tor relay " + w("weightTor") + ", VPN " + w("weightVPN") +
 			", Private Relay " + w("weightRelay") + ", hosting " + w("weightHosting") + ", unannounced " + w("weightUnannounced"),
 		"`vpn_provider`", "Joe12387 (CC0)", "X4BNet (MIT)", "`attacker_lists`", "ipsum by stamparm (Unlicense)", "C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0)", "ViriBack C2 tracker",
 		"plus " + w("furtherReason") + " for each further reason, at most " + w("riskScoreLimit"),

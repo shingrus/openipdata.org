@@ -51,9 +51,15 @@ const (
 	weightProxy       = 75 // reserved
 	weightAbuse       = 80
 	weightAbuseOld    = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
-	weightBotnet      = 100
-	furtherReason     = 5 // added for each reason after the heaviest
-	riskScoreLimit    = 100
+	// An old abuser with many hits fades slower. Measured on 2026-11-30 (small sample): the
+	// share of the trap feed's addresses that are also on a public blocklist (ipsum, any
+	// count) was 42% (13 of 31) for addresses last seen 31 to 90 days ago with 1000 or more
+	// hits, 20% with fewer hits, and 48% for recent ones with fewer than 1000 hits.
+	weightAbuseOldHeavy = 60
+	abuseHeavyHits      = 1000
+	weightBotnet        = 100
+	furtherReason       = 5 // added for each reason after the heaviest
+	riskScoreLimit      = 100
 )
 
 // riskKnownFlags are the flags this builder knows (metadata description "flags", sorted); a new
@@ -90,7 +96,7 @@ type riskReason struct {
 }
 
 // riskReasons lists the reasons of a flag set (tor_exit is a flag, not a reason).
-func riskReasons(f riskFlags) []riskReason {
+func riskReasons(f riskFlags, abuseHits uint32) []riskReason {
 	var out []riskReason
 	if f&flagHosting != 0 {
 		out = append(out, riskReason{"hosting", weightHosting})
@@ -118,6 +124,9 @@ func riskReasons(f riskFlags) []riskReason {
 		w := weightAbuse
 		if f&flagAbuseOld != 0 {
 			w = weightAbuseOld
+			if abuseHits >= abuseHeavyHits {
+				w = weightAbuseOldHeavy
+			}
 		}
 		out = append(out, riskReason{"abuse", w})
 	}
@@ -135,8 +144,8 @@ func riskReasons(f riskFlags) []riskReason {
 
 // riskScore returns the score (1 to 100), the level and the reasons by weight, heaviest
 // first. Flags with no reason give score 0 and no level.
-func riskScore(f riskFlags) (int, string, []string) {
-	reasons := riskReasons(f)
+func riskScore(f riskFlags, abuseHits uint32) (int, string, []string) {
+	reasons := riskReasons(f, abuseHits)
 	if len(reasons) == 0 {
 		return 0, "", nil
 	}
@@ -163,7 +172,7 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 		// a known bot is not hosting or unannounced risk
 		f &^= flagHosting | flagUnannounced
 	}
-	score, level, reasons := riskScore(f)
+	score, level, reasons := riskScore(f, x.abuseHits)
 	m := mmdbtype.Map{}
 	if x.bot != "" {
 		m["known_bot"] = mmdbtype.String(x.bot)

@@ -13,8 +13,8 @@
 <div class="head"><h2>Risk</h2></div>
 <div class="rk {{.Class}}">
 <div class="rh"><span class="tl" aria-hidden="true"><i{{if eq .Lit 0}} class="on"{{end}}></i><i{{if eq .Lit 1}} class="on"{{end}}></i><i{{if eq .Lit 2}} class="on"{{end}}></i></span><span class="sc mono">{{.Score}}<i>/100</i></span><span class="lv">{{.Line}}</span></div>
-<span class="sp" aria-hidden="true"></span>
-<div class="rp">{{range .Pairs}}<span>{{.K}} <b class="mono">{{.V}}{{if .Tick}} <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg>{{end}}</b></span>{{end}}</div>
+{{if .Why}}<ul class="rw">{{range .Why}}<li><b class="mono">{{.Pts}}</b><span>{{.Text}}{{if .Detail}} <small>&middot; {{.Detail}}</small>{{end}}</span></li>{{end}}</ul>{{else}}<span class="sp" aria-hidden="true"></span>{{end}}
+{{if .Pairs}}<div class="rp">{{range .Pairs}}<span>{{.K}} <b class="mono">{{.V}}{{if .Tick}} <svg class="up" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ck"/></svg>{{end}}</b></span>{{end}}</div>{{end}}
 </div>
 </section>
 {{end}}{{with .API}}<section class="panel">

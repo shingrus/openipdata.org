@@ -39,7 +39,7 @@ func TestRiskScore(t *testing.T) {
 		{flagVPN | flagRelay | flagHosting, 50, "medium", []string{"vpn", "relay", "hosting"}},
 	}
 	for _, c := range cases {
-		score, level, reasons := riskScore(c.flags)
+		score, level, reasons := riskScore(c.flags, 0)
 		if score != c.score || level != c.level || !reflect.DeepEqual(reasons, c.reasons) {
 			t.Errorf("flags %b: got %d %q %v, want %d %q %v", c.flags, score, level, reasons, c.score, c.level, c.reasons)
 		}
@@ -830,6 +830,25 @@ func TestRiskAbuse(t *testing.T) {
 	}
 	if raw := lookupRaw(t, r, "2606:4700::1"); raw["abuse"] != true {
 		t.Errorf("ipv6: %v", raw)
+	}
+}
+
+func TestRiskAbuseHeavyOld(t *testing.T) {
+	r, _ := buildBotnet(t, []string{
+		"8.8.4.4/32,abuse,999 2026-10-01 old",
+		"8.8.4.5/32,abuse,1000 2026-10-01 old",
+		"8.8.4.6/32,abuse,1000 2026-11-25",
+		"2606:4700:1:2::/64,abuse,1000 2026-10-01 old",
+		"2606:4700:1:2::9/128,abuse,5 2026-10-02 old",
+	})
+	for ip, want := range map[string]int{"8.8.4.4": 40, "8.8.4.5": 60, "8.8.4.6": 80, "2606:4700:1:2::8": 60, "2606:4700:1:2::9": 60} {
+		var rec abuseResult
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&rec); err != nil || rec.Score != want {
+			t.Errorf("%s: %+v %v, want %d", ip, rec, err, want)
+		}
+	}
+	if s, _, _ := riskScore(flagAbuse|flagAbuseOld|flagHosting, 1000); s != 65 {
+		t.Errorf("heavy old + hosting = %d", s)
 	}
 }
 
