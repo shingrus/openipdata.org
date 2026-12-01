@@ -207,6 +207,32 @@ func TestGapsSpeedtestSiteSource(t *testing.T) {
 	}
 }
 
+// A /24 whose city comes from 36-same-router is still a gap too, and it is no guess.
+func TestGapsSameRouterSource(t *testing.T) {
+	if !isWeakCitySource("36-same-router") || isGuessSource("36-same-router") {
+		t.Error("36-same-router must be a weak city source and no guess")
+	}
+	dir := t.TempDir()
+	l1 := writeFile(t, filepath.Join(dir, "10-rir.csv.gz"), "prefix,country,region,city,source\n"+
+		"20.0.0.0/22,DE,,,rir\n")
+	l2 := writeFile(t, filepath.Join(dir, "36-same-router.csv.gz"), "prefix,country,region,city,source\n"+
+		"20.0.1.0/24,DE,,Munich,mlab-router\n")
+	l3 := writeFile(t, filepath.Join(dir, "70-geofeeds.csv.gz"), "prefix,country,region,city,source\n"+
+		"20.0.2.0/24,DE,,Berlin,feed\n")
+	db := filepath.Join(dir, "site.mmdb")
+	if _, err := buildGeo([]string{l1, l2, l3}, "", db, false, nil, nil, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "gaps.txt")
+	if _, err := writeGaps(db, out); err != nil {
+		t.Fatal(err)
+	}
+	want := "20.0.0.0/24 2 DE\n20.0.3.0/24 1 DE\n"
+	if data, _ := os.ReadFile(out); string(data) != want {
+		t.Errorf("gaps = %q, want %q", data, want)
+	}
+}
+
 // -countries (with -with-source) also writes the IPs that have a country and no city, with an
 // empty city and no source; a guessed city is shown as no city; IPs with no country stay out.
 func TestWriteCitiesCountries(t *testing.T) {

@@ -3,7 +3,9 @@
 // traceroute from its speed-test server back to every client. The owner exports from BigQuery,
 // by hand about once a month, the last 3 router hops before each client /24 (see the README) and
 // copies the CSV into the inbox (DataDir/mlab/inbox). The workflow turns it into the ip2geo layer
-// 36-mlab: each client /24 gets the city of its hops.
+// 36-mlab: each client /24 gets the city of its hops. Locate also makes a second layer from the
+// same pairs, 36-same-router (see router.go): a router whose well-located client /24s (strong
+// sources of our own MMDB) all share one city gives that city to the weakly located client /24s behind it.
 //
 // Each Pipeline method is one task; the Hatchet workflow and the local run-mlab command call
 // them in the same order:
@@ -12,8 +14,8 @@
 //	ResolveNames PTR names of the distinct hop IPs -> public.mlab_hop_names (this workflow is the
 //	             only writer; learn-rdns-rules reads the ok names)
 //	Locate       pairs + names + the production rules (+ the city of the hop IP in our own
-//	             published ip2geo MMDB) -> 36-mlab.csv.gz
-//	Upload       the layer -> the fixed key LayerKey in the private R2 bucket (build-geo-data reads it)
+//	             published ip2geo MMDB) -> 36-mlab.csv.gz and 36-same-router.csv.gz
+//	Upload       the layers -> the fixed keys LayerKey and RouterLayerKey in the private R2 bucket (build-geo-data reads them)
 //
 // A client /24 takes its city in two rounds (the variant measured on RIPE Atlas, "R then M"). R: the
 // hops whose router name the rules of resolve-ips decode to a city (the legacy public.generated_rules,
@@ -62,6 +64,11 @@ const (
 	SiteRTTFile = "speedtest-rtt.csv.gz"
 	SiteRTTKey  = "internal/mlab/" + SiteRTTFile
 
+	// RouterLayerFile is the third ip2geo layer of import-mlab (36-same-router, see router.go), made
+	// by Locate from the same pairs. It sorts after 36-mlab.csv.gz and before 37-. RouterLayerKey is its fixed key.
+	RouterLayerFile = "36-same-router.csv.gz"
+	RouterLayerKey  = "internal/layers/" + RouterLayerFile
+
 	pairsFile = "pairs.csv.gz"
 	inboxDir  = "inbox"
 
@@ -69,7 +76,8 @@ const (
 )
 
 // mmdbStrongSources are the city_sources of our own MMDB whose city of a hop IP may stand for the
-// router's city: the sources that place a network from its own data. Everything else (80-asn-main,
+// router's city: the sources that place a network from its own data (the router layer has its own,
+// longer list, routerEvidenceSources). Everything else (80-asn-main,
 // 25-bgp, 30-pdb, 35-rdns-wide, 35-speedtest-site, 36-mlab itself, 65-rdns, 67-rdns-names, no source) never counts.
 var mmdbStrongSources = []string{"70-geofeeds", "60-whois", "40-hosting", "50-ix", "38-asn-geofeed"}
 
@@ -96,18 +104,19 @@ type Pipeline struct {
 	PTRResolver string
 
 	// Tests only.
-	store        rdns.ObjectStore
-	lookup       lookupFunc
-	resolve      resolveFunc
-	loadDecoder  func(ctx context.Context) (decodeFunc, error)
-	readNames    func(ctx context.Context, hops []uint32) (map[uint32]string, error)
-	upload       uploadFunc
-	now          func() time.Time
-	minRows      int
-	minLayerRows int
-	maxPairs     int
-	budget       time.Duration
-	batch        int
+	store         rdns.ObjectStore
+	lookup        lookupFunc
+	resolve       resolveFunc
+	loadDecoder   func(ctx context.Context) (decodeFunc, error)
+	readNames     func(ctx context.Context, hops []uint32) (map[uint32]string, error)
+	upload        uploadFunc
+	now           func() time.Time
+	minRows       int
+	minLayerRows  int
+	minRouterRows int
+	maxPairs      int
+	budget        time.Duration
+	batch         int
 
 	minSiteRows      int
 	minSiteLayerRows int
@@ -120,6 +129,8 @@ func (p *Pipeline) dir() string       { return filepath.Join(p.DataDir, "mlab") 
 func (p *Pipeline) inbox() string     { return filepath.Join(p.dir(), inboxDir) }
 func (p *Pipeline) pairsPath() string { return filepath.Join(p.dir(), pairsFile) }
 func (p *Pipeline) LayerPath() string { return filepath.Join(p.dir(), LayerFile) }
+
+func (p *Pipeline) RouterLayerPath() string { return filepath.Join(p.dir(), RouterLayerFile) }
 
 func (p *Pipeline) sitesInbox() string    { return filepath.Join(p.dir(), sitesInboxDir) }
 func (p *Pipeline) SiteLayerPath() string { return filepath.Join(p.dir(), SiteLayerFile) }

@@ -37,6 +37,8 @@ func (p *Pipeline) put(ctx context.Context, key, path string, force, refresh boo
 type UploadOutput struct {
 	Status          publish.PutStatus `json:"status"` // uploaded, unchanged or refreshed
 	Bytes           int64             `json:"bytes"`
+	RouterStatus    publish.PutStatus `json:"router_status,omitempty"` // the router layer; empty when there is no file
+	RouterBytes     int64             `json:"router_bytes,omitempty"`
 	DurationSeconds float64           `json:"duration_seconds"`
 }
 
@@ -56,6 +58,15 @@ func (p *Pipeline) Upload(ctx context.Context, force bool) (UploadOutput, error)
 		return out, err
 	}
 	out.Status, out.Bytes = status, fi.Size()
+	// The router layer, when Locate wrote one. No file: nothing is sent and the R2 object stays.
+	if rfi, err := os.Stat(p.RouterLayerPath()); err == nil {
+		rstatus, err := p.put(ctx, RouterLayerKey, p.RouterLayerPath(), force, true)
+		if err != nil {
+			return out, err
+		}
+		out.RouterStatus, out.RouterBytes = rstatus, rfi.Size()
+		p.log("upload: router layer %s (%d bytes)", rstatus, out.RouterBytes)
+	}
 	out.DurationSeconds = time.Since(started).Round(time.Second).Seconds()
 	p.log("upload: %s (%d bytes)", status, out.Bytes)
 	return out, nil

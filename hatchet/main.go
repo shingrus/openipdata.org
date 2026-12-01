@@ -196,7 +196,7 @@ type BuildGeoInput struct {
 	// (for a manual run after checking that the drop is real).
 	ForcePublish bool `json:"force_publish"`
 	// SkipLayers leaves these optional layer files out of the build and the holdout build,
-	// e.g. ["40-hosting.csv.gz"]; the optional layers are 25-bgp, 35-rdns-wide, 35-speedtest-site, 36-mlab, 37-whois-arin, 37-whois-text, 38-asn-geofeed, 39-github-geofeeds, 40-hosting, 50-ix, 60-whois,
+	// e.g. ["40-hosting.csv.gz"]; the optional layers are 25-bgp, 35-rdns-wide, 35-speedtest-site, 36-mlab, 36-same-router, 37-whois-arin, 37-whois-text, 38-asn-geofeed, 39-github-geofeeds, 40-hosting, 50-ix, 60-whois,
 	// 65-rdns, 67-rdns-names and 68-cloud-regions (for manual test runs).
 	SkipLayers []string `json:"skip_layers"`
 }
@@ -950,11 +950,11 @@ func buildRiskDataWorkflow(client *hatchet.Client) *hatchet.Workflow {
 }
 
 // importMLabWorkflow turns the M-Lab traceroute export the owner copied into the inbox into the
-// ip2geo layer 36-mlab (the city of the router hops before each client /24) in private R2, where
+// ip2geo layers 36-mlab (the city of the router hops before each client /24) and 36-same-router in private R2, where
 // build-geo-data reads it. There is no cron.
 func importMLabWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("import-mlab",
-		hatchet.WithWorkflowDescription("M-Lab hop export (inbox) -> PTR names of the hops (public.mlab_hop_names) -> layer 36-mlab in private R2; started by hand"),
+		hatchet.WithWorkflowDescription("M-Lab hop export (inbox) -> PTR names of the hops (public.mlab_hop_names) -> layers 36-mlab and 36-same-router in private R2; started by hand"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("mlab")),
 	)
 	// A file or setting problem is fixed by the owner, not by a retry.

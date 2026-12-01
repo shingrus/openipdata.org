@@ -65,10 +65,13 @@ func cityKey(p place) place { return place{p.Country, strings.ToLower(p.City)} }
 // ip<TAB>country<TAB>city<TAB>city_source, one at a time (the output of a month of clients is big).
 // It keeps the place of the IPs in need (sorted) when the record's source is one of
 // mmdbStrongSources and has a valid country and city, and the country of the IPs that are the .1 of
-// a client /24 in clients (sorted). A row that is not four fields with an IPv4 address is skipped.
-func readLookup(r io.Reader, need, clients []uint32) (places map[uint32]place, countries map[uint32][2]byte, err error) {
+// a client /24 in clients (sorted). For those .1 rows it also keeps, in ev, the city of a record
+// that has a valid country and city and whose source is one of routerEvidenceSources (the strong
+// client /24s of the router layer). A row that is not four fields with an IPv4 address is skipped.
+func readLookup(r io.Reader, need, clients []uint32) (places map[uint32]place, countries map[uint32][2]byte, ev *routerEvidence, err error) {
 	places = map[uint32]place{}
 	countries = map[uint32][2]byte{}
+	ev = newRouterEvidence()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -81,8 +84,15 @@ func readLookup(r io.Reader, need, clients []uint32) (places map[uint32]place, c
 			continue
 		}
 		country := strings.ToUpper(strings.TrimSpace(f[1]))
-		if ip&255 == 1 && ipdata.IsCountryCode(country) && hasHop(clients, ip>>8) {
-			countries[ip>>8] = [2]byte{country[0], country[1]}
+		if ip&255 == 1 && hasHop(clients, ip>>8) {
+			if ipdata.IsCountryCode(country) {
+				countries[ip>>8] = [2]byte{country[0], country[1]}
+			}
+			if slices.Contains(routerEvidenceSources, strings.TrimSpace(f[3])) {
+				if p, ok := cleanPlace(f[1], f[2]); ok {
+					ev.add(ip>>8, p)
+				}
+			}
 		}
 		if slices.Contains(mmdbStrongSources, strings.TrimSpace(f[3])) && hasHop(need, ip) {
 			if p, ok := cleanPlace(f[1], f[2]); ok {
@@ -90,7 +100,7 @@ func readLookup(r io.Reader, need, clients []uint32) (places map[uint32]place, c
 			}
 		}
 	}
-	return places, countries, sc.Err()
+	return places, countries, ev, sc.Err()
 }
 
 // rulePlaces decodes the name of every hop with the production rules. named counts the hops that
@@ -318,11 +328,25 @@ type LocateOutput struct {
 	MMDB       string `json:"mmdb"`         // "used", "saved copy" or "skipped"
 	MMDBReason string `json:"mmdb_reason,omitempty"`
 	Bytes      int64  `json:"bytes"`
+
+	// The router layer 36-same-router (see router.go).
+	Routers       int    `json:"routers"`              // routers with at least one strong client /24
+	RouterCities  int    `json:"router_cities"`        // routers with a served city
+	RouterTooBig  int    `json:"router_too_big"`       // routers that pass the rule except for the cap
+	RouterLocated int    `json:"router_located"`       // client /24s given a city: rows of the router layer
+	RouterTies    int    `json:"router_ties"`          // weak client /24s with no row: a tie
+	RouterOther   int    `json:"router_other_country"` // weak client /24s with no row: no country, or the winner is in another country
+	RouterBytes   int64  `json:"router_bytes"`
+	RouterLayer   string `json:"router_layer"` // "written", "skipped: no MMDB", "skipped: too few rows" or "failed"
 }
 
 // Locate is the locate task: it writes the layer file from the pairs, the stored names, the rules
 // and our published MMDB (hop cities, and the country of each client /24). An MMDB problem only skips the MMDB part; fewer than minLayerRows rows
 // is a failure that leaves the old layer file as it was.
+// When 36-mlab itself fails (too few rows), the router layer is not made either and an older local
+// 36-same-router.csv.gz stays, like the old 36-mlab file; upload does not run after a failed locate.
+// When 36-mlab itself fails (too few rows), the router layer is not made either and an older local
+// 36-same-router.csv.gz stays, like the old 36-mlab file; upload does not run after a failed locate.
 func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 	var out LocateOutput
 	pairs, err := readPairs(p.pairsPath())
@@ -359,7 +383,7 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 	out.Named, out.RuleHops = namedHops, len(rule)
 
 	// The MMDB city of every hop (the second round of the vote) and the country of every client /24.
-	mmdb, countries, res := p.mmdbPlaces(ctx, hops, distinctClients(pairs))
+	mmdb, countries, ev, res := p.mmdbPlaces(ctx, hops, distinctClients(pairs))
 	out.MMDB, out.MMDBReason, out.MMDBHops = res.Status, res.Reason, len(mmdb)
 	// A cancelled run must not write a layer without the MMDB part.
 	if err := ctx.Err(); err != nil {
@@ -381,9 +405,44 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 	if out.Bytes, err = writeLayer(p.LayerPath(), rows, layerSource); err != nil {
 		return out, fmt.Errorf("write %s: %w", LayerFile, err)
 	}
+	p.writeRouterLayer(pairs, ev, countries, &out)
 	p.log("locate: %d client /24s, %d hops, %d named, %d with a rule city, %d with an MMDB city (mmdb %s); %d /24s located (%d by rule, %d by MMDB), %d ties, %d without a city",
 		out.Clients, out.Hops, out.Named, out.RuleHops, out.MMDBHops, out.MMDB, out.Located, out.ByRule, out.ByMMDB, out.Ties, out.NoCity)
 	return out, nil
+}
+
+// writeRouterLayer makes the router layer from the same pairs and the same lookup answer. It never
+// fails Locate and never keeps 36-mlab back: with no MMDB, too few rows or a write error the local
+// file is removed (so Upload does not renew an old object) and the output says why.
+func (p *Pipeline) writeRouterLayer(pairs []pair, ev *routerEvidence, countries map[uint32][2]byte, out *LocateOutput) {
+	path := p.RouterLayerPath()
+	drop := func(status string) {
+		out.RouterLayer = status
+		os.Remove(path)
+		os.Remove(path + ".tmp")
+	}
+	if ev == nil {
+		drop("skipped: no MMDB")
+		p.log("locate: router layer %s", out.RouterLayer)
+		return
+	}
+	rows, st := routerLayer(pairs, ev, countries)
+	out.Routers, out.RouterCities, out.RouterTooBig = st.Routers, st.Cities, st.TooBig
+	out.RouterLocated, out.RouterTies, out.RouterOther = st.Located, st.Ties, st.OtherCountry
+	minRows := p.minRouterRows
+	if minRows == 0 {
+		minRows = routerMinLayerRows
+	}
+	if len(rows) < minRows {
+		drop("skipped: too few rows")
+	} else if n, err := writeLayer(path, rows, routerSource); err != nil {
+		p.log("locate: WARNING write %s failed", RouterLayerFile)
+		drop("failed")
+	} else {
+		out.RouterBytes, out.RouterLayer = n, "written"
+	}
+	p.log("locate: router layer %s: %d routers with a strong client, %d serve a city, %d too big; %d client /24s located, %d ties, %d other country",
+		out.RouterLayer, st.Routers, st.Cities, st.TooBig, st.Located, st.Ties, st.OtherCountry)
 }
 
 // mmdbResult is what mmdbPlaces found about the MMDB.
@@ -407,10 +466,10 @@ func distinctClients(pairs []pair) []uint32 {
 // mmdbPlaces returns the strong-source MMDB cities of the hops and the country of each client /24
 // (the country of its .1 address). Any problem skips the MMDB part (a fixed reason, logged; the
 // result is then nil maps): the rule part still works, without the country check.
-func (p *Pipeline) mmdbPlaces(ctx context.Context, hops, clients []uint32) (map[uint32]place, map[uint32][2]byte, mmdbResult) {
-	skip := func(reason string) (map[uint32]place, map[uint32][2]byte, mmdbResult) {
+func (p *Pipeline) mmdbPlaces(ctx context.Context, hops, clients []uint32) (map[uint32]place, map[uint32][2]byte, *routerEvidence, mmdbResult) {
+	skip := func(reason string) (map[uint32]place, map[uint32][2]byte, *routerEvidence, mmdbResult) {
 		p.log("locate: WARNING MMDB skipped (%s)", reason)
-		return nil, nil, mmdbResult{"skipped", reason}
+		return nil, nil, nil, mmdbResult{"skipped", reason}
 	}
 	if p.lookup == nil && p.MMDBBuilder == "" {
 		return skip(reasonNoBuilder)
@@ -420,7 +479,7 @@ func (p *Pipeline) mmdbPlaces(ctx context.Context, hops, clients []uint32) (map[
 	if !state.Usable() {
 		return skip(state.Reason)
 	}
-	places, countries, err := p.lookupMMDB(ctx, state.Path, hops, clients)
+	places, countries, ev, err := p.lookupMMDB(ctx, state.Path, hops, clients)
 	if err != nil {
 		if ctx.Err() != nil {
 			return skip(reasonLookup)
@@ -432,33 +491,33 @@ func (p *Pipeline) mmdbPlaces(ctx context.Context, hops, clients []uint32) (map[
 		}
 		return skip(reasonLookup)
 	}
-	return places, countries, mmdbResult{state.Status, state.Reason}
+	return places, countries, ev, mmdbResult{state.Status, state.Reason}
 }
 
 // lookupMMDB asks the MMDB at db about every hop IP and the .1 of every client /24: the IPs go to a
 // run file in the mlab dir, mmdbbuilder lookup writes its answer to another, and both are removed.
-func (p *Pipeline) lookupMMDB(ctx context.Context, db string, hops, clients []uint32) (map[uint32]place, map[uint32][2]byte, error) {
+func (p *Pipeline) lookupMMDB(ctx context.Context, db string, hops, clients []uint32) (map[uint32]place, map[uint32][2]byte, *routerEvidence, error) {
 	inFile, outFile := filepath.Join(p.dir(), hopsInFile), filepath.Join(p.dir(), hopsOutFile)
 	for _, f := range []string{inFile, inFile + ".tmp", outFile, outFile + ".tmp"} {
 		defer os.Remove(f)
 		os.Remove(f) // left by a run that was killed
 	}
 	if err := os.MkdirAll(p.dir(), 0o750); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := writeIPList(inFile, hops, clients); err != nil {
-		return nil, nil, fmt.Errorf("write %s: %w", hopsInFile, err)
+		return nil, nil, nil, fmt.Errorf("write %s: %w", hopsInFile, err)
 	}
 	run := p.lookup
 	if run == nil {
 		run = p.runLookup
 	}
 	if err := run(ctx, db, inFile, outFile); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	f, err := os.Open(outFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", hopsOutFile, err)
+		return nil, nil, nil, fmt.Errorf("read %s: %w", hopsOutFile, err)
 	}
 	defer f.Close()
 	return readLookup(f, hops, clients)

@@ -155,7 +155,7 @@ func TestReadLookupAllowlistAndCountries(t *testing.T) {
 	in.WriteString("8.8.8.1\tUS\t\t\n8.8.9.1\tfr\tParis\t70-geofeeds\n8.8.9.7\tDE\t\t\nbad line\n::1\tUS\t\t\n")
 	sortedNeed := append([]uint32{}, need...)
 	sortU32(sortedNeed)
-	places, countries, err := readLookup(strings.NewReader(in.String()), sortedNeed, []uint32{cl1, cl2, cl3})
+	places, countries, _, err := readLookup(strings.NewReader(in.String()), sortedNeed, []uint32{cl1, cl2, cl3})
 	if err != nil {
 		t.Fatal(err)
 	}

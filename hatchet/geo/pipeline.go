@@ -31,6 +31,11 @@
 //	              by hand): the city of the router hops before each client /24; applied only
 //	              where the earlier layers give the same country; skipped while the object is
 //	              missing or older than 45 days (the health check ping is still sent)
+//	36-same-router import-mlab (private R2, made by locate from the same traces as 36-mlab): the
+//	              city that all the well-located client /24s behind a router share, for the
+//	              weakly located client /24s behind it; applied only where the earlier layers
+//	              give the same country; skipped while the object is missing or older than 45
+//	              days (the health check ping is still sent)
 //	37-whois-arin sync-arin-whois (private R2): the registrant city of the ARIN records of at
 //	              most a /20 that GeoNames places in the record's own state, for the /24s our
 //	              database gives a country but only a weak city; applied only where the earlier
@@ -175,6 +180,7 @@ var layerRules = map[string]string{
 	WhoisLayer:        "-within-first",
 	MLabSitesLayer:    "-same-country",
 	MLabLayer:         "-same-country",
+	MLabRouterLayer:   "-same-country",
 	ARINLayer:         "-same-country",
 	WhoisTextLayer:    "-same-country",
 	RDNSLayer:         "-same-country",
@@ -190,7 +196,7 @@ var layerRules = map[string]string{
 // Source.SkippedLayers. Every other layer is required: a run without it fails.
 // Only this list and r2Layers know about layers, and only for reporting;
 // the build takes whatever files the directory holds.
-var optionalLayers = []string{BGPLayer, RDNSWideLayer, MLabSitesLayer, MLabLayer, ARINLayer, WhoisTextLayer, ASNFeedLayer, GitHubFeedsLayer, HostingLayer, IXLayer, WhoisLayer, RDNSLayer, RDNSNamesLayer, CloudRegionsLayer}
+var optionalLayers = []string{BGPLayer, RDNSWideLayer, MLabSitesLayer, MLabLayer, MLabRouterLayer, ARINLayer, WhoisTextLayer, ASNFeedLayer, GitHubFeedsLayer, HostingLayer, IXLayer, WhoisLayer, RDNSLayer, RDNSNamesLayer, CloudRegionsLayer}
 
 // r2Layers are the layer files that sync-geofeeds uploads; Download fetches
 // them as they are. One that is missing or older than rowsMaxAge also skips
@@ -499,6 +505,11 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 
 	// 13. The M-Lab hop cities (import-mlab's layer file in R2), put in as it is.
 	if err := p.downloadMLab(ctx, r2.DownloadIfChanged, downloads, layers, now, &src); err != nil {
+		return src, err
+	}
+
+	// 13a. The M-Lab same-router cities (import-mlab's second layer file in R2), put in as it is.
+	if err := p.downloadMLabRouter(ctx, r2.DownloadIfChanged, downloads, layers, now, &src); err != nil {
 		return src, err
 	}
 

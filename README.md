@@ -503,20 +503,21 @@ M-Lab (Measurement Lab) publishes, under CC0, a traceroute from its speed-test s
 The owner exports the last 3 hops before each client /24 from BigQuery about once a month (see "M-Lab export"
 below) and copies the CSV into the inbox. The workflow gives each client /24 the city of its hops: layer
 `36-mlab`, which `build-geo-data` reads from the private R2 bucket. Measured on RIPE Atlas it adds about 238 right
-probes (+1.7 points) at about 41% precision. Own concurrency limit `mlab`. The second M-Lab layer,
+probes (+1.7 points) at about 41% precision. `locate` also makes a second layer from the same traces, `36-same-router`
+(see "Router layer" below). Own concurrency limit `mlab`. The second M-Lab layer,
 `35-speedtest-site`, has its own workflow, `import-mlab-sites` (next section).
 
 | Task | Runs after | Does |
 |---|---|---|
 | `import` | | reads the CSV (plain or gzip, found by its first bytes) of the inbox `/var/lib/openipdata/mlab/inbox/`: the input `file` is a base name there (no path, `.csv` or `.csv.gz`), empty = the newest file. The file is untrusted: columns are found by the header (`client24,hop_ip,from_end,traces`, `first_day` optional), a bad row is counted by reason and never echoed (wrong column count, line over 4 KB, bad client /24, bad hop, `from_end` not 0 to 2, `traces` not a number of at least 1, a client or hop that is not public IPv4), `traces` above 1,000,000 count as 1,000,000, at most 200M rows are read and at least 100,000 must be valid (else a clear error that is not retried). Rows of the same (client /24, hop) are merged (smallest `from_end`, traces added). Writes `/var/lib/openipdata/mlab/pairs.csv.gz` (sorted by /24 then hop, through a `.tmp` file), replacing the last one: each export is the whole current window. At most 40M distinct pairs (12 bytes each in memory) |
 | `resolve-names` | `import` | PTR names of the distinct hop IPs with the same resolver as `resolve-ips` (system resolver, or the local resolver of `PTR_RESOLVER`, then DoH), stored in `public.mlab_hop_names` (`ip`, `ptr`, `status` ok / not_found / error, `resolved_at`; created by this task with `CREATE TABLE IF NOT EXISTS`). An ok or not_found answer younger than 60 days is skipped; errors are asked again every run (an error never replaces an older ok or not_found row). Answers are stored 2000 at a time, so a retry or the next run goes on where this one stopped. A soft budget of 3 hours ends it cleanly (`stopped: time`, `left`); a DNS problem never fails the task, only a database error or a cancellation does. Rows of IPs that are not in the current pairs file and older than 200 days are deleted |
-| `locate` | `resolve-names` | per client /24 two rounds. R: the hops whose name the production rules decode to a city (the legacy `public.generated_rules`, then the candidate rules as `resolve-ips` tries them: the LLM rules of `public.rdns_city_rules`, the Hoiho rules of `public.rdns_hoiho_rules`, the learned ranks 1 to 3) vote, each with the traces it has there (`from_end` 0 to 2 count the same); the city (country and normalised name) with the largest weight wins. No winner (no rule city, or a tie): M. The hops with a city in a record of our published MMDB vote the same way, but only when the record's `city_source` is `70-geofeeds`, `60-whois`, `40-hosting`, `50-ix` or `38-asn-geofeed` (`mmdbStrongSources`; never a guess, `25-bgp`, `30-pdb`, `35-rdns-wide`, `36-mlab`, `65-rdns`, `67-rdns-names`), and not a hop inside the client /24 itself. Only a city in the client /24's country (the country of its `.1` in the MMDB) votes; a client with no country does not vote. A tie in both rounds gives none. The MMDB is this workflow's own copy from the private R2 bucket in `/var/lib/openipdata/mlab/` (same dated key, ETag and saved-copy rule as `locate` of `resolve-ips`) and is read by `mmdbbuilder lookup -in ... -out ... -with-source -countries`; without a usable MMDB the M round and the country check are skipped (reported in `mmdb` and `mmdb_reason`) and the rules still work. Writes `/var/lib/openipdata/mlab/36-mlab.csv.gz` (the layer format, source `mlab`, sorted by prefix, through a `.tmp` file). Fewer than 1,000 rows fail the task without replacing the old file |
-| `upload` | `locate` | puts the layer at the fixed key `internal/layers/36-mlab.csv.gz` in the private R2 bucket (sha256 in the object's metadata; an identical object is not sent again, its upload time is renewed; `force_upload` always sends). No health-check ping: the workflow is manual |
+| `locate` | `resolve-names` | per client /24 two rounds. R: the hops whose name the production rules decode to a city (the legacy `public.generated_rules`, then the candidate rules as `resolve-ips` tries them: the LLM rules of `public.rdns_city_rules`, the Hoiho rules of `public.rdns_hoiho_rules`, the learned ranks 1 to 3) vote, each with the traces it has there (`from_end` 0 to 2 count the same); the city (country and normalised name) with the largest weight wins. No winner (no rule city, or a tie): M. The hops with a city in a record of our published MMDB vote the same way, but only when the record's `city_source` is `70-geofeeds`, `60-whois`, `40-hosting`, `50-ix` or `38-asn-geofeed` (`mmdbStrongSources`; never a guess, `25-bgp`, `30-pdb`, `35-rdns-wide`, `36-mlab`, `65-rdns`, `67-rdns-names`), and not a hop inside the client /24 itself. Only a city in the client /24's country (the country of its `.1` in the MMDB) votes; a client with no country does not vote. A tie in both rounds gives none. The MMDB is this workflow's own copy from the private R2 bucket in `/var/lib/openipdata/mlab/` (same dated key, ETag and saved-copy rule as `locate` of `resolve-ips`) and is read by `mmdbbuilder lookup -in ... -out ... -with-source -countries`; without a usable MMDB the M round and the country check are skipped (reported in `mmdb` and `mmdb_reason`) and the rules still work. Writes `/var/lib/openipdata/mlab/36-mlab.csv.gz` (the layer format, source `mlab`, sorted by prefix, through a `.tmp` file). Fewer than 1,000 rows fail the task without replacing the old file. Then, from the same pairs and the same lookup run (which also returns the city and `city_source` of each client `.1`), it writes `/var/lib/openipdata/mlab/36-same-router.csv.gz` (source `mlab-router`; see "Router layer" below). That layer never fails the task: fewer than 1,000 rows or no MMDB removes its file and is reported in `router_layer` |
+| `upload` | `locate` | puts the layer at the fixed key `internal/layers/36-mlab.csv.gz` in the private R2 bucket (sha256 in the object's metadata; an identical object is not sent again, its upload time is renewed; `force_upload` always sends). When `locate` left a `36-same-router.csv.gz`, it is put at `internal/layers/36-same-router.csv.gz` the same way; no file: nothing is sent and the object stays. No health-check ping: the workflow is manual |
 
 - The task outputs have counts only (rows, bad rows by reason, pairs, client /24s, hops, days; hops looked up, ok, not found, errors, left, pruned; client /24s, hops named, hops with a rule city, hops with an MMDB city, /24s located by rule and by MMDB, ties). No IP, name or secret is logged or returned.
 - `run-mlab [-file <path>] [-skip-upload] [-force-upload]` runs the four tasks once locally; `-file` imports any local CSV (the CLI only: the workflow input is a base name in the inbox). Workflow input: `{"file": "mlab-2026-11.csv", "force_upload": true}`.
 - Measured on the real 7-day export (336 MB, 8.45M rows): import 6 s and 300 MB of memory, 8.11M pairs, 1.44M client /24s, 445k hop IPs, `pairs.csv.gz` 49 MB; locate 5 s and 440 MB, 547k /24s located (28k hops decoded by a rule, 56k with a strong MMDB city).
-- `build-geo-data` puts the layer in as `36-mlab` (see its section); `learn-rdns-rules` also reads the ok hop names as router names.
+- `build-geo-data` puts the layers in as `36-mlab` and `36-same-router` (see its section); `learn-rdns-rules` also reads the ok hop names as router names.
 
 ### `import-mlab-sites` (`hatchet/mlab/`, no cron, started by hand)
 
@@ -534,11 +535,20 @@ concurrency limit `mlab-sites`.
 - The task output has counts only (rows, bad rows by reason, client /24s, over the limit, unplaced, located, cities, GeoNames and upload status). No IP, city or secret is logged or returned.
 - `build-geo-data` puts the layer in as `35-speedtest-site` (see its section).
 
+### Router layer
+
+`36-same-router` is made by `locate` from the pairs of the hop export and the published MMDB. A client /24 is strong when our MMDB gives its `.1` a country
+and city from one of `70-geofeeds`, `60-whois`, `40-hosting`, `50-ix`, `38-asn-geofeed`, `68-cloud-regions`, `37-whois-text`, `37-whois-arin`,
+`39-github-geofeeds`, `65-rdns`, `67-rdns-names` or `35-speedtest-site`; every other one is weak. A hop (outside the client's own /24) serves a city when at
+least 3 strong client /24s are behind it, all in one city, and at most 300 client /24s (strong and weak) are behind it. A weak client /24 takes the city with
+the largest trace weight over the routers that serve one (a tie gives none) when its country is the client's country in our MMDB. Fewer than 1,000 rows remove
+the local file and the R2 object is not renewed. The cap counts the client /24s seen in the export, so use a 21-day window.
+
 ### M-Lab export
 
 #### Hop export
 
-Run this query in the BigQuery console (project `measurement-lab`; the owner's Google account is in the M-Lab Discuss group, which makes the query free). Change only the two dates; the last 21 days is a good window (about 8.5M rows and 0.3 GB a week; a longer result can pass the size BigQuery saves to Google Drive in one file). Use one window per export: the import replaces the last one.
+Run this query in the BigQuery console (project `measurement-lab`; the owner's Google account is in the M-Lab Discuss group, which makes the query free). Change only the two dates; the last 21 days is the window to use (the router layer's cap `routerMaxClients` = 300 was measured for 21 days) (about 8.5M rows and 0.3 GB a week; a longer result can pass the size BigQuery saves to Google Drive in one file). Use one window per export: the import replaces the last one.
 
 ```sql
 SELECT
@@ -794,12 +804,12 @@ ping file: +14 right, -2 lost probes, right city 61.49% -> 61.57%, right country
 Every layer is one file in one format: gzipped CSV in the geofeed (RFC 8805) layout with the header
 `prefix,country,region,city,source` (`source` is free text: the feed URL, `whois:<registry>`, or empty).
 The file name carries the order: `10-rir.csv.gz`, `20-ipverse.csv.gz`, `25-bgp.csv.gz`, `30-pdb.csv.gz`,
-`35-speedtest-site.csv.gz`, `36-mlab.csv.gz`, `37-whois-arin.csv.gz`, `37-whois-text.csv.gz`, `38-asn-geofeed.csv.gz`, `39-github-geofeeds.csv.gz`, `40-hosting.csv.gz`, `50-ix.csv.gz`, `60-whois.csv.gz`, `68-cloud-regions.csv.gz`, `70-geofeeds.csv.gz`. `download` empties
+`35-speedtest-site.csv.gz`, `36-mlab.csv.gz`, `36-same-router.csv.gz`, `37-whois-arin.csv.gz`, `37-whois-text.csv.gz`, `38-asn-geofeed.csv.gz`, `39-github-geofeeds.csv.gz`, `40-hosting.csv.gz`, `50-ix.csv.gz`, `60-whois.csv.gz`, `68-cloud-regions.csv.gz`, `70-geofeeds.csv.gz`. `download` empties
 `/var/lib/openipdata/geo/layers/` and writes each source's file there through one shared writer (via a
 `.tmp` file); the two R2 layers are downloaded as they are. The build passes every `*.csv.gz` in the
 directory, sorted by name, to `mmdbbuilder geo`, which has one reader for the format (columns found by
 header). There is no list of layers in the build: the only per-layer rules are in one table keyed by
-layer name (`layerRules`): `25-bgp`, `30-pdb`, `35-speedtest-site`, `36-mlab`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed` and `39-github-geofeeds` `-same-country`, `40-hosting` `-first-country`, `60-whois`, `68-cloud-regions` and
+layer name (`layerRules`): `25-bgp`, `30-pdb`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed` and `39-github-geofeeds` `-same-country`, `40-hosting` `-first-country`, `60-whois`, `68-cloud-regions` and
 `70-geofeeds` `-within-first`; a rule for a file that is not there is not passed. One rule holds for every layer and needs no flag: an IPv4 row
 with a country and no city leaves a network as it is when the network has the same country and a city that another layer wrote, so a
 geofeed row that only names the country does not erase the city of a layer below it (it still replaces a record of another country and a
@@ -916,6 +926,11 @@ output has `stamp` (`stamped` or `failed: <reason>`) and the unstamped file is c
   skips the layer (`skipped_layers`, a warning); this never skips the `HC_PING_GEO` ping. The holdout build passes the layer as it is: it
   does not learn from the geofeed rows directly, but its MMDB-hop part reads the published MMDB (which holds geofeed cities), like the
   MMDB hop votes of `35-rdns-wide`.
+- `36-same-router` (optional, `-same-country`, between `36-mlab` and `37-whois-arin`, so every later layer replaces it) is written by `import-mlab` (`locate`) at
+  `internal/layers/36-same-router.csv.gz` in the private R2 bucket: when all the well-located client /24s behind a router share one city, the weakly located
+  client /24s behind that router take that city (rule below, "Router layer"). `download` fetches it with the same Stat, ETag and saved-copy rule as `36-mlab`; the
+  object missing, older than 45 days or any fetch error skips the layer (`skipped_layers`, a warning) and never skips the `HC_PING_GEO` ping. The holdout build
+  passes the layer as it is. `mmdbbuilder gaps` counts its /24s as no city.
 - `37-whois-arin` (optional, `-same-country`, between `36-mlab` and `37-whois-text`, so every later layer replaces it) is the registrant city of the
   ARIN records of at most a /20, and of at most a /16 when the holder is a school, university or local government, that GeoNames places in the record's own state, written by `sync-arin-whois` (above) at
   `internal/layers/37-whois-arin.csv.gz` in the private R2 bucket. `download` fetches it with the same Stat, ETag and saved-copy rule as the other R2
@@ -951,7 +966,7 @@ output has `stamp` (`stamped` or `failed: <reason>`) and the unstamped file is c
   Each operator is handled on its own: no geofeed layer (Amazon only), no usable file or copy, or no region with a city leaves that operator out (one log line, its name in `cloud_regions_left_out`); only with no row at all is the layer skipped (`skipped_layers`, a warning). It never skips the `HC_PING_GEO` ping. The task output has `cloud_regions`, `cloud_regions_seen` and `cloud_regions_states` (regions whose rows carry a state), summed over the operators. The holdout build takes only the operators that have a row in this run's layer file.
   The holdout build recomputes the layer from the kept feeds and the saved region file (it never fetches) and leaves it out when that gives no rows. Measured on the build of 2026-11-18 by a script, not by the builder: the file holds 102.1M IPv4 addresses, 79.9M already
   have a geofeed city and 20.6M none; the geofeed rows put 97 to 100% of their addresses in one city in each of the 42 regions; the layer gives a place to 16.5M addresses and corrects the country of 14.1M.
-- The optional layers are `25-bgp`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed`, `39-github-geofeeds`, `40-hosting`, `50-ix`, `60-whois`, `65-rdns`, `67-rdns-names` and `68-cloud-regions`. One that is not in the build this run (no rows,
+- The optional layers are `25-bgp`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed`, `39-github-geofeeds`, `40-hosting`, `50-ix`, `60-whois`, `65-rdns`, `67-rdns-names` and `68-cloud-regions`. One that is not in the build this run (no rows,
   no R2 object, or named in `skip_layers`) has no file, is listed in `skipped_layers` in the task output with a
   warning in the log, and is not passed to `mmdbbuilder` in the real build or the holdout build (both
   list the same directory). The rest of the sources are required and fail the run as before.
@@ -1126,7 +1141,7 @@ and records the /24s that have at least one name in `public.customer_name_networ
 `names` of the hosts with a name, `sampled_at`). A run less than 25 minutes after the last does nothing; after one
 pass over all indexes it waits until 180 days after the pass began. Rows older than 200 days are deleted. A DNS
 problem never fails the task; with no usable MMDB it reports `skipped`.
-`mmdbbuilder gaps` counts a /24 whose city comes from `25-bgp`, `30-pdb`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `37-whois-arin`, `37-whois-text` or `39-github-geofeeds` as no city too (like the ten guesses `80-asn-main`, `82-asn-likely`, `84-asn-near`, `85-holder-city`, `86-country-main`, `87-rtt-network`, `87-rtt-country`, `88-asn-far`, `89-asn-anywhere`, `89-country-near`), so customer names keep being sampled there.
+`mmdbbuilder gaps` counts a /24 whose city comes from `25-bgp`, `30-pdb`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text` or `39-github-geofeeds` as no city too (like the ten guesses `80-asn-main`, `82-asn-likely`, `84-asn-near`, `85-holder-city`, `86-country-main`, `87-rtt-network`, `87-rtt-country`, `88-asn-far`, `89-asn-anywhere`, `89-country-near`), so customer names keep being sampled there.
 `learn-rdns-rules` (and so `propose-codes`) also reads those names (at most 5000 per registered domain, the
 smallest hash of the IP; router names win) with the country of the row. It also reads the ok names of the M-Lab router
 hops in `public.mlab_hop_names` (at most 5000 per registered domain, the same smallest-hash rule; no country yet, so the
@@ -1209,7 +1224,7 @@ mmdbbuilder lookup -db <file.mmdb> -ip 1.1.1.1
 mmdbbuilder lookup -db <file.mmdb> -ips ips.txt # one IP per line, plus the builtin IPs
 mmdbbuilder lookup -db <ip2geo.mmdb or published City file> -in ips.txt -out cities.tsv  # reads both layouts; ip<TAB>country<TAB>city for each IP of the file that has a city (used by resolve-ips)
 mmdbbuilder lookup -db <ip2geo.mmdb> -in ips.txt -out cities.tsv -with-source  # same, with a fourth column: the record's city_source (used by import-mlab); add -countries to also write IPs that have a country but no city (empty city)
-mmdbbuilder gaps -db <ip2geo.mmdb or published City file> -out gaps.txt  # reads both layouts; the IPv4 /24s with a country and no city (a city from one of the ten guesses 80-asn-main, 82-asn-likely, 84-asn-near, 85-holder-city, 86-country-main, 87-rtt-network, 87-rtt-country, 88-asn-far, 89-asn-anywhere, 89-country-near, or from 25-bgp, 35-speedtest-site, 36-mlab, 37-whois-arin, 37-whois-text or 39-github-geofeeds counts as none), as runs "<first /24> <count> <country>" (used by resolve-ips sample-names)
+mmdbbuilder gaps -db <ip2geo.mmdb or published City file> -out gaps.txt  # reads both layouts; the IPv4 /24s with a country and no city (a city from one of the ten guesses 80-asn-main, 82-asn-likely, 84-asn-near, 85-holder-city, 86-country-main, 87-rtt-network, 87-rtt-country, 88-asn-far, 89-asn-anywhere, 89-country-near, or from 25-bgp, 30-pdb, 35-rdns-wide, 35-speedtest-site, 36-mlab, 36-same-router, 37-whois-arin, 37-whois-text or 39-github-geofeeds counts as none), as runs "<first /24> <count> <country>" (used by resolve-ips sample-names)
 mmdbbuilder convert -db <ip2geo.mmdb|ip2asn.mmdb> -out <file.mmdb> [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]]  # the published layouts: ip2geo -> GeoLite2-City layout (database_type OpenIPData-City: country.iso_code, city.names.en, location, extra city_source), ip2asn -> GeoLite2-ASN layout (OpenIPData-ASN (compat=GeoLite2-ASN)); used by publish
 mmdbbuilder stamp -db <ip2geo.mmdb> -meta meta.json -out <stamped.mmdb>  # rewrites only the metadata: description.openipdata = the compact JSON of meta.json (used by evaluate)
 ```
