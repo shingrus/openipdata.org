@@ -42,10 +42,15 @@ func words(v string) string {
 	return string(unicode.ToUpper(r)) + v[n:]
 }
 
-// roleText is the network role as shown: words, with Tier 1 spelled out.
+// roleText is the network role as shown: words, the three transit sizes spelled out.
 func roleText(v string) string {
-	if strings.TrimSpace(v) == "tier1_transit" {
-		return "Tier 1 transit"
+	switch strings.TrimSpace(v) {
+	case "tier1_transit":
+		return "Tier 1 transit network"
+	case "major_transit":
+		return "Large transit network"
+	case "midsize_transit":
+		return "Midsize transit network"
 	}
 	return words(v)
 }

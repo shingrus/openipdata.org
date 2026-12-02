@@ -117,7 +117,7 @@ func TestPanelRowOrder(t *testing.T) {
 	}
 	// The network, handle, prefix and domain are in the Network panel, not rows.
 	for _, x := range []string{`<span class="r"><a href="/as64500">EXAMPLE-NET</a> <a href="/as64500">AS64500</a></span>`,
-		`<div><span>Prefix</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`} {
+		`<div><span>IP range</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`} {
 		if !strings.Contains(b, x) {
 			t.Errorf("the visitor page lacks %s", x)
 		}

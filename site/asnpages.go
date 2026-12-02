@@ -563,7 +563,7 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 	if row.org != "" && validSlug(row.slug) {
 		org.Href = orgPathPrefix + row.slug
 	}
-	hnd := kv{K: "Handle", V: orElseDash(handle)}
+	hnd := kv{K: "Short name", V: orElseDash(handle)}
 	if handle != "" && validSlug(row.slug) { // like the handle of the connection panel: to the organization page
 		hnd.Href = orgPathPrefix + row.slug
 	}
@@ -699,7 +699,7 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 		pl.Txt = prefixesHref(orgPathPrefix + slug)
 	}
 	t := table{Title: "Networks", Right: fmtInt(int64(len(ids))),
-		Cols: []column{{"AS", ""}, {"Handle", ""}, {"Country", "s"}, {"IPv4 addresses", "n"}, {"IPv4 prefixes", "n s"}, {"IPv6 prefixes", "n s"}}}
+		Cols: []column{{"AS", ""}, {"Short name", ""}, {"Country", "s"}, {"IPv4 addresses", "n"}, {"IPv4 prefixes", "n s"}, {"IPv6 prefixes", "n s"}}}
 	for _, id := range sorted[:min(len(sorted), maxOrgNets)] {
 		n := &d.nets[id]
 		cc := dash
@@ -772,7 +772,7 @@ func sameOrgTable(d *asnData, slug string, asn uint32) (table, bool) {
 		return table{}, false
 	}
 	t := table{Title: "Same organization", Right: fmtInt(int64(len(others))) + " others",
-		Cols: []column{{"AS", ""}, {"Handle", ""}, {"IPv4 prefixes", "n"}, {"IPv6 prefixes", "n s"}}}
+		Cols: []column{{"AS", ""}, {"Short name", ""}, {"IPv4 prefixes", "n"}, {"IPv6 prefixes", "n s"}}}
 	for _, id := range others[:min(len(others), maxSameOrg)] {
 		o := &d.nets[id]
 		t.Rows = append(t.Rows, []cell{

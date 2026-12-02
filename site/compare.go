@@ -24,7 +24,7 @@ var compareCSS = template.CSS(styleCSS + cssText(cmpSrc))
 
 const (
 	comparePath  = "/geolite2-alternative"
-	compareTitle = "Free GeoLite2 alternative, same MMDB layout | openipdata.org"
+	compareTitle = "Free MaxMind GeoLite2 alternative | openipdata.org"
 	compareDesc  = "Free GeoLite2 (MaxMind) alternative in the same MMDB layout. CC0, no sign-up, rebuilt twice a day, accuracy compared with GeoLite2 and DB-IP."
 	dbipURL      = "https://db-ip.com"
 	maxmindURL   = "https://www.maxmind.com"
@@ -70,7 +70,7 @@ func freeRows() []cmpRow {
 	n := func(t string) cmpCell { return cmpCell{Text: t} }
 	return []cmpRow{
 		{"openipdata", true, []cmpCell{y("CC0"), y("no"), y("2× day"), y("yes")}},
-		{"GeoLite2", false, []cmpCell{n("EULA"), n("key"), n("2× week"), n("yes")}},
+		{"MaxMind GeoLite2", false, []cmpCell{n("EULA"), n("key"), n("2× week"), n("yes")}},
 		{"DB-IP Lite", false, []cmpCell{n("CC BY"), n("no"), n("monthly"), n("yes")}},
 		{"IP2Location LITE", false, []cmpCell{n("attribution"), n("account"), n("monthly"), n("yes")}},
 		{"IPinfo Lite", false, []cmpCell{n("CC BY-SA"), n("token"), n("daily"), n("no")}},
@@ -96,7 +96,7 @@ func accRows(s scores) []cmpRow {
 		v    [3]float64
 	}{
 		{"openipdata", true, [3]float64{s.Coverage, s.Country, s.City}},
-		{"GeoLite2", false, [3]float64{s.MM.Coverage, s.MM.Country, s.MM.City}},
+		{"MaxMind GeoLite2", false, [3]float64{s.MM.Coverage, s.MM.Country, s.MM.City}},
 		{"DB-IP Lite", false, [3]float64{s.DB.Coverage, s.DB.Country, s.DB.City}},
 	}
 	var best [3]int
@@ -149,7 +149,7 @@ func (s *server) comparePage() (*cachedPage, bool, bool, error) {
 	if t, ok := fmtPct(sc.Coverage); ok {
 		have = cmpCell{Text: t + "%"}
 		if g, ok := fmtPct(sc.MM.Coverage); ok {
-			have.Note = "GeoLite2 " + g + "%"
+			have.Note = "MaxMind GeoLite2 " + g + "%"
 			a, _ := pctTenths(sc.Coverage)
 			b, _ := pctTenths(sc.MM.Coverage)
 			have.Win = a > b
@@ -160,7 +160,7 @@ func (s *server) comparePage() (*cachedPage, bool, bool, error) {
 		{"Sign-up", false, []cmpCell{{Text: "none", Win: true}}},
 		{"Updated", false, []cmpCell{{Text: "2× a day", Win: true}}},
 		{"Have a city", false, []cmpCell{have}},
-		{"Layout", false, []cmpCell{{Text: "GeoLite2", Win: true}}},
+		{"Layout", false, []cmpCell{{Text: "MaxMind compatible", Win: true}}},
 	}
 	if !sc.Built.IsZero() {
 		v.Built = dlDate(sc.Built)
@@ -171,8 +171,8 @@ func (s *server) comparePage() (*cachedPage, bool, bool, error) {
 	asnLoaded := false
 	if d := s.asnf.data(); d != nil {
 		asnLoaded = true
-		if d.chart != "" {
-			v.Chart = d.chart
+		if d.chartPub != "" {
+			v.Chart = d.chartPub
 			v.CSS += template.CSS(chartCSS)
 			v.ChartJS = template.JS(chartJS)
 		}

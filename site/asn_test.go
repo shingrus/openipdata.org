@@ -191,7 +191,7 @@ func TestASNRoutes(t *testing.T) {
 	}{
 		{"network", "/as64500", 200, "", []string{
 			"<title>AS64500 Example Net: IP ranges and prefixes</title>", "<h2>Example Net</h2>", "<p>#138 by IPv4 addresses</p>",
-			`<span>Handle</span><b><a href="/asn-example-net">EXAMPLE-NET</a></b>`, `<span>Organization</span><b><a href="/asn-example-net">Example Net</a></b>`,
+			`<span>Short name</span><b><a href="/asn-example-net">EXAMPLE-NET</a></b>`, `<span>Organization</span><b><a href="/asn-example-net">Example Net</a></b>`,
 			`<span>Domain</span><b><a href="https://example.net/?utm_source=openipdata.org" rel="nofollow noopener">example.net</a></b>`, `<span>Country</span><b><a href="/portugal-asn-list">Portugal</a></b>`, "<span>Type</span><b>ISP</b>",
 			"<span>IPv4 prefixes</span><b>2</b>", "<span>IPv6 prefixes</span><b>1</b>", "<span>IPv4 addresses</span><b>512</b>",
 			`href="/api/as64500"`, "Same organization", `<a href="/as64501">AS64501</a>`, `<td class="h"><a href="/as64501">EXAMPLE-TWO</a></td>`, `<div class="w band"><div class="place s"><h2>Example Net</h2><p>#138 by IPv4 addresses</p></div></div>` + "\n" + `<div class="cells">`,
@@ -211,10 +211,10 @@ func TestASNRoutes(t *testing.T) {
 		{"just as", "/as", 404, "", []string{"not found"}, nil},
 		{"null fields", "/as64502", 200, "", []string{
 			"<title>AS64502: IP ranges and prefixes</title>", "Name unknown", `<div class="w band"><div class="place s none">`, `<div class="cells">`,
-			"<span>Handle</span><b>—</b>", "<span>Organization</span><b>—</b>", "<span>Domain</span><b>—</b>", "<span>Country</span><b>—</b>",
+			"<span>Short name</span><b>—</b>", "<span>Organization</span><b>—</b>", "<span>Domain</span><b>—</b>", "<span>Country</span><b>—</b>",
 			"<span>Type</span><b>—</b>", "<span>IPv4 prefixes</span><b>—</b>", "<span>IPv6 prefixes</span><b>—</b>", "<span>IPv4 addresses</span><b>0</b>",
 		}, []string{"Same organization", "<h2>Prefixes</h2>"}},
-		{"json not json", "/as64504", 200, "", []string{">Broken Net</a>", "<span>IPv4 prefixes</span><b>—</b>", `<span>Handle</span><b><a href="/asn-broken-net">BROKEN-NET</a></b>`}, nil},
+		{"json not json", "/as64504", 200, "", []string{">Broken Net</a>", "<span>IPv4 prefixes</span><b>—</b>", `<span>Short name</span><b><a href="/asn-broken-net">BROKEN-NET</a></b>`}, nil},
 		{"odd slug is not linked", "/as64505", 200, "", []string{"<span>Organization</span><b>Odd Net</b>"}, []string{"/asn-Odd_Net"}},
 		{"org", "/asn-example-net", 200, "", []string{
 			"<title>Example Net IP ranges and networks</title>", "<h2>Organization</h2>", "<h1>Example Net</h1>",
@@ -451,7 +451,7 @@ func TestASNLookupRedirectAndLink(t *testing.T) {
 	for _, x := range []string{
 		`<dt>Organization</dt><dd><a href="/asn-example-net">Example Net</a></dd>`,
 		`<span class="r"><a href="/as64500">EXAMPLE-NET</a> <a href="/as64500">AS64500</a></span>`,
-		`<div><span>Prefix</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`,
+		`<div><span>IP range</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`,
 		`<div><span>Domain</span><b><a href="https://example.net/?utm_source=openipdata.org" rel="nofollow noopener">example.net</a></b></div>`,
 	} {
 		if !strings.Contains(body, x) {

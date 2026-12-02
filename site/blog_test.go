@@ -171,7 +171,7 @@ func TestCompareScoreHistory(t *testing.T) {
 	w := get(historyServer(t), "GET", "/geolite2-alternative")
 	b := w.Body.String()
 	i, j := strings.Index(b, "<h2>Accuracy</h2>"), strings.Index(b, "<h2>Accuracy over time</h2>")
-	if j < 0 || i < 0 || j < i || j > strings.Index(b, "<h2>Switch from GeoLite2</h2>") || !strings.Contains(b, `<div class="chart">`) {
+	if j < 0 || i < 0 || j < i || j > strings.Index(b, "<h2>Switch from MaxMind GeoLite2</h2>") || !strings.Contains(b, `<div class="chart">`) {
 		t.Error("chart block is missing or misplaced")
 	}
 	if strings.Count(b, `class="chart"`) != 1 {

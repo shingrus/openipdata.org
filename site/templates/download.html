@@ -1,6 +1,6 @@
 {{template "top" .}}<section class="panel">
 <div class="head"><h1>Free IP geolocation database</h1></div>
-<p class="lede">City level. CC0. No signup.</p>
+<p class="lede">City level. CC0. No sign-up.</p>
 <table class="dl">
 <thead><tr><th>File</th><th class="c">Contains</th><th class="n">Size</th><th class="n">Updated</th></tr></thead>
 <tbody>
@@ -13,7 +13,7 @@
 <div class="head"><h2>{{.Title}}</h2></div>
 <div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.Text}}</pre></div>
 </section>
-{{end}}<p class="small">Fields: {{.GeoFields}} (ip2geo); {{.ASNFields}} (ip2asn). Rebuilt twice a day. <a href="/">Accuracy</a> · <a href="/geolite2-alternative">Compare with GeoLite2</a><br>
+{{end}}<p class="small">Fields: {{.GeoFields}} (ip2geo); {{.ASNFields}} (ip2asn). Rebuilt twice a day. <a href="/">Accuracy</a> · <a href="/geolite2-alternative">Compare with MaxMind GeoLite2</a><br>
 Sources: {{.Sources}}. Place ids, time zones and coordinates: <a href="{{.GeoNames}}">GeoNames (CC BY 4.0)</a>.<br>
 <a href="{{.CC0}}">Licence: CC0 1.0</a></p>
 {{template "bottom" .}}

@@ -113,7 +113,7 @@ func (s *server) statusFacts() []fact {
 		return kv{K: k, V: p, None: !ok}
 	}
 	acc := []kv{
-		pct("Right country", sc.Country), pct("Right city", sc.City), pct("Has a city", sc.Coverage),
+		pct("Right country", sc.Country), pct("Right city", sc.City), pct("Have a city", sc.Coverage),
 		{K: "Devices", V: dash, None: true}, {K: "Built", V: dash, None: true},
 	}
 	if sc.Probes >= 0 {

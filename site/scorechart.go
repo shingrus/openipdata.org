@@ -32,11 +32,14 @@ var scoreSeries = []struct {
 	name   string
 	vendor bool // dashed, and the vendor credit line
 }{
-	{"Has a city", false}, {"Right country", false}, {"Right city", false}, {"Precision", false}, {"Holdout city", false},
+	{"Have a city", false}, {"Right country", false}, {"Right city", false}, {"Precision", false}, {"Holdout city", false},
 	{"Right city (MaxMind)", true}, {"Right city (DB-IP)", true},
 }
 
 const nSeries = 7
+
+// holdoutSeries is the internal holdout score: on /status only, not on the public chart.
+const holdoutSeries = 4
 
 // scorePoint is one published build; an unknown value is NaN.
 type scorePoint struct {
@@ -109,10 +112,13 @@ func chartNum(v float64) string {
 
 // drawScoreChart is the whole body of the panel: the SVG, the legend and the
 // credit line. It is empty when no series has a value.
-func drawScoreChart(pts []scorePoint) template.HTML {
+func drawScoreChart(pts []scorePoint, holdout bool) template.HTML {
 	var shown []int
 	lo, vendors := 100.0, false
 	for i := 0; i < nSeries; i++ {
+		if !holdout && i == holdoutSeries {
+			continue // also left out of the y range
+		}
 		has := false
 		for _, p := range pts {
 			if !math.IsNaN(p.v[i]) {

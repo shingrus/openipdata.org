@@ -176,8 +176,8 @@ func (s *server) downloadPageC() (*cachedPage, bool, error) {
 	sq, _ := s.asnf.status()
 	complete := geo.Loaded && asn.Loaded && sq.Loaded
 	key := dlKey{org: s.origin, files: [3]dlFile{
-		{geoFile, releaseBase + geoFile, "IP to country, city, coordinates (GeoLite2-City layout)", dlSize(geo), dlDate(geo.Built)},
-		{asnFileName, releaseBase + asnFileName, "IP to network (GeoLite2-ASN layout)", dlSize(asn), dlDate(asn.Built)},
+		{geoFile, releaseBase + geoFile, "IP to country, city, coordinates (MaxMind GeoLite2-City compatible)", dlSize(geo), dlDate(geo.Built)},
+		{asnFileName, releaseBase + asnFileName, "IP to network (MaxMind GeoLite2-ASN compatible)", dlSize(asn), dlDate(asn.Built)},
 		// Both ASN files come from the same build-asn-data run: the SQLite row shows the
 		// build date of the loaded ip2asn MMDB, not the mtime of the local copy (the pull time).
 		{sqliteFile, releaseBase + sqliteFile, "Networks, organizations, prefixes", dlSize(sq), dlDate(asn.Built)},

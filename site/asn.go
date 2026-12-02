@@ -108,6 +108,7 @@ type asnData struct {
 	idx       pfxIndex               // every announced prefix (see pfxindex.go)
 	scores    []scorePoint           // geo score history, oldest first (see scorechart.go)
 	chart     template.HTML          // the Score history panel body, drawn once per load
+	chartPub  template.HTML          // the same without the internal holdout line, for the compare page
 	loadedIn  time.Duration
 }
 
@@ -232,7 +233,8 @@ func loadASN(ctx context.Context, db *sql.DB) (*asnData, error) {
 		log.Printf("asn data: geo_scores not read: %v", err)
 		d.scores = nil
 	}
-	d.chart = drawScoreChart(d.scores)
+	d.chart = drawScoreChart(d.scores, true)
+	d.chartPub = drawScoreChart(d.scores, false)
 
 	for i := range d.nets {
 		if d.nets[i].slug != "" {

@@ -16,12 +16,12 @@ func TestComparePage(t *testing.T) {
 	}
 	b := w.Body.String()
 	for _, want := range []string{
-		`<link rel="canonical" href="https://openipdata.org/geolite2-alternative">`, "<h1>Free GeoLite2 alternative</h1>",
+		`<link rel="canonical" href="https://openipdata.org/geolite2-alternative">`, "<h1>Free MaxMind GeoLite2 alternative</h1>",
 		"Same MMDB layout. Change the file path, keep your code.", "<h2>Why switch</h2>", `<a class="r" href="/download">Download &rarr;</a>`,
-		"<h2>Free databases</h2>", "<h2>Accuracy</h2>", "<h2>Switch from GeoLite2</h2>", `reader = geoip2.database.Reader(&#34;openipdata-org-ip2geo.mmdb&#34;)`,
+		"<h2>Free databases</h2>", "<h2>Accuracy</h2>", "<h2>Switch from MaxMind GeoLite2</h2>", `reader = geoip2.database.Reader(&#34;openipdata-org-ip2geo.mmdb&#34;)`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2geo.mmdb">`,
 		`<a href="https://db-ip.com">IP Geolocation by DB-IP</a> · Includes GeoLite data created by <a href="https://www.maxmind.com">MaxMind</a>`,
-		"IP2Location LITE", "IPinfo Lite", "CC BY-SA", `class="cp"`, `<symbol id="i-ok"`, "<span>Layout</span><b>GeoLite2 ", "<span>Updated</span><b>2× a day ",
+		"IP2Location LITE", "IPinfo Lite", "CC BY-SA", `class="cp"`, `<symbol id="i-ok"`, "<span>Layout</span><b>MaxMind compatible ", "<span>Updated</span><b>2× a day ",
 		`<a href="/geolite2-alternative">vs GeoLite2</a>`,
 	} {
 		if !strings.Contains(b, want) {
@@ -84,7 +84,7 @@ func TestCompareLinks(t *testing.T) {
 	for _, c := range []struct{ target, want string }{
 		{"/sitemap.xml", "<loc>https://openipdata.org/geolite2-alternative</loc>"},
 		{"/llms.txt", "https://openipdata.org/geolite2-alternative"},
-		{"/download", `<a href="/geolite2-alternative">Compare with GeoLite2</a>`},
+		{"/download", `<a href="/geolite2-alternative">Compare with MaxMind GeoLite2</a>`},
 		{"/", `<a href="/geolite2-alternative">Compare &rarr;</a>`},
 	} {
 		if b := get(s, "GET", c.target).Body.String(); !strings.Contains(b, c.want) {
@@ -168,8 +168,8 @@ func TestCompareChecksOnPage(t *testing.T) {
 	chk := ` <svg class="ok" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ok"/></svg>`
 	for _, want := range []string{
 		`<th scope="row">openipdata</th><td class="n">71.2%` + chk + `</td><td class="n m">98.0%</td><td class="n">60.5%` + chk + `</td>`,
-		`<th scope="row">GeoLite2</th><td class="n m">65.0%</td><td class="n">99.0%` + chk + `</td><td class="n m">58.0%</td>`,
-		`<span>Have a city</span><b>71.2%` + chk + ` <small>GeoLite2 65.0%</small></b>`, "build of 20 Nov 2026", `<span class="mono">12,345</span> RIPE Atlas devices`,
+		`<th scope="row">MaxMind GeoLite2</th><td class="n m">65.0%</td><td class="n">99.0%` + chk + `</td><td class="n m">58.0%</td>`,
+		`<span>Have a city</span><b>71.2%` + chk + ` <small>MaxMind GeoLite2 65.0%</small></b>`, "build of 20 Nov 2026", `<span class="mono">12,345</span> RIPE Atlas devices`,
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("page lacks %q", want)
@@ -212,11 +212,11 @@ func TestWhyHaveACity(t *testing.T) {
 		i := strings.Index(b, "<span>Have a city</span>")
 		return b[i : i+strings.Index(b[i:], "</div>")]
 	}
-	if c := cell(97.8, 45.3); !strings.Contains(c, chk) || !strings.Contains(c, "<small>GeoLite2 45.3%</small>") || !strings.Contains(c, "97.8%") {
+	if c := cell(97.8, 45.3); !strings.Contains(c, chk) || !strings.Contains(c, "<small>MaxMind GeoLite2 45.3%</small>") || !strings.Contains(c, "97.8%") {
 		t.Errorf("ours > GeoLite2: %s", c)
 	}
 	for _, mm := range []float64{97.8, 99} {
-		if c := cell(97.8, mm); strings.Contains(c, chk) || !strings.Contains(c, "<small>GeoLite2 ") {
+		if c := cell(97.8, mm); strings.Contains(c, chk) || !strings.Contains(c, "<small>MaxMind GeoLite2 ") {
 			t.Errorf("ours <= GeoLite2 (%v): %s", mm, c)
 		}
 	}

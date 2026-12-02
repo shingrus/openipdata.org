@@ -33,7 +33,7 @@ func TestDownloadPage(t *testing.T) {
 		"<title>" + downloadTitle + "</title>",
 		`<meta name="description" content="` + downloadDesc + `">`,
 		`<link rel="canonical" href="https://openipdata.org/download">`,
-		"<h1>Free IP geolocation database</h1>", "City level. CC0. No signup.",
+		"<h1>Free IP geolocation database</h1>", "City level. CC0. No sign-up.",
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2geo.mmdb">openipdata-org-ip2geo.mmdb</a>`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2asn.mmdb">openipdata-org-ip2asn.mmdb</a>`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/asn-openipdata.sqlite3">asn-openipdata.sqlite3</a>`,

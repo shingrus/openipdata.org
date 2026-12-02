@@ -546,8 +546,8 @@ func TestPrefixLinksOnOtherPages(t *testing.T) {
 
 	// The Network panel shows the longest announced prefix in its Prefix cell and links it.
 	for _, c := range []struct{ target, want string }{
-		{"/?203.0.113.9", `<div><span>Prefix</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`},
-		{"/?203.0.113.200", `<div><span>Prefix</span><b><a href="/prefix/203.0.113.128/25">203.0.113.128/25</a></b></div>`}, // the MMDB says /24
+		{"/?203.0.113.9", `<div><span>IP range</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`},
+		{"/?203.0.113.200", `<div><span>IP range</span><b><a href="/prefix/203.0.113.128/25">203.0.113.128/25</a></b></div>`}, // the MMDB says /24
 		{"/?2001:db8::5", `<a href="/prefix/2001:db8::/32">2001:db8::/32</a>`},
 	} {
 		if b := get(s, "GET", c.target).Body.String(); !strings.Contains(b, c.want) {
@@ -560,7 +560,7 @@ func TestPrefixLinksOnOtherPages(t *testing.T) {
 	}
 	// The visitor's page stays private; its Network panel links the prefix.
 	w := fromPeer(s, "/", "127.0.0.1:5000", "X-Real-IP", "203.0.113.9")
-	if w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("ETag") != "" || !strings.Contains(w.Body.String(), `<div><span>Prefix</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`) {
+	if w.Header().Get("Cache-Control") != "private, no-store" || w.Header().Get("ETag") != "" || !strings.Contains(w.Body.String(), `<div><span>IP range</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>`) {
 		t.Errorf("visitor page: %v", w.Header())
 	}
 	// Without the ASN data the MMDB tree prefix is linked in the Prefix row.

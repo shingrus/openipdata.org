@@ -11,7 +11,9 @@ func TestNetPanelWords(t *testing.T) {
 	for _, c := range []struct{ in, cat, role string }{
 		{"isp", "ISP", "ISP"},
 		{"education_research", "Education research", "Education research"},
-		{"tier1_transit", "Tier1 transit", "Tier 1 transit"},
+		{"tier1_transit", "Tier1 transit", "Tier 1 transit network"},
+		{"major_transit", "Major transit", "Large transit network"},
+		{"midsize_transit", "Midsize transit", "Midsize transit network"},
 		{"access_provider", "Access provider", "Access provider"},
 		{"stub", "Stub", "Stub"},
 		{"", "", ""},
@@ -60,9 +62,9 @@ func TestNetworkPanelLookup(t *testing.T) {
 <div class="cells">
 <div><span>Type</span><b>ISP</b></div>
 <div><span>Country</span><b><a href="/portugal-asn-list">Portugal</a></b></div>
-<div><span>Role</span><b>Tier 1 transit</b></div>
+<div><span>Role</span><b>Tier 1 transit network</b></div>
 <div><span>Domain</span><b><a href="https://example.net/?utm_source=openipdata.org" rel="nofollow noopener">example.net</a></b></div>
-<div><span>Prefix</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>
+<div><span>IP range</span><b><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a></b></div>
 <div><span>IPv4 addresses</span><b>1,250,000</b></div>
 </div>
 </section>`
@@ -89,7 +91,7 @@ func TestNetworkPanelUnknowns(t *testing.T) {
 <div><span>Country</span><b>—</b></div>
 <div><span>Role</span><b>—</b></div>
 <div><span>Domain</span><b>—</b></div>
-<div><span>Prefix</span><b>—</b></div>
+<div><span>IP range</span><b>—</b></div>
 <div><span>IPv4 addresses</span><b>0</b></div>`
 	if !strings.Contains(b, want) {
 		t.Errorf("unknown cells:\n%s", b)

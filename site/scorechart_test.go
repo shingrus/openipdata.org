@@ -102,7 +102,7 @@ func pt(day string, set map[int]float64) scorePoint {
 }
 
 func TestDrawScoreChart(t *testing.T) {
-	if drawScoreChart(nil) != "" || drawScoreChart([]scorePoint{pt("2026-11-20", nil)}) != "" {
+	if drawScoreChart(nil, true) != "" || drawScoreChart([]scorePoint{pt("2026-11-20", nil)}, true) != "" {
 		t.Error("a chart without values")
 	}
 	// A NULL splits the line into two paths; a lone value is a dot.
@@ -113,7 +113,7 @@ func TestDrawScoreChart(t *testing.T) {
 		pt("2026-11-16", map[int]float64{2: 62, 1: 93}),
 		pt("2026-11-18", map[int]float64{2: 63, 1: 94}),
 		pt("2026-11-20", map[int]float64{2: 64, 1: 95, 0: 70}),
-	}))
+	}, true))
 	if n := strings.Count(h, `<path class="c3"`); n != 2 {
 		t.Errorf("%d paths for the gap line", n)
 	}
@@ -128,7 +128,7 @@ func TestDrawScoreChart(t *testing.T) {
 			t.Errorf("legend has %s without values", left)
 		}
 	}
-	for _, want := range []string{"Has a city <b>70.0%</b>", "Right city <b>64.0%</b>", `aria-label="Geo scores, last 60 days"`, ">10 Nov<", ">20 Nov<", `>60</span>`, `class="x f" style="left:0%"`, `class="x l" style="left:100%"`, `preserveAspectRatio="none"`, `M0 0H1000`} {
+	for _, want := range []string{"Have a city <b>70.0%</b>", "Right city <b>64.0%</b>", `aria-label="Geo scores, last 60 days"`, ">10 Nov<", ">20 Nov<", `>60</span>`, `class="x f" style="left:0%"`, `class="x l" style="left:100%"`, `preserveAspectRatio="none"`, `M0 0H1000`} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -141,21 +141,21 @@ func TestDrawScoreChart(t *testing.T) {
 		t.Error("floor below the smallest value")
 	}
 	// A wide range uses steps of 20 and never goes below 0.
-	w := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{0: 5}), pt("2026-11-11", map[int]float64{0: 90})}))
+	w := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{0: 5}), pt("2026-11-11", map[int]float64{0: 90})}, true))
 	if !strings.Contains(w, `>0</span>`) || !strings.Contains(w, `>20</span>`) || !strings.Contains(w, `>100</span>`) || strings.Contains(w, `>10</span>`) {
 		t.Errorf("wide range labels: %s", w)
 	}
 	// A single point is a dot, vendors are dashed and credited.
-	one := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{2: 60, 5: 58})}))
+	one := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{2: 60, 5: 58})}, true))
 	if strings.Count(one, ` pt" d="`) != 2 || strings.Contains(one, "L") && strings.Contains(one, `class="c3" d="M`) && strings.Contains(one, "L5") || !strings.Contains(one, `left:50%`) {
 		t.Errorf("single point: %s", one)
 	}
-	two := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{5: 58}), pt("2026-11-12", map[int]float64{5: 59})}))
+	two := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{5: 58}), pt("2026-11-12", map[int]float64{5: 59})}, true))
 	if !strings.Contains(two, `class="c6 dash"`) || !strings.Contains(two, `<i class="sw c6 dash">`) || !strings.Contains(two, "IP Geolocation by") {
 		t.Errorf("vendor line: %s", two)
 	}
 	// Spacing follows time, not the index: the middle point (day 2 of 10) sits at 20%.
-	sp := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{2: 60}), pt("2026-11-12", map[int]float64{2: 61}), pt("2026-11-20", map[int]float64{2: 62})}))
+	sp := string(drawScoreChart([]scorePoint{pt("2026-11-10", map[int]float64{2: 60}), pt("2026-11-12", map[int]float64{2: 61}), pt("2026-11-20", map[int]float64{2: 62})}, true))
 	if !strings.Contains(sp, "L200 ") {
 		t.Errorf("time spacing: %s", sp)
 	}
@@ -200,7 +200,7 @@ func TestScoreChartShortSpanLabels(t *testing.T) {
 		v[i] = math.NaN()
 	}
 	v[2] = 60
-	h := string(drawScoreChart([]scorePoint{{t: t0, v: v}, {t: t0.Add(12 * time.Hour), v: v}}))
+	h := string(drawScoreChart([]scorePoint{{t: t0, v: v}, {t: t0.Add(12 * time.Hour), v: v}}, true))
 	if !strings.Contains(h, `<span class="x l" style="left:100%">21 Nov</span>`) {
 		t.Errorf("last label missing: %s", h)
 	}
@@ -255,7 +255,7 @@ func TestChartDataBlock(t *testing.T) {
 		pt("2026-11-12", map[int]float64{2: 61.26}),
 		pt("2026-11-20", map[int]float64{2: 64, 1: 95}),
 	}
-	h := string(drawScoreChart(pts))
+	h := string(drawScoreChart(pts, true))
 	m := regexp.MustCompile(`<script type="application/json" class="chd">(.*?)</script>`).FindStringSubmatch(h)
 	if m == nil {
 		t.Fatal("no data block")
@@ -277,5 +277,17 @@ func TestChartDataBlock(t *testing.T) {
 	}
 	if strings.Count(h, `class="chd"`) != 1 || strings.Contains(m[1], "<") {
 		t.Error("data block")
+	}
+}
+
+// The compare page's chart has no holdout line, and the hidden line does not set the y range.
+func TestPublicChartHasNoHoldout(t *testing.T) {
+	pts := []scorePoint{pt("2026-11-10", map[int]float64{2: 60, 4: 20}), pt("2026-11-12", map[int]float64{2: 62, 4: 25})}
+	all, pub := string(drawScoreChart(pts, true)), string(drawScoreChart(pts, false))
+	if !strings.Contains(all, "Holdout city") || strings.Contains(pub, "Holdout city") {
+		t.Errorf("holdout: status %v, public %v", strings.Contains(all, "Holdout city"), strings.Contains(pub, "Holdout city"))
+	}
+	if strings.Contains(pub, ">20</span>") || !strings.Contains(all, ">20</span>") {
+		t.Error("the hidden line still sets the y range")
 	}
 }
