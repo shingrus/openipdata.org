@@ -50,7 +50,7 @@ func TestHolderCityUnannouncedOnly(t *testing.T) {
 	for _, st := range stats {
 		names = append(names, st.name)
 	}
-	if got := strings.Join(names, " "); !strings.Contains(got, "84-asn-near 85-holder-city 86-country-main") {
+	if got := strings.Join(names, " "); !strings.Contains(got, "84-asn-near 85-asn-half 85-holder-city 86-country-main") {
 		t.Errorf("order = %s", got)
 	}
 }

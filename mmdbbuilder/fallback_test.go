@@ -84,8 +84,10 @@ func TestASNLikely(t *testing.T) {
 		want  string
 	}{
 		{"75% gets 82", rows24(0, 0, 75, "DE", "Berlin") + rows24(0, 75, 25, "DE", "Munich"), "DE/Berlin/82-asn-likely"},
-		// 65% is below 70%: not 82; far from the evidence (other /20), so the country rung gives it.
-		{"65% is not 82", rows24(0, 0, 65, "DE", "Berlin") + rows24(0, 65, 35, "DE", "Munich"), "DE/Berlin/86-country-main"},
+		// 65% is below 70%: not 82; far from the evidence (other /20), so rung 85 gives it.
+		{"65% is not 82", rows24(0, 0, 65, "DE", "Berlin") + rows24(0, 65, 35, "DE", "Munich"), "DE/Berlin/85-asn-half"},
+		// 45% is below half: the country rung gives it (fillerDE is below 30%, so the layer adds a main city).
+		{"45% is not 85", rows24(0, 0, 45, "DE", "Berlin") + rows24(0, 45, 30, "DE", "Munich") + rows24(0, 75, 25, "DE", "Essen") + rows24(8, 0, 200, "DE", "Hamburg"), "DE/Hamburg/86-country-main"},
 		{"95% with 256 addresses is still 80", rows24(0, 0, 95, "DE", "Berlin") + rows24(0, 95, 5, "DE", "Munich"), "DE/Berlin/80-asn-main"},
 		{"95% with fewer than 256 addresses is 82", few, "DE/Berlin/82-asn-likely"},
 	} {
@@ -112,7 +114,9 @@ func TestASNLikely(t *testing.T) {
 func TestASNNear(t *testing.T) {
 	asn := "100,10.0.0.0/16\n"
 	// A group split 50/50 (no 80, no 82); country DE below 30% so the country rung is silent.
-	base := rows24(0, 0, 1, "DE", "Berlin") + rows24(0, 32, 1, "DE", "Munich") + fillerDE()
+	// Three more cities far away keep the group below half (rung 85).
+	base := rows24(0, 0, 1, "DE", "Berlin") + rows24(0, 32, 1, "DE", "Munich") + fillerDE() +
+		"10.0.250.0/24,DE,,Kiel,x\n10.0.251.0/24,DE,,Aachen,x\n10.0.252.0/24,DE,,Trier,x\n"
 	// DE has no main city, so a chunk in another /20 but the same /16 gets rung 88.
 	t.Run("same /20 gets the nearest piece, another /20 only rung 88", func(t *testing.T) {
 		out, stats := guessBuild(t, t.TempDir(), base+"10.0.2.0/24,DE,,,x\n10.0.20.0/24,DE,,,x\n", &asn, nil, true)
@@ -222,7 +226,7 @@ func TestFallbackLadder(t *testing.T) {
 	for _, s := range stats[1:] {
 		names = append(names, s.name)
 	}
-	if got := strings.Join(names, " "); got != "80-asn-main 82-asn-likely 84-asn-near 86-country-main 88-asn-far 89-asn-anywhere 89-country-near" {
+	if got := strings.Join(names, " "); got != "80-asn-main 82-asn-likely 84-asn-near 85-asn-half 86-country-main 88-asn-far 89-asn-anywhere 89-country-near" {
 		t.Errorf("rungs = %s", got)
 	}
 	if s := statsOf(t, stats, asnLikelySource); s.note != "asn-likely: 1 groups qualified of 3, 256 addresses filled" {
@@ -494,7 +498,9 @@ func TestGuessesCountAPlaceOnce(t *testing.T) {
 // farBase is ASN 100 = 10.0.0.0/14 and filler in DE with no city at 30%: DE has no main
 // city. The ASN's own pieces are added by each test.
 func farBase() (layer string, asn *string) {
-	return fillerDE(), str("100,10.0.0.0/14\n")
+	// Three single-/24 cities of the ASN far from every test chunk keep a Berlin and Munich
+	// group below half of its addresses (rung 85).
+	return fillerDE() + "10.3.250.0/24,DE,,Kiel,x\n10.3.251.0/24,DE,,Aachen,x\n10.3.252.0/24,DE,,Trier,x\n", str("100,10.0.0.0/14\n")
 }
 
 func TestASNFar(t *testing.T) {
@@ -673,10 +679,10 @@ func TestASNAnywhereNearest(t *testing.T) {
 		})
 	}
 	t.Run("across a whole /8", func(t *testing.T) {
-		asn := "100,20.0.0.0/8\n200,200.0.0.0/8\n"
+		asn := "100,15.0.0.0/8\n100,20.0.0.0/8\n200,200.0.0.0/8\n"
 		// The piece of AS100 is in 20.0.0.0/8; the chunk is in 20.0.0.0/8 too. A group in
 		// 200.0.0.0/8 has a piece far from the chunk.
-		layer := fillerDE() + "20.0.0.0/24,DE,,Berlin,x\n20.0.8.0/24,DE,,Munich,x\n200.0.0.0/24,DE,,,x\n20.128.0.0/24,DE,,,x\n"
+		layer := fillerDE() + "20.0.0.0/24,DE,,Berlin,x\n20.0.8.0/24,DE,,Munich,x\n200.0.0.0/24,DE,,,x\n20.128.0.0/24,DE,,,x\n" + farPads15
 		out, _ := guessBuild(t, t.TempDir(), layer, &asn, nil, true)
 		checkCities(t, out, map[string]string{
 			"20.128.0.9": "DE/Munich/89-asn-anywhere",
@@ -684,8 +690,8 @@ func TestASNAnywhereNearest(t *testing.T) {
 		})
 	})
 	t.Run("one ASN with pieces 180 /8s apart", func(t *testing.T) {
-		asn := "100,20.0.0.0/8\n100,200.0.0.0/8\n"
-		layer := fillerDE() + "20.0.0.0/24,DE,,Berlin,x\n20.0.8.0/24,DE,,Munich,x\n200.0.0.0/24,DE,,,x\n"
+		asn := "100,15.0.0.0/8\n100,20.0.0.0/8\n100,200.0.0.0/8\n"
+		layer := fillerDE() + "20.0.0.0/24,DE,,Berlin,x\n20.0.8.0/24,DE,,Munich,x\n200.0.0.0/24,DE,,,x\n" + farPads15
 		out, _ := guessBuild(t, t.TempDir(), layer, &asn, nil, true)
 		checkCities(t, out, map[string]string{"200.0.0.9": "DE/Munich/89-asn-anywhere"})
 	})
@@ -840,4 +846,48 @@ func TestCountryNearFlags(t *testing.T) {
 			checkCities(t, out, map[string]string{"20.5.0.9": "DE/<nil>/<nil>"})
 		})
 	}
+}
+
+// farPads15 are three cities of AS100 in 15.0.0.0/8, before every other piece, that keep a
+// Berlin and Munich group below half of its addresses (rung 85).
+const farPads15 = "15.0.0.0/24,DE,,Kiel,x\n15.0.1.0/24,DE,,Aachen,x\n15.0.2.0/24,DE,,Trier,x\n"
+
+// Rung 85-asn-half: a chunk rung 84 gave nothing gets the group's main city when it holds
+// at least half of the group's addresses with a city, before rung 88.
+func TestASNHalf(t *testing.T) {
+	asn := "100,10.0.0.0/16\n"
+	chunks := "10.0.15.0/24,DE,,,x\n10.0.40.0/24,DE,,,x\n" // 15: inside the pieces' /20, 40: another /20, same /16
+	t.Run("55%: near chunk 84, far chunk 85 (not 88)", func(t *testing.T) {
+		// Berlin 11 of 20 /24s; 10.0.15.0/24 sits between Munich pieces. fillerDE: DE has no main city.
+		layer := rows24(0, 0, 11, "DE", "Berlin") + rows24(0, 11, 4, "DE", "Munich") + rows24(0, 16, 5, "DE", "Munich") + fillerDE() + chunks
+		out, stats := guessBuild(t, t.TempDir(), layer, &asn, nil, true)
+		checkCities(t, out, map[string]string{
+			"10.0.15.9": "DE/Munich/84-asn-near",
+			"10.0.40.9": "DE/Berlin/85-asn-half",
+		})
+		if s := statsOf(t, stats, asnHalfSource); s.rows != 1 || s.prefixes != 1 || s.note != "asn-half: 1 groups qualified of 1, 256 addresses filled" {
+			t.Errorf("85 stats = %+v", s)
+		}
+		if s := statsOf(t, stats, asnFarSource); s.rows != 0 {
+			t.Errorf("88 rows = %d", s.rows)
+		}
+	})
+	t.Run("45%: the far chunk gets 88", func(t *testing.T) {
+		layer := rows24(0, 0, 9, "DE", "Berlin") + rows24(0, 9, 6, "DE", "Munich") + rows24(0, 16, 5, "DE", "Essen") + fillerDE() + chunks
+		out, stats := guessBuild(t, t.TempDir(), layer, &asn, nil, true)
+		checkCities(t, out, map[string]string{"10.0.40.9": "DE/Essen/88-asn-far"})
+		if s := statsOf(t, stats, asnHalfSource); s.rows != 0 {
+			t.Errorf("85 rows = %d", s.rows)
+		}
+	})
+	t.Run("no -fallback: no 85 rung", func(t *testing.T) {
+		layer := rows24(0, 0, 11, "DE", "Berlin") + rows24(0, 11, 9, "DE", "Munich") + fillerDE() + chunks
+		out, stats := guessBuild(t, t.TempDir(), layer, &asn, nil, false)
+		for _, s := range stats {
+			if s.name == asnHalfSource {
+				t.Error("rung 85 ran")
+			}
+		}
+		checkCities(t, out, map[string]string{"10.0.40.9": "DE/<nil>/<nil>"})
+	})
 }

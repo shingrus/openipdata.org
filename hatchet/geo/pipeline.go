@@ -842,7 +842,7 @@ type BuildMMDBOutput struct {
 	GeoNamesAll       string `json:"geonames_all"`
 	GeoNamesAllPlaced int    `json:"geonames_all_placed,omitempty"`
 	// Fallback is "on": the build passes -fallback, so the addresses still without a city
-	// get the guesses 82-asn-likely, 84-asn-near, 88-asn-far, 89-asn-anywhere and 89-country-near (only with the ASN prefixes)
+	// get the guesses 82-asn-likely, 84-asn-near, 85-asn-half, 88-asn-far, 89-asn-anywhere and 89-country-near (only with the ASN prefixes)
 	// and 86-country-main (always).
 	Fallback string `json:"fallback"`
 	// CoordinatesPlaced and CoordinatesUnplaced count the new records with a city
@@ -896,7 +896,7 @@ func (p *Pipeline) prepareGeoNames(ctx context.Context) (path, status string) {
 }
 
 // layerSummary matches mmdbbuilder's "layer <name>: R rows, P prefixes, S skipped". The
-// guesses print the same line (layer 80-asn-main, 82-asn-likely, 84-asn-near, 85-holder-city, 86-country-main,
+// guesses print the same line (layer 80-asn-main, 82-asn-likely, 84-asn-near, 85-asn-half, 85-holder-city, 86-country-main,
 // 87-rtt-network, 87-rtt-country, 88-asn-far, 89-asn-anywhere, 89-country-near),
 // so they are in the prefixes of the task output.
 var layerSummary = regexp.MustCompile(`(?m)^layer (\S+): \d+ rows, (\d+) prefixes, (\d+) skipped$`)

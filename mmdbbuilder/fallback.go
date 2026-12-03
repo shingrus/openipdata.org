@@ -11,6 +11,9 @@ package main
 //     addresses with a city, no minimum number of addresses.
 //  3. 84-asn-near: the city of the nearest piece of the same group that has a city, when
 //     that piece lies in the same /20. Decided per /24 chunk of the cityless part.
+//     85-asn-half: a chunk rung 3 gave nothing gets the main city of its group when that
+//     city holds at least half (asnHalfMinShare) of the group's addresses with a city, in
+//     every country, before the country rungs. Decided per /24 chunk.
 //  4. 85-holder-city: only for address space that no network announces (not even a prefix
 //     announced by two ASNs): the city of the most specific holder block (-holders) that
 //     covers it, when the block's country is the country of the address (holders.go).
@@ -57,6 +60,7 @@ const (
 	// sources start with 8); it is the last rung.
 	asnLikelySource   = "82-asn-likely"
 	asnNearSource     = "84-asn-near"
+	asnHalfSource     = "85-asn-half"
 	countryMainSource = "86-country-main"
 	asnFarSource      = "88-asn-far"
 	asnAnywhereSource = "89-asn-anywhere"
@@ -65,6 +69,10 @@ const (
 	// asnLikelyMinShare: the group's main city needs this share of its addresses with a
 	// city (no minimum number of addresses).
 	asnLikelyMinShare = 0.70
+	// asnHalfMinShare: for rung 85-asn-half the group's main city needs this share of its
+	// addresses with a city (no minimum number of addresses). It only applies to a chunk
+	// that rung 84 gave nothing.
+	asnHalfMinShare = 0.50
 	// countryMainMinShare: the country's main city needs this share of the country's
 	// addresses with a city.
 	countryMainMinShare = 0.30
@@ -254,7 +262,7 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 			}
 		})
 	}
-	qualified80, qualified82 := 0, 0
+	qualified80, qualified82, qualifiedHalf := 0, 0, 0
 	for _, g := range groups {
 		if g.main, g.ok = g.choose(asnMainMinShare, asnMainMinAddrs); g.ok {
 			qualified80++
@@ -262,6 +270,9 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 		if fallback {
 			if g.likely, g.likelyOK = g.choose(asnLikelyMinShare, 0); g.likelyOK && !g.ok {
 				qualified82++
+			}
+			if g.half, g.halfOK = g.choose(asnHalfMinShare, 0); g.halfOK && !g.ok && !g.likelyOK {
+				qualifiedHalf++
 			}
 		}
 	}
@@ -273,8 +284,8 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 	}
 
 	// Give every cityless part to the first rung that applies, in address order.
-	var r80, r82, r84, r85, r86, r88, r89, r89c rung
-	r80.stats.name, r82.stats.name, r84.stats.name, r85.stats.name, r86.stats.name, r88.stats.name, r89.stats.name, r89c.stats.name = asnMainSource, asnLikelySource, asnNearSource, holderCitySource, countryMainSource, asnFarSource, asnAnywhereSource, countryNearSource
+	var r80, r82, r84, r85h, r85, r86, r88, r89, r89c rung
+	r80.stats.name, r82.stats.name, r84.stats.name, r85h.stats.name, r85.stats.name, r86.stats.name, r88.stats.name, r89.stats.name, r89c.stats.name = asnMainSource, asnLikelySource, asnNearSource, asnHalfSource, holderCitySource, countryMainSource, asnFarSource, asnAnywhereSource, countryNearSource
 	r85.stats.skipped = holderSkipped
 	for _, l := range leaves {
 		p := pairs[l.rec]
@@ -353,6 +364,8 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 				x := c + (e-c)/2
 				if rec, ok := nearPiece(ps, x, asnNearSameBlock); ok {
 					r84.add(c, e, p.code, pairs[rec].spelled())
+				} else if g := groups[key]; g != nil && g.halfOK {
+					r85h.add(c, e, p.code, g.half)
 				} else if g := countries[p.code]; g != nil && g.ok {
 					r86.add(c, e, p.code, g.main)
 				} else if rec, ok := nearPiece(ps, x, asnFarSameBlock); ok {
@@ -384,6 +397,7 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 	r80.stats.note = fmt.Sprintf("asn-main: %d groups qualified of %d, %d addresses filled", qualified80, len(groups), r80.addrs)
 	r82.stats.note = fmt.Sprintf("asn-likely: %d groups qualified of %d, %d addresses filled", qualified82, len(groups), r82.addrs)
 	r84.stats.note = fmt.Sprintf("asn-near: %d addresses filled", r84.addrs)
+	r85h.stats.note = fmt.Sprintf("asn-half: %d groups qualified of %d, %d addresses filled", qualifiedHalf, len(groups), r85h.addrs)
 	r85.stats.note = fmt.Sprintf("holder-city: %d blocks, %d addresses filled", holderBlocks, r85.addrs)
 	r86.stats.note = fmt.Sprintf("country-main: %d countries qualified of %d, %d addresses filled", qualifiedCountries, len(countries), r86.addrs)
 	r88.stats.note = fmt.Sprintf("asn-far: %d addresses filled", r88.addrs)
@@ -393,7 +407,7 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 	if useASN {
 		ran = append(ran, &r80)
 		if fallback {
-			ran = append(ran, &r82, &r84)
+			ran = append(ran, &r82, &r84, &r85h)
 		}
 	}
 	if useHolders {
