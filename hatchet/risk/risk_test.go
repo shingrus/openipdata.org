@@ -203,6 +203,10 @@ func TestParseBuilderLine(t *testing.T) {
 	if !ok || out.Rows != 1200 || out.HostingPrefixes != 300 || out.TorAddresses != 20 || out.TorExits != 5 || out.VPNPrefixes != 12 || out.RelayPrefixes != 40 || out.BotnetAddresses != 6 || out.AttackerAddresses != 13 || out.AbuseAddresses != 8 || out.ConnectionPrefixes != 9 || out.CloudPrefixes != 11 || out.BotPrefixes != 77 || out.UnannouncedSeedBlocks != 150 || out.Skipped != 3 {
 		t.Errorf("%+v %v", out, ok)
 	}
+	// the extra "near:" line the builder prints after the summary does not break the parse
+	if o, ok := parseBuilderLine("wrote x (7 rows, 1 hosting prefixes, 1 tor addresses, 1 exits, 1 vpn prefixes, 1 relay prefixes, 1 botnet addresses, 1 attacker addresses, 1 abuse addresses, 1 connection prefixes, 1 cloud prefixes, 1 bot prefixes, 1 unannounced seed blocks, 1 skipped)\nnear: 12 /24s with 5 or more flagged addresses\n"); !ok || o.Rows != 7 {
+		t.Errorf("near line: %+v %v", o, ok)
+	}
 	// the line of the builder before the bot count (no "bot prefixes") is not read
 	old := "wrote x (1 rows, 1 hosting prefixes, 1 tor addresses, 1 exits, 1 vpn prefixes, 1 relay prefixes, 1 botnet addresses, 1 attacker addresses, 1 abuse addresses, 1 connection prefixes, 1 cloud prefixes, 1 unannounced seed blocks, 1 skipped)"
 	for _, s := range []string{"", "wrote x (1 rows)", "done", old} {

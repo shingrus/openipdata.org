@@ -181,6 +181,9 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 	if x.connection != "" {
 		m["connection"] = mmdbtype.String(x.connection)
 	}
+	if x.near > 0 {
+		m["network_flagged"] = mmdbtype.Uint16(x.near)
+	}
 	if x.provider != "" {
 		m["cloud_provider"] = mmdbtype.String(x.provider)
 		if x.region != "" {
@@ -257,6 +260,7 @@ type riskExtra struct {
 	attackerLists                        uint16 // with flagAttacker: the most blocklists that name the address
 	abuseHits                            uint32 // with flagAbuse
 	abuseLast                            string // YYYY-MM-DD, with flagAbuse
+	near                                 uint16 // flagged addresses in the /24 (nearMinFlagged to 256); information only
 }
 
 // cloudProviderOrder is the fixed list of cloud provider ids; the earlier one wins when two
@@ -299,7 +303,11 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	if v, ok := m["attacker_lists"].(mmdbtype.Uint16); ok {
 		lists = uint16(v)
 	}
-	return f, riskExtra{attackerLists: lists, bot: string(bot), vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
+	var near uint16
+	if v, ok := m["network_flagged"].(mmdbtype.Uint16); ok {
+		near = uint16(v)
+	}
+	return f, riskExtra{near: near, attackerLists: lists, bot: string(bot), vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
 }
 
 // riskRow is one valid input row.
@@ -314,6 +322,21 @@ type riskStats struct {
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
+	// near is the number of IPv4 /24s with nearMinFlagged or more flagged addresses (not in the
+	// summary line, which hatchet parses; printed as its own line)
+	near int
+}
+
+// nearMinFlagged is the fewest distinct single IPv4 addresses with a botnet, attacker or abuse
+// flag that make a /24 carry the key network_flagged on every address. Information only, never
+// in the score: measured 2026-12-03 on two snapshots of a public blocklist 4 days apart, an
+// unlisted address was newly listed 0.0015% of the time in a /24 with none listed, 0.8% with 5
+// to 9, 1.5% with 10 to 29 and 4.5% with 30 or more, too low per address for a score.
+const nearMinFlagged = 5
+
+// nearSummary is the line printed after the summary line.
+func nearSummary(s riskStats) string {
+	return fmt.Sprintf("near: %d /24s with %d or more flagged addresses", s.near, nearMinFlagged)
 }
 
 // riskNonPublic is a copy of hatchet/ipdata's NonPublicV4 and nonPublicV6 (mmdbbuilder must not
@@ -823,6 +846,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			if add.provider != "" {
 				x.provider, x.region = add.provider, add.region
 			}
+			if add.near > 0 {
+				x.near = add.near
+			}
 			// hosting wins: a record with the hosting flag keeps no connection
 			if (f|addFlags)&flagHosting != 0 && x.connection != "" {
 				x.connection = ""
@@ -871,6 +897,13 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	}
 	// Every public address starts as unannounced; the network rows (the announced prefixes)
 	// then replace or clear it. Without a network row nothing is known, so nothing is added.
+	// flagged counts the distinct single IPv4 addresses with a botnet, attacker or abuse row, per /24.
+	flagged := map[netip.Addr]bool{}
+	for _, row := range rows {
+		if a := row.prefix.Addr(); a.Is4() && row.prefix.Bits() == 32 && (row.kind == "botnet" || row.kind == "attacker" || row.kind == "abuse") {
+			flagged[a] = true
+		}
+	}
 	hasNetwork := false
 	for _, row := range rows {
 		if row.kind == "network" {
@@ -943,6 +976,26 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			return stats, fmt.Errorf("insert a %s row: %w", row.kind, err)
 		}
 		stats.rows++
+	}
+	// Neighbours: every address of a /24 with enough flagged addresses gets the count, whether
+	// flagged or not, with or without another record.
+	perNet := map[netip.Prefix]int{}
+	for a := range flagged {
+		p, _ := a.Prefix(24)
+		perNet[p]++
+	}
+	nets := make([]netip.Prefix, 0, len(perNet))
+	for p, n := range perNet {
+		if n >= nearMinFlagged {
+			nets = append(nets, p)
+		}
+	}
+	sort.Slice(nets, func(i, j int) bool { return nets[i].Addr().Less(nets[j].Addr()) })
+	for _, p := range nets {
+		if err := writer.InsertFunc(ipNet(p), merge(0, riskExtra{near: uint16(perNet[p])})); err != nil {
+			return stats, errors.New("insert a neighbours row")
+		}
+		stats.near++
 	}
 	return stats, writeAtomic(writer, outPath)
 }

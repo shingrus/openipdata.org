@@ -101,8 +101,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-22:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,network_flagged,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-23:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -822,5 +822,45 @@ func TestRiskPanelWithReasons(t *testing.T) {
 		if x.Tick || x.K == "Hosting" {
 			t.Errorf("pair %+v stays", x)
 		}
+	}
+}
+
+func TestRiskNeighbours(t *testing.T) {
+	s := riskServer(t)
+	// a flagged address: the count before the score, the score as without the key
+	b := get(s, "GET", "/json/198.18.7.3").Body.String()
+	if !strings.Contains(b, `"attacker_lists":5,"network_flagged":5,"risk_score":60,"risk_level":"medium"`) {
+		t.Errorf("flagged: %s", b)
+	}
+	// an unflagged address: score 0, level none, and the key
+	b = get(s, "GET", "/json/198.18.7.9").Body.String()
+	if !strings.Contains(b, `"network_flagged":5,"risk_score":0,"risk_level":"none"`) {
+		t.Errorf("unflagged: %s", b)
+	}
+	// a /24 without the key
+	if b = get(s, "GET", "/json/198.51.100.200").Body.String(); strings.Contains(b, "network_flagged") {
+		t.Errorf("no key: %s", b)
+	}
+	// the panel pair sits after Attacker and before Tor, with and without reasons
+	for ip, reasons := range map[string]bool{"198.18.7.3": true, "198.18.7.9": false} {
+		pg := get(s, "GET", "/?"+ip).Body.String()
+		i, j := strings.Index(pg, "Neighbours"), strings.Index(pg, "<span>Tor ")
+		if i < 0 || j < i || !strings.Contains(pg, `<span>Neighbours <b class="mono">5 of 256 flagged</b></span>`) {
+			t.Errorf("%s panel: neighbours at %d, tor at %d", ip, i, j)
+		}
+		if reasons != strings.Contains(pg, `class="rw"`) {
+			t.Errorf("%s reasons layout", ip)
+		}
+	}
+	// values outside 5 to 256 are dropped
+	for _, n := range []uint16{0, 4, 257} {
+		r := riskRecord{NetworkFlagged: n}
+		r.norm()
+		if r.NetworkFlagged != 0 {
+			t.Errorf("%d kept", n)
+		}
+	}
+	if rec, st := riskDecide(riskRecord{NetworkFlagged: 9, hasConn: true}); st != riskNone || rec.NetworkFlagged != 9 {
+		t.Errorf("only the key: %+v %v", rec, st)
 	}
 }

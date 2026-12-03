@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"net/netip"
@@ -467,6 +468,12 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"198.51.100.128/28,bot,googlebot",
 		"198.51.100.144/28,network,",
 		"198.51.100.144/28,bot,chatgpt-user",
+		"198.18.7.0/24,network,",
+		"198.18.7.1/32,attacker,5",
+		"198.18.7.2/32,attacker,5",
+		"198.18.7.3/32,attacker,5",
+		"198.18.7.4/32,attacker,5",
+		"198.18.7.5/32,attacker,5",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -1307,5 +1314,139 @@ func TestSkippedKnownBot(t *testing.T) {
 	}
 	if _, err := build("#skipped known_bot,nosuchflag"); err == nil {
 		t.Error("unknown flag accepted")
+	}
+}
+
+// near counts the distinct flagged single addresses of a /24; information only.
+func TestRiskNeighbours(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.0.0.0/8,network,",
+		"9.0.0.0/8,network,hosting",
+		// 4 flagged: no key anywhere in the /24
+		"8.1.1.1/32,botnet,Mirai",
+		"8.1.1.2/32,attacker,4",
+		"8.1.1.3/32,abuse,hits=3;last=2026-11-20",
+		"8.1.1.4/32,botnet,Mirai",
+		// 5 flagged by three kinds; .5 has two flags and counts once
+		"8.2.2.1/32,botnet,Mirai",
+		"8.2.2.2/32,attacker,4",
+		"8.2.2.3/32,attacker,3",
+		"8.2.2.4/32,botnet,",
+		"8.2.2.5/32,botnet,Emotet",
+		"8.2.2.5/32,attacker,4",
+		// a hosting /24 with 5 flagged
+		"9.3.3.1/32,botnet,Mirai",
+		"9.3.3.2/32,botnet,Mirai",
+		"9.3.3.3/32,botnet,Mirai",
+		"9.3.3.4/32,botnet,Mirai",
+		"9.3.3.5/32,botnet,Mirai",
+		// split by a connection row and a more specific network row
+		"8.4.4.0/25,connection,residential",
+		"8.4.4.200/29,network,hosting",
+		"8.4.4.1/32,botnet,a",
+		"8.4.4.2/32,botnet,a",
+		"8.4.4.3/32,botnet,a",
+		"8.4.4.4/32,botnet,a",
+		"8.4.4.130/32,botnet,a",
+		// a known bot: score 0 and the key
+		"8.5.5.0/28,bot,googlebot",
+		"8.5.5.100/32,botnet,a",
+		"8.5.5.101/32,botnet,a",
+		"8.5.5.102/32,botnet,a",
+		"8.5.5.103/32,botnet,a",
+		"8.5.5.104/32,botnet,a",
+	})
+	if stats.near != 4 {
+		t.Errorf("near %d", stats.near)
+	}
+	for _, ip := range []string{"8.1.1.1", "8.1.1.9"} {
+		if raw := lookupRaw(t, r, ip); raw["network_flagged"] != nil {
+			t.Errorf("%s: key with 4 flagged: %v", ip, raw)
+		}
+	}
+	get := func(ip string) map[string]any {
+		raw := lookupRaw(t, r, ip)
+		if v, ok := raw["network_flagged"].(uint64); ok {
+			raw["network_flagged"] = int(v)
+		}
+		return raw
+	}
+	for _, ip := range []string{"8.2.2.1", "8.2.2.5", "8.2.2.200"} {
+		if raw := get(ip); raw["network_flagged"] != 5 {
+			t.Errorf("%s: %v", ip, raw)
+		}
+	}
+	// an unflagged address of an announced, non-hosting network has a record with only the key
+	if raw := get("8.2.2.200"); len(raw) != 1 {
+		t.Errorf("only the key: %v", raw)
+	}
+	// the score and reasons of a flagged address are the same as without the key
+	if raw := get("8.2.2.5"); raw["risk_score"] != uint64(100) || len(raw["risk_reasons"].([]any)) != 2 {
+		t.Errorf("score: %v", raw)
+	}
+	// hosting /24: the unflagged address keeps hosting and its score
+	if raw := get("9.3.3.200"); raw["network_flagged"] != 5 || raw["hosting"] != true || raw["risk_score"] == nil {
+		t.Errorf("hosting: %v", raw)
+	}
+	// split /24: both halves and the hosting part carry the count
+	for _, ip := range []string{"8.4.4.50", "8.4.4.130", "8.4.4.201", "8.4.4.250"} {
+		if raw := get(ip); raw["network_flagged"] != 5 {
+			t.Errorf("%s: %v", ip, raw)
+		}
+	}
+	if raw := get("8.4.4.50"); raw["connection"] != "residential" {
+		t.Errorf("connection kept: %v", raw)
+	}
+	if raw := get("8.4.4.201"); raw["hosting"] != true || raw["connection"] != nil {
+		t.Errorf("hosting part: %v", raw)
+	}
+	// a known bot keeps score 0 and gets the key
+	raw := get("8.5.5.3")
+	if raw["known_bot"] != "googlebot" || raw["network_flagged"] != 5 || raw["risk_score"] != nil {
+		t.Errorf("known bot: %v", raw)
+	}
+}
+
+// With no address of a /24 flagged 5 times the file has no network_flagged key and the stats say 0.
+func TestRiskNeighboursOnlyKey(t *testing.T) {
+	// no network rows: no unannounced seed, so an unflagged address has a record with only the key
+	r, stats := buildBotnet(t, []string{
+		"7.7.7.1/32,attacker,3", "7.7.7.2/32,attacker,3", "7.7.7.3/32,attacker,3", "7.7.7.4/32,attacker,3", "7.7.7.5/32,attacker,3",
+	})
+	if stats.near != 1 {
+		t.Fatalf("near %d", stats.near)
+	}
+	raw := lookupRaw(t, r, "7.7.7.99")
+	if len(raw) != 1 || raw["network_flagged"] == nil {
+		t.Errorf("only the key: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "7.7.7.1"); raw["risk_score"] == nil || raw["attacker"] != true || raw["network_flagged"] == nil {
+		t.Errorf("flagged: %v", raw)
+	}
+	// 4 flagged: no near line, no key
+	r, stats = buildBotnet(t, []string{
+		"7.7.7.1/32,attacker,3", "7.7.7.2/32,attacker,3", "7.7.7.3/32,attacker,3", "7.7.7.4/32,attacker,3", "7.7.7.4/32,botnet,x",
+	})
+	if stats.near != 0 {
+		t.Errorf("near %d", stats.near)
+	}
+	if raw := lookupRaw(t, r, "7.7.7.4"); raw["network_flagged"] != nil {
+		t.Errorf("key: %v", raw)
+	}
+}
+
+// Without a /24 of 5 flagged addresses the file does not hold the key at all (so it is the file
+// the builder wrote before the key existed, apart from the build epoch).
+func TestRiskNeighboursAbsent(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "risk.mmdb")
+	in := writeRiskCSV(t, dir, "in.csv.gz", []string{"prefix,kind,value", "8.0.0.0/8,network,", "8.1.1.1/32,botnet,a", "8.1.1.2/32,botnet,a", "8.1.1.3/32,botnet,a", "8.1.1.4/32,botnet,a", "8.1.1.4/32,attacker,3"})
+	stats, err := buildRisk(in, out)
+	if err != nil || stats.near != 0 {
+		t.Fatal(err, stats)
+	}
+	b, _ := os.ReadFile(out)
+	if bytes.Contains(b, []byte("network_flagged")) {
+		t.Error("the key is in the file")
 	}
 }

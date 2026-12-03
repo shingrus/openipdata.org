@@ -41,37 +41,41 @@ var cloudRegionRE = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
 // riskRecord is a record of the ip2risk MMDB. A key is present only when true
 // or known.
 type riskRecord struct {
-	Hosting       bool     `maxminddb:"hosting"`
-	Tor           bool     `maxminddb:"tor"`
-	TorExit       bool     `maxminddb:"tor_exit"`
-	Relay         bool     `maxminddb:"relay"`
-	VPN           bool     `maxminddb:"vpn"`
-	VPNProvider   string   `maxminddb:"vpn_provider"` // a slug, only when known
-	Unannounced   bool     `maxminddb:"unannounced"`
-	Abuse         bool     `maxminddb:"abuse"`           // probed the trap paths of our own sites
-	AbuseHits     uint32   `maxminddb:"abuse_hits"`      // hits in the 30 day window (90 days when AbuseOld)
-	AbuseLastSeen string   `maxminddb:"abuse_last_seen"` // YYYY-MM-DD
-	AbuseOld      bool     `maxminddb:"abuse_old"`       // met only over the last 90 days
-	Botnet        bool     `maxminddb:"botnet"`
-	BotnetFamily  string   `maxminddb:"botnet_family"`
-	Attacker      bool     `maxminddb:"attacker"`
-	AttackerLists uint16   `maxminddb:"attacker_lists"` // blocklists that name the address
-	Score         uint16   `maxminddb:"risk_score"`
-	Level         string   `maxminddb:"risk_level"`
-	Reasons       []string `maxminddb:"risk_reasons"`
-	Connection    string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
-	CloudProvider string   `maxminddb:"cloud_provider"`
-	CloudRegion   string   `maxminddb:"cloud_region"`
-	KnownBot      string   `maxminddb:"known_bot"`      // a slug of botNames
-	KnownBotKind  string   `maxminddb:"known_bot_kind"` // crawler or user
-	hasConn       bool     // set by norm: the record had a connection key, whatever its value
-	clipped       bool     // set by norm: Reasons had more than 8 entries
+	Hosting        bool     `maxminddb:"hosting"`
+	Tor            bool     `maxminddb:"tor"`
+	TorExit        bool     `maxminddb:"tor_exit"`
+	Relay          bool     `maxminddb:"relay"`
+	VPN            bool     `maxminddb:"vpn"`
+	VPNProvider    string   `maxminddb:"vpn_provider"` // a slug, only when known
+	Unannounced    bool     `maxminddb:"unannounced"`
+	Abuse          bool     `maxminddb:"abuse"`           // probed the trap paths of our own sites
+	AbuseHits      uint32   `maxminddb:"abuse_hits"`      // hits in the 30 day window (90 days when AbuseOld)
+	AbuseLastSeen  string   `maxminddb:"abuse_last_seen"` // YYYY-MM-DD
+	AbuseOld       bool     `maxminddb:"abuse_old"`       // met only over the last 90 days
+	Botnet         bool     `maxminddb:"botnet"`
+	BotnetFamily   string   `maxminddb:"botnet_family"`
+	Attacker       bool     `maxminddb:"attacker"`
+	AttackerLists  uint16   `maxminddb:"attacker_lists"` // blocklists that name the address
+	Score          uint16   `maxminddb:"risk_score"`
+	Level          string   `maxminddb:"risk_level"`
+	Reasons        []string `maxminddb:"risk_reasons"`
+	Connection     string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
+	CloudProvider  string   `maxminddb:"cloud_provider"`
+	CloudRegion    string   `maxminddb:"cloud_region"`
+	KnownBot       string   `maxminddb:"known_bot"`       // a slug of botNames
+	KnownBotKind   string   `maxminddb:"known_bot_kind"`  // crawler or user
+	NetworkFlagged uint16   `maxminddb:"network_flagged"` // per /24: addresses with a botnet, attacker or abuse flag (5 to 256); information only
+	hasConn        bool     // set by norm: the record had a connection key, whatever its value
+	clipped        bool     // set by norm: Reasons had more than 8 entries
 }
 
 // norm trims what a page or the API repeats: the strings are short in a good
 // file and are cut here in a bad one.
 func (r *riskRecord) norm() {
-	r.hasConn = r.Connection != "" || r.CloudProvider != "" || r.KnownBot != ""
+	if r.NetworkFlagged < 5 || r.NetworkFlagged > 256 {
+		r.NetworkFlagged = 0
+	}
+	r.hasConn = r.Connection != "" || r.CloudProvider != "" || r.KnownBot != "" || r.NetworkFlagged != 0
 	if b, ok := botNames[r.KnownBot]; ok {
 		r.KnownBotKind = b.kind // the table decides, whatever the file says
 	} else {
@@ -151,14 +155,14 @@ func (s *server) riskCheck(a netip.Addr) (rec riskRecord, st riskState) {
 }
 
 // riskDecide classifies a decoded record. A usable score and level is riskFound.
-// A record with only a connection, cloud provider or known bot (no flag, no score, no
+// A record with only a connection, cloud provider, known bot or neighbour count (no flag, no score, no
 // level) means "no flag; information known": riskNone, carrying it. Anything else is unusable.
 func riskDecide(rec riskRecord) (riskRecord, riskState) {
 	if rec.valid() {
 		return rec, riskFound
 	}
 	if rec.Score == 0 && rec.Level == "" && !rec.flags() && rec.hasConn {
-		return riskRecord{Connection: rec.Connection, CloudProvider: rec.CloudProvider, CloudRegion: rec.CloudRegion, KnownBot: rec.KnownBot, KnownBotKind: rec.KnownBotKind}, riskNone
+		return riskRecord{Connection: rec.Connection, CloudProvider: rec.CloudProvider, CloudRegion: rec.CloudRegion, KnownBot: rec.KnownBot, KnownBotKind: rec.KnownBotKind, NetworkFlagged: rec.NetworkFlagged}, riskNone
 	}
 	return riskRecord{}, riskUnknown
 }
@@ -362,6 +366,9 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 			v = "on " + strconv.Itoa(int(rec.AttackerLists)) + " lists"
 		}
 		p = append(p, riskPair{K: "Attacker", V: v})
+	}
+	if rec.NetworkFlagged > 0 {
+		p = append(p, riskPair{K: "Neighbours", V: strconv.Itoa(int(rec.NetworkFlagged)) + " of 256 flagged"})
 	}
 	no := func(flag string) string {
 		if skipped[flag] {

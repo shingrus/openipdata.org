@@ -351,6 +351,9 @@ func runRisk(args []string) {
 		os.Exit(1)
 	}
 	fmt.Println(riskSummary(*out, stats))
+	if stats.near > 0 {
+		fmt.Println(nearSummary(stats))
+	}
 }
 
 func runGaps(args []string) {

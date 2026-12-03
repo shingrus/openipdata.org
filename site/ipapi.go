@@ -43,24 +43,25 @@ type ipJSON struct {
 	// The risk file (ip2risk.mmdb); each key only when true or known. With the file
 	// loaded, an address with no record has risk_score 0 and risk_level "none";
 	// without the file there is no risk key at all.
-	Hosting       bool     `json:"hosting,omitempty"`
-	Unannounced   bool     `json:"unannounced,omitempty"`
-	Abuse         bool     `json:"abuse,omitempty"`
-	AbuseHits     uint32   `json:"abuse_hits,omitempty"`
-	AbuseLastSeen string   `json:"abuse_last_seen,omitempty"`
-	AbuseOld      bool     `json:"abuse_old,omitempty"` // the rule was met only over the last 90 days (weight 40, not 80)
-	Tor           bool     `json:"tor,omitempty"`
-	TorExit       bool     `json:"tor_exit,omitempty"`
-	Relay         bool     `json:"relay,omitempty"`
-	VPN           bool     `json:"vpn,omitempty"`
-	VPNProvider   string   `json:"vpn_provider,omitempty"` // the provider's slug (mullvad, nordvpn, ...), only when known
-	Botnet        bool     `json:"botnet,omitempty"`
-	BotnetFamily  string   `json:"botnet_family,omitempty"`
-	Attacker      bool     `json:"attacker,omitempty"`       // on 3 or more public blocklists (ipsum)
-	AttackerLists uint16   `json:"attacker_lists,omitempty"` // how many
-	RiskScore     *uint16  `json:"risk_score,omitempty"`
-	RiskLevel     string   `json:"risk_level,omitempty"`
-	RiskReasons   []string `json:"risk_reasons,omitempty"`
+	Hosting        bool     `json:"hosting,omitempty"`
+	Unannounced    bool     `json:"unannounced,omitempty"`
+	Abuse          bool     `json:"abuse,omitempty"`
+	AbuseHits      uint32   `json:"abuse_hits,omitempty"`
+	AbuseLastSeen  string   `json:"abuse_last_seen,omitempty"`
+	AbuseOld       bool     `json:"abuse_old,omitempty"` // the rule was met only over the last 90 days (weight 40, not 80)
+	Tor            bool     `json:"tor,omitempty"`
+	TorExit        bool     `json:"tor_exit,omitempty"`
+	Relay          bool     `json:"relay,omitempty"`
+	VPN            bool     `json:"vpn,omitempty"`
+	VPNProvider    string   `json:"vpn_provider,omitempty"` // the provider's slug (mullvad, nordvpn, ...), only when known
+	Botnet         bool     `json:"botnet,omitempty"`
+	BotnetFamily   string   `json:"botnet_family,omitempty"`
+	Attacker       bool     `json:"attacker,omitempty"`        // on 3 or more public blocklists (ipsum)
+	AttackerLists  uint16   `json:"attacker_lists,omitempty"`  // how many
+	NetworkFlagged uint16   `json:"network_flagged,omitempty"` // addresses of the /24 with a botnet, attacker or abuse flag (5 or more); information only, never in the score
+	RiskScore      *uint16  `json:"risk_score,omitempty"`
+	RiskLevel      string   `json:"risk_level,omitempty"`
+	RiskReasons    []string `json:"risk_reasons,omitempty"`
 }
 
 // ipJSONFields are the JSON field names of ipJSON in struct order (for llms.txt),
@@ -87,6 +88,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 		out.CloudProvider, out.CloudRegion = r.CloudProvider, r.CloudRegion
 		out.KnownBot, out.KnownBotKind = r.KnownBot, r.KnownBotKind
 		out.Connection = connectionOf(r, st, info.Conn) // hosting wins, then the /24 value, then the category
+		out.NetworkFlagged = r.NetworkFlagged
 	}
 	if st == riskFound {
 		out.Hosting, out.Unannounced, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Unannounced, r.Tor, r.TorExit, r.Relay, r.Botnet
