@@ -509,7 +509,7 @@ probes (+1.7 points) at about 41% precision. `locate` also makes a second layer 
 
 | Task | Runs after | Does |
 |---|---|---|
-| `import` | | reads the CSV (plain or gzip, found by its first bytes) of the inbox `/var/lib/openipdata/mlab/inbox/`: the input `file` is a base name there (no path, `.csv` or `.csv.gz`), empty = the newest file. The file is untrusted: columns are found by the header (`client24,hop_ip,from_end,traces`, `first_day` optional), a bad row is counted by reason and never echoed (wrong column count, line over 4 KB, bad client /24, bad hop, `from_end` not 0 to 2, `traces` not a number of at least 1, a client or hop that is not public IPv4), `traces` above 1,000,000 count as 1,000,000, at most 200M rows are read and at least 100,000 must be valid (else a clear error that is not retried). Rows of the same (client /24, hop) are merged (smallest `from_end`, traces added). Writes `/var/lib/openipdata/mlab/pairs.csv.gz` (sorted by /24 then hop, through a `.tmp` file), replacing the last one: each export is the whole current window. At most 40M distinct pairs (12 bytes each in memory) |
+| `import` | | reads the CSV (plain or gzip, found by its first bytes) of the inbox `/var/lib/openipdata/mlab/inbox/`: the input `file` is a base name there (no path, `.csv` or `.csv.gz`), empty = the newest file. The file is untrusted: columns are found by the header (`client24,hop_ip,from_end,traces`, `first_day` optional), a bad row is counted by reason and never echoed (wrong column count, line over 4 KB, bad client /24, bad hop, `from_end` not 0 to 2, `traces` not a number of at least 1, a client or hop that is not public IPv4), `traces` above 1,000,000 count as 1,000,000, at most 200M rows are read and at least 100,000 must be valid (else a clear error that is not retried). Rows of the same (client /24, hop) are merged (smallest `from_end`, traces added). Writes `/var/lib/openipdata/mlab/pairs.csv.gz` (sorted by /24 then hop, through a `.tmp` file), replacing the last one: each export is the whole current window. At most 80M distinct pairs (12 bytes each in memory) |
 | `resolve-names` | `import` | PTR names of the distinct hop IPs with the same resolver as `resolve-ips` (system resolver, or the local resolver of `PTR_RESOLVER`, then DoH), stored in `public.mlab_hop_names` (`ip`, `ptr`, `status` ok / not_found / error, `resolved_at`; created by this task with `CREATE TABLE IF NOT EXISTS`). An ok or not_found answer younger than 60 days is skipped; errors are asked again every run (an error never replaces an older ok or not_found row). Answers are stored 2000 at a time, so a retry or the next run goes on where this one stopped. A soft budget of 3 hours ends it cleanly (`stopped: time`, `left`); a DNS problem never fails the task, only a database error or a cancellation does. Rows of IPs that are not in the current pairs file and older than 200 days are deleted |
 | `locate` | `resolve-names` | per client /24 two rounds. R: the hops whose name the production rules decode to a city (the legacy `public.generated_rules`, then the candidate rules as `resolve-ips` tries them: the LLM rules of `public.rdns_city_rules`, the Hoiho rules of `public.rdns_hoiho_rules`, the learned ranks 1 to 3) vote, each with the traces it has there (`from_end` 0 to 2 count the same); the city (country and normalised name) with the largest weight wins. No winner (no rule city, or a tie): M. The hops with a city in a record of our published MMDB vote the same way, but only when the record's `city_source` is `70-geofeeds`, `60-whois`, `40-hosting`, `50-ix` or `38-asn-geofeed` (`mmdbStrongSources`; never a guess, `25-bgp`, `30-pdb`, `35-rdns-wide`, `36-mlab`, `65-rdns`, `67-rdns-names`), and not a hop inside the client /24 itself. Only a city in the client /24's country (the country of its `.1` in the MMDB) votes; a client with no country does not vote. A tie in both rounds gives none. The MMDB is this workflow's own copy from the private R2 bucket in `/var/lib/openipdata/mlab/` (same dated key, ETag and saved-copy rule as `locate` of `resolve-ips`) and is read by `mmdbbuilder lookup -in ... -out ... -with-source -countries`; without a usable MMDB the M round and the country check are skipped (reported in `mmdb` and `mmdb_reason`) and the rules still work. Writes `/var/lib/openipdata/mlab/36-mlab.csv.gz` (the layer format, source `mlab`, sorted by prefix, through a `.tmp` file). Fewer than 1,000 rows fail the task without replacing the old file. Then, from the same pairs and the same lookup run (which also returns the city and `city_source` of each client `.1`), it writes `/var/lib/openipdata/mlab/36-same-router.csv.gz` (source `mlab-router`; see "Router layer" below). That layer never fails the task: fewer than 1,000 rows or no MMDB removes its file and is reported in `router_layer` |
 | `upload` | `locate` | puts the layer at the fixed key `internal/layers/36-mlab.csv.gz` in the private R2 bucket (sha256 in the object's metadata; an identical object is not sent again, its upload time is renewed; `force_upload` always sends). When `locate` left a `36-same-router.csv.gz`, it is put at `internal/layers/36-same-router.csv.gz` the same way; no file: nothing is sent and the object stays. No health-check ping: the workflow is manual |
@@ -542,13 +542,13 @@ and city from one of `70-geofeeds`, `60-whois`, `40-hosting`, `50-ix`, `38-asn-g
 `39-github-geofeeds`, `65-rdns`, `67-rdns-names` or `35-speedtest-site`; every other one is weak. A hop (outside the client's own /24) serves a city when at
 least 3 strong client /24s are behind it, all in one city, and at most 300 client /24s (strong and weak) are behind it. A weak client /24 takes the city with
 the largest trace weight over the routers that serve one (a tie gives none) when its country is the client's country in our MMDB. Fewer than 1,000 rows remove
-the local file and the R2 object is not renewed. The cap counts the client /24s seen in the export, so use a 21-day window.
+the local file and the R2 object is not renewed. The cap counts the client /24s seen in the export, so 300 holds for a 21-day and a 90-day window; the export window is 90 days.
 
 ### M-Lab export
 
 #### Hop export
 
-Run this query in the BigQuery console (project `measurement-lab`; the owner's Google account is in the M-Lab Discuss group, which makes the query free). Change only the two dates; the last 21 days is the window to use (the router layer's cap `routerMaxClients` = 300 was measured for 21 days) (about 8.5M rows and 0.3 GB a week; a longer result can pass the size BigQuery saves to Google Drive in one file). Use one window per export: the import replaces the last one.
+Run this query in the BigQuery console (project `measurement-lab`; the owner's Google account is in the M-Lab Discuss group, which makes the query free). The window to use is the last 90 days, run as three queries of 30 days each (about 18M rows and 0.5 GB per 30-day window; one 90-day result is too large for the single file BigQuery saves to Google Drive). Change only the two dates in the `WHERE` line; for example `2026-09-03` to `2026-10-02`, `2026-10-03` to `2026-11-01` and `2026-11-02` to `2026-12-01`. Use one 90-day window per export: the import replaces the last one.
 
 ```sql
 SELECT
@@ -558,7 +558,7 @@ SELECT
   COUNT(*) AS traces
 FROM `measurement-lab.ndt_raw.scamper1`,
      UNNEST(raw.Tracelb.nodes) AS hop WITH OFFSET AS pos
-WHERE date BETWEEN '2026-11-07' AND '2026-11-13'
+WHERE date BETWEEN '2026-09-03' AND '2026-10-02'
   AND STRPOS(raw.Tracelb.dst, ':') = 0
   AND pos >= ARRAY_LENGTH(raw.Tracelb.nodes) - 3
   AND hop.addr != raw.Tracelb.dst
@@ -567,18 +567,23 @@ GROUP BY client24, hop_ip
 HAVING client24 IS NOT NULL
 ```
 
-1. Save the result: "Save results" -> CSV (Google Drive), then download the file from Drive (a large result is split into several files by BigQuery; if so, run the query again for a shorter window, or concatenate the files without their repeated header lines).
-2. Copy it to the worker VM into the inbox, owned by the `openipdata` user:
+1. For each of the three windows save the result: "Save results" -> CSV (Google Drive), then download the file from Drive (`w1.csv`, `w2.csv`, `w3.csv`).
+2. Join them into one gzipped file with one header line (the import merges repeated (client /24, hop) pairs itself: smallest `from_end`, traces added):
 
    ```bash
-   scp bq-results-*.csv vm:/tmp/mlab.csv
-   ssh vm 'sudo install -d -o openipdata -g openipdata -m 0750 /var/lib/openipdata/mlab/inbox &&
-           sudo install -o openipdata -g openipdata -m 0640 /tmp/mlab.csv /var/lib/openipdata/mlab/inbox/mlab-2026-11.csv && rm /tmp/mlab.csv'
+   { head -n 1 w1.csv; tail -q -n +2 w1.csv w2.csv w3.csv; } | gzip > mlab-2026-12.csv.gz
    ```
 
-   Gzip is fine too (`mlab-2026-11.csv.gz`).
-3. Start `import-mlab` in Hatchet (input `{}` takes the newest file of the inbox, or `{"file": "mlab-2026-11.csv"}`), or run `sudo -u openipdata openipdata-worker run-mlab` on the VM (it needs the env file: `PGSQL` and `R2`).
-4. The next `build-geo-data` run uses the layer. The layer is used for 45 days; export again about once a month.
+3. Copy it to the worker VM into the inbox, owned by the `openipdata` user:
+
+   ```bash
+   scp mlab-2026-12.csv.gz vm:/tmp/mlab.csv.gz
+   ssh vm 'sudo install -d -o openipdata -g openipdata -m 0750 /var/lib/openipdata/mlab/inbox &&
+           sudo install -o openipdata -g openipdata -m 0640 /tmp/mlab.csv.gz /var/lib/openipdata/mlab/inbox/mlab-2026-12.csv.gz && rm /tmp/mlab.csv.gz'
+   ```
+
+4. Start `import-mlab` in Hatchet (input `{}` takes the newest file of the inbox, or `{"file": "mlab-2026-12.csv.gz"}`), or run `sudo -u openipdata openipdata-worker run-mlab` on the VM (it needs the env file: `PGSQL` and `R2`).
+5. The name lookups (`resolve-names`) of the first 90-day import may stop at their 3-hour budget; the next import looks up the hops left. The next `build-geo-data` run uses the layer. The layer is used for 45 days; export again about once a month.
 
 #### Reply-time export
 

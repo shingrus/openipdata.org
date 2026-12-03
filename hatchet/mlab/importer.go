@@ -21,8 +21,8 @@ import (
 const (
 	// maxRows caps the data lines read (good or bad): a file of garbage or a decompression bomb stops here.
 	maxRows = 200_000_000
-	// maxPairs caps the pairs held in memory (12 bytes each: 480 MB; growing the slice peaks near 1.1 GB).
-	maxPairs = 40_000_000
+	// maxPairs caps the pairs held in memory (12 bytes each: 960 MB; growing the slice peaks near 2.2 GB).
+	maxPairs = 80_000_000
 	// minValidRows is the least a plausible export has (about 8.5M a week); less is a wrong file.
 	minValidRows = 100_000
 	// maxTraces caps one row's trace count: a count above it is a broken or hostile value.

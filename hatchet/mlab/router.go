@@ -11,7 +11,7 @@ const (
 	// routerMinClients is the fewest strong client /24s behind a router for it to serve a city.
 	routerMinClients = 3
 	// routerMaxClients is the most client /24s (strong and weak) behind a router that still serves
-	// a city. It counts the client /24s seen in the export, so 300 is for a 21-day window.
+	// a city. It counts the client /24s seen in the export; 300 was measured on a 21-day and a 90-day window.
 	routerMaxClients = 300
 
 	// routerMinLayerRows: a router layer with fewer rows is not written (and the old file is removed).
