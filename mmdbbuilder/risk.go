@@ -38,19 +38,23 @@ const (
 	flagAttacker // an address on 3 or more public blocklists (stamparm/ipsum)
 )
 
-// Reason weights. The values are a first guess, not measured. proxy is reserved for a
-// later input kind: nothing sets it yet.
+// Reason weights. Most values are a first guess; relay and attacker were measured (below).
+// proxy is reserved for a later input kind: nothing sets it yet.
 const (
 	weightUnannounced = 20 // no network announces the address in BGP
 	weightHosting     = 25
-	weightRelay       = 30
+	weightRelay       = 10 // measured 2026-12-04: Apple Private Relay is as clean as plain ISP space (0 of 105,755 addresses on 3 or more blocklists)
 	weightTor         = 40
 	weightTorExit     = 70
 	weightVPN         = 40
-	weightAttacker    = 60 // on 3 or more public blocklists (a first guess, not measured)
-	weightProxy       = 75 // reserved
-	weightAbuse       = 80
-	weightAbuseOld    = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
+	weightAttacker    = 60 // on 3 or 4 public blocklists (a first guess)
+	// An attacker on 5 or more lists weighs more. Measured on 2026-12-04: addresses on 5 to 7
+	// lists hit our trap pages 5 times as often as those on 3 or 4 lists (3.15% against 0.62%).
+	weightAttackerMany = 70
+	attackerManyLists  = 5
+	weightProxy        = 75 // reserved
+	weightAbuse        = 80
+	weightAbuseOld     = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
 	// An old abuser with many hits fades slower. Measured on 2026-11-30 (small sample): the
 	// share of the trap feed's addresses that are also on a public blocklist (ipsum, any
 	// count) was 42% (13 of 31) for addresses last seen 31 to 90 days ago with 1000 or more
@@ -96,7 +100,7 @@ type riskReason struct {
 }
 
 // riskReasons lists the reasons of a flag set (tor_exit is a flag, not a reason).
-func riskReasons(f riskFlags, abuseHits uint32) []riskReason {
+func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16) []riskReason {
 	var out []riskReason
 	if f&flagHosting != 0 {
 		out = append(out, riskReason{"hosting", weightHosting})
@@ -118,7 +122,11 @@ func riskReasons(f riskFlags, abuseHits uint32) []riskReason {
 		out = append(out, riskReason{"vpn", weightVPN})
 	}
 	if f&flagAttacker != 0 {
-		out = append(out, riskReason{"attacker", weightAttacker})
+		w := weightAttacker
+		if attackerLists >= attackerManyLists {
+			w = weightAttackerMany
+		}
+		out = append(out, riskReason{"attacker", w})
 	}
 	if f&flagAbuse != 0 {
 		w := weightAbuse
@@ -144,8 +152,8 @@ func riskReasons(f riskFlags, abuseHits uint32) []riskReason {
 
 // riskScore returns the score (1 to 100), the level and the reasons by weight, heaviest
 // first. Flags with no reason give score 0 and no level.
-func riskScore(f riskFlags, abuseHits uint32) (int, string, []string) {
-	reasons := riskReasons(f, abuseHits)
+func riskScore(f riskFlags, abuseHits uint32, attackerLists uint16) (int, string, []string) {
+	reasons := riskReasons(f, abuseHits, attackerLists)
 	if len(reasons) == 0 {
 		return 0, "", nil
 	}
@@ -172,7 +180,7 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 		// a known bot is not hosting or unannounced risk
 		f &^= flagHosting | flagUnannounced
 	}
-	score, level, reasons := riskScore(f, x.abuseHits)
+	score, level, reasons := riskScore(f, x.abuseHits, x.attackerLists)
 	m := mmdbtype.Map{}
 	if x.bot != "" {
 		m["known_bot"] = mmdbtype.String(x.bot)

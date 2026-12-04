@@ -57,10 +57,10 @@ func TestRiskJSON(t *testing.T) {
 		{"203.0.113.10", []string{"connection", "hosting", "botnet", "botnet_family", "risk_score", "risk_level", "risk_reasons"}, `"botnet_family":"Cobalt Strike","risk_score":100,"risk_level":"high","risk_reasons":["botnet","hosting"]`},
 		{"203.0.113.11", []string{"connection", "hosting", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"risk_score":25,"risk_level":"low","risk_reasons":["hosting"]`},
 		{"203.0.113.12", []string{"connection", "hosting", "tor", "risk_score", "risk_level", "risk_reasons"}, `"risk_score":45,"risk_level":"medium"`},
-		{"203.0.113.18", []string{"connection", "hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":35,"risk_level":"low"`},
+		{"203.0.113.18", []string{"connection", "hosting", "relay", "risk_score", "risk_level", "risk_reasons"}, `"relay":true,"risk_score":30,"risk_level":"low"`},
 		{"198.51.100.161", []string{"vpn", "vpn_provider", "risk_score", "risk_level", "risk_reasons"}, `"vpn":true,"vpn_provider":"mullvad","risk_score":40,"risk_level":"medium","risk_reasons":["vpn"]`},
 		{"198.51.100.180", []string{"vpn", "risk_score", "risk_level", "risk_reasons"}, `"vpn":true,"risk_score":40,"risk_level":"medium","risk_reasons":["vpn"]`},
-		{"198.51.100.241", []string{"attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}, `"attacker":true,"attacker_lists":5,"risk_score":60,"risk_level":"medium","risk_reasons":["attacker"]`},
+		{"198.51.100.241", []string{"attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}, `"attacker":true,"attacker_lists":5,"risk_score":70,"risk_level":"high","risk_reasons":["attacker"]`},
 		{"198.51.100.70", []string{"cloud_provider", "cloud_region", "risk_score", "risk_level"}, `"cloud_provider":"aws","cloud_region":"eu-west-1","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.100", []string{"cloud_provider", "risk_score", "risk_level"}, `"cloud_provider":"cloudflare","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.130", []string{"known_bot", "known_bot_kind", "risk_score", "risk_level"}, `"known_bot":"googlebot","known_bot_kind":"crawler","risk_score":0,"risk_level":"none"`},
@@ -149,13 +149,13 @@ func TestRiskPanel(t *testing.T) {
 		{"203.0.113.10", "h", 0, `100`, "High risk", li("100", "Botnet control server", "Cobalt Strike") + li("+5", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Abuse", "no")},
 		{"203.0.113.12", "m", 1, `45`, "Medium risk", li("40", "Tor relay", "") + li("+5", "Hosting network", "Example Net"), only("VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"203.0.113.11", "l", 2, `25`, "Low risk", li("25", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
-		{"203.0.113.18", "l", 2, `35`, "Low risk", li("30", "Apple Private Relay", "") + li("+5", "Hosting network", "Example Net"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"203.0.113.18", "l", 2, `30`, "Low risk", li("25", "Hosting network", "Example Net") + li("+5", "Apple Private Relay", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.200", "l", 2, `0`, "No risk found", "", pairs(none, "no", "no", "no", "no")},
 		{"198.51.100.70", "l", 2, `0`, "No risk found", "", pairs([]string{"Cloud", "AWS \u00b7 eu-west-1"}, "no", "no", "no", "no")},
 		{"198.51.100.100", "l", 2, `0`, "No risk found", "", pairs([]string{"Cloud", "Cloudflare"}, "no", "no", "no", "no")},
 		{"198.51.100.130", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "Googlebot"}, "no", "no", "no", "no")},
 		{"198.51.100.150", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "ChatGPT-User (user fetch)"}, "no", "no", "no", "no")},
-		{"198.51.100.241", "m", 1, `60`, "Medium risk", li("60", "On 5 attacker blocklists", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.241", "h", 0, `70`, "High risk", li("70", "On 5 attacker blocklists", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.161", "m", 1, `40`, "Medium risk", li("40", "VPN", "Mullvad"), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.180", "m", 1, `40`, "Medium risk", li("40", "VPN", ""), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 	} {
@@ -829,7 +829,7 @@ func TestRiskNeighbours(t *testing.T) {
 	s := riskServer(t)
 	// a flagged address: the count before the score, the score as without the key
 	b := get(s, "GET", "/json/198.18.7.3").Body.String()
-	if !strings.Contains(b, `"attacker_lists":5,"network_flagged":5,"risk_score":60,"risk_level":"medium"`) {
+	if !strings.Contains(b, `"attacker_lists":5,"network_flagged":5,"risk_score":70,"risk_level":"high"`) {
 		t.Errorf("flagged: %s", b)
 	}
 	// an unflagged address: score 0, level none, and the key

@@ -24,25 +24,47 @@ func TestRiskScore(t *testing.T) {
 	}{
 		{0, 0, "", nil},
 		{flagHosting, 25, "low", []string{"hosting"}},
-		{flagRelay, 30, "low", []string{"relay"}},
+		{flagRelay, 10, "low", []string{"relay"}},
 		{flagTor, 40, "medium", []string{"tor"}},
 		{flagTor | flagTorExit, 70, "high", []string{"tor"}},
 		{flagTor | flagTorExit | flagHosting, 75, "high", []string{"tor", "hosting"}},
-		{flagHosting | flagRelay, 35, "low", []string{"relay", "hosting"}},
+		{flagHosting | flagRelay, 30, "low", []string{"hosting", "relay"}},
 		{flagTor | flagHosting, 45, "medium", []string{"tor", "hosting"}},
-		{flagTor | flagTorExit | flagHosting | flagRelay, 80, "high", []string{"tor", "relay", "hosting"}},
+		{flagTor | flagTorExit | flagHosting | flagRelay, 80, "high", []string{"tor", "hosting", "relay"}},
 		{flagVPN, 40, "medium", []string{"vpn"}},
 		{flagAttacker, 60, "medium", []string{"attacker"}},
 		{flagAttacker | flagHosting, 65, "medium", []string{"attacker", "hosting"}},
 		{flagAttacker | flagTor | flagTorExit, 75, "high", []string{"tor", "attacker"}},
 		{flagVPN | flagHosting, 45, "medium", []string{"vpn", "hosting"}},
 		{flagVPN | flagTor, 45, "medium", []string{"tor", "vpn"}},
-		{flagVPN | flagRelay | flagHosting, 50, "medium", []string{"vpn", "relay", "hosting"}},
+		{flagVPN | flagRelay | flagHosting, 50, "medium", []string{"vpn", "hosting", "relay"}},
 	}
 	for _, c := range cases {
-		score, level, reasons := riskScore(c.flags, 0)
+		score, level, reasons := riskScore(c.flags, 0, 0)
 		if score != c.score || level != c.level || !reflect.DeepEqual(reasons, c.reasons) {
 			t.Errorf("flags %b: got %d %q %v, want %d %q %v", c.flags, score, level, reasons, c.score, c.level, c.reasons)
+		}
+	}
+}
+
+func TestRiskScoreAttackerLists(t *testing.T) {
+	cases := []struct {
+		flags riskFlags
+		lists uint16
+		score int
+		why   []string
+	}{
+		{flagAttacker, 3, 60, []string{"attacker"}},
+		{flagAttacker, 4, 60, []string{"attacker"}},
+		{flagAttacker, 5, 70, []string{"attacker"}},
+		{flagAttacker, 9, 70, []string{"attacker"}},
+		{flagAttacker | flagTor | flagTorExit, 5, 75, []string{"attacker", "tor"}},
+		{flagAttacker | flagTor | flagTorExit, 4, 75, []string{"tor", "attacker"}},
+	}
+	for _, c := range cases {
+		score, _, why := riskScore(c.flags, 0, c.lists)
+		if score != c.score || !reflect.DeepEqual(why, c.why) {
+			t.Errorf("flags %b lists %d: got %d %v, want %d %v", c.flags, c.lists, score, why, c.score, c.why)
 		}
 	}
 }
@@ -158,11 +180,11 @@ func TestBuildRisk(t *testing.T) {
 	if rec.Score != 50 {
 		t.Errorf("1.1.1.1 score %d", rec.Score)
 	}
-	if rec.TorExit || !rec.Tor || !rec.Relay || !reflect.DeepEqual(rec.Reasons, []string{"tor", "relay", "unannounced"}) {
+	if rec.TorExit || !rec.Tor || !rec.Relay || !reflect.DeepEqual(rec.Reasons, []string{"tor", "unannounced", "relay"}) {
 		t.Errorf("1.1.1.1: %+v", rec)
 	}
 	// Relay overlapping hosting.
-	if rec, _ := lookupRisk(t, r, "9.9.5.7"); !rec.Relay || !rec.Hosting || rec.Score != 35 {
+	if rec, _ := lookupRisk(t, r, "9.9.5.7"); !rec.Relay || !rec.Hosting || rec.Score != 30 {
 		t.Errorf("9.9.5.7: %+v", rec)
 	}
 	if rec, _ := lookupRisk(t, r, "9.9.6.7"); rec.Relay || !rec.Hosting {
@@ -619,7 +641,7 @@ func TestUnannounced(t *testing.T) {
 	if rec, _ := lookupRisk(t, r, "6.6.6.6"); !rec.Tor || rec.Score != 45 || rec.Level != "medium" || !reflect.DeepEqual(rec.Reasons, []string{"tor", "unannounced"}) {
 		t.Errorf("6.6.6.6: %+v", rec)
 	}
-	if rec, _ := lookupRisk(t, r, "6.6.7.1"); !rec.Relay || rec.Score != 35 {
+	if rec, _ := lookupRisk(t, r, "6.6.7.1"); !rec.Relay || rec.Score != 25 {
 		t.Errorf("6.6.7.1: %+v", rec)
 	}
 	// reserved space never gets it
@@ -854,7 +876,7 @@ func TestRiskAbuseHeavyOld(t *testing.T) {
 			t.Errorf("%s: %+v %v, want %d", ip, rec, err, want)
 		}
 	}
-	if s, _, _ := riskScore(flagAbuse|flagAbuseOld|flagHosting, 1000); s != 65 {
+	if s, _, _ := riskScore(flagAbuse|flagAbuseOld|flagHosting, 1000, 0); s != 65 {
 		t.Errorf("heavy old + hosting = %d", s)
 	}
 }
@@ -1130,7 +1152,7 @@ func TestRiskAttacker(t *testing.T) {
 		}
 		return x
 	}
-	if x := get("8.8.4.4"); !x.Attacker || x.Lists != 5 || x.Score != 60 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) {
+	if x := get("8.8.4.4"); !x.Attacker || x.Lists != 5 || x.Score != 70 || x.Level != "high" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) {
 		t.Errorf("8.8.4.4: %+v", x)
 	}
 	if x := get("8.8.4.5"); x.Lists != 7 {
@@ -1232,7 +1254,7 @@ func TestRiskBot(t *testing.T) {
 		t.Errorf("bot on hosting: %v", raw)
 	}
 	// bot + attacker = the attacker score alone
-	if x := get("9.2.0.7"); x.Bot != "applebot" || !x.Attack || x.Score != 60 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) || x.Hosting {
+	if x := get("9.2.0.7"); x.Bot != "applebot" || !x.Attack || x.Score != 70 || x.Level != "high" || !reflect.DeepEqual(x.Reasons, []string{"attacker"}) || x.Hosting {
 		t.Errorf("bot and attacker: %+v", x)
 	}
 	if x := get("9.2.0.8"); x.Bot != "applebot" || x.Score != 0 {
