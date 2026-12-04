@@ -141,7 +141,7 @@ func TestPrepareHoldoutArgs(t *testing.T) {
 	args, _ := os.ReadFile(argsFile)
 	kept := filepath.Join(eval, "holdout", FeedsLayer)
 	want := strings.Join([]string{"geo", "-out", filepath.Join(eval, "holdout.mmdb"),
-		"-names", filepath.Join(layers, NamesFile), "-fallback", "-first-country", HostingLayer, "-same-country", PDBLayer, "-within-first", WhoisLayer + "," + FeedsLayer,
+		"-names", filepath.Join(layers, NamesFile), "-fallback", "-first-country", HostingLayer, "-same-country", PDBLayer, "-within-first", WhoisLayer + "," + FeedsLayer, "-kosovo",
 		filepath.Join(layers, RIRLayer), filepath.Join(layers, PDBLayer), filepath.Join(layers, HostingLayer), filepath.Join(layers, IXLayer), filepath.Join(layers, WhoisLayer), kept}, " ")
 	if strings.TrimSpace(string(args)) != want {
 		t.Errorf("args = %s\nwant   %s", args, want)

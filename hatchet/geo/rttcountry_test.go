@@ -121,6 +121,7 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 		"echo 'rtt-country: 100 rows, 2 skipped, 40 /24s, 7 /24s changed, 7 parts changed'\n"+
 		"echo 'rtt-city: 100 rows, 2 skipped, 40 /24s, 30 impossible parts, 20 87-rtt-network, 6 87-rtt-country, 4 kept'\n"+
 		"echo 'rtt-city-move: 3 parts moved to another country'\n"+
+		"echo 'kosovo: 4 rows moved to XK'\n"+
 		"echo 'layer 10-rir.csv.gz: 10 rows, 9 prefixes, 0 skipped'\n"+
 		"echo 'wrote x (1 layers, 9 prefixes)'\n"), 0o755)
 	archive := zipBytes(t, geoNamesSample)
@@ -148,7 +149,7 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 	// With GeoNames and a good file: passed after -fallback.
 	writeGzip(t, rtt, rttFileHeader+"10.0.0.0/24,GB,London,8\n")
 	out, args = build()
-	if !strings.Contains(args, " -fallback -rtt-country "+rtt+" ") || !strings.Contains(args, " -rtt-city "+rtt+" ") || out.RTTCountry != "on" || out.RTTCountryChanged != 7 || out.RTTCity != "on" || out.RTTCityChanged != 26 || out.RTTCityMoved != 3 || !strings.Contains(args, " -rtt-city-move 400") {
+	if !strings.Contains(args, " -fallback -rtt-country "+rtt+" ") || !strings.Contains(args, " -rtt-city "+rtt+" ") || out.RTTCountry != "on" || out.RTTCountryChanged != 7 || out.RTTCity != "on" || out.RTTCityChanged != 26 || out.RTTCityMoved != 3 || out.KosovoRows != 4 || !strings.Contains(args, " -rtt-city-move 400") {
 		t.Errorf("args %s\nout %+v", args, out)
 	}
 	// A bad file: not passed, the build succeeds.

@@ -292,7 +292,7 @@ func TestGeoArgsReplacements(t *testing.T) {
 		return strings.Join(got, " ")
 	}
 	got := join(map[string]string{ASNFeedLayer: "/h/" + ASNFeedLayer, FeedsLayer: "/h/" + FeedsLayer})
-	if want := "-same-country " + PDBLayer + "," + ASNFeedLayer + " -within-first " + FeedsLayer + " " + layers + RIRLayer + " " + layers + PDBLayer + " /h/" + ASNFeedLayer + " /h/" + FeedsLayer; !strings.HasSuffix(got, want) {
+	if want := "-same-country " + PDBLayer + "," + ASNFeedLayer + " -within-first " + FeedsLayer + " -kosovo " + layers + RIRLayer + " " + layers + PDBLayer + " /h/" + ASNFeedLayer + " /h/" + FeedsLayer; !strings.HasSuffix(got, want) {
 		t.Errorf("replaced:\n%s", got)
 	}
 	// An empty path leaves the layer out, and out of its flag.

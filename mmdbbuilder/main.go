@@ -138,6 +138,7 @@ func runGeo(args []string) {
 	rttCity := flags.String("rtt-city", "", "speedtest-rtt.csv.gz (the file of -rtt-country; needs -geonames): after the guesses, a city outside a reply-time disk of its /24 (not from 70-geofeeds) is replaced by a network city that fits (87-rtt-network) or the most populous city of the country that fits (87-rtt-country)")
 	pingCountry := flags.String("ping-country", "", "hosting-rtt.csv.gz (prefix, then one column <CC>/<City> per measuring site with the ping time in ms; needs -geonames): right after -rtt-country and before the guesses, a /24 whose country has no place inside every ping-time disk takes the country that holds at least half of the possible places")
 	pingCity := flags.String("ping-city", "", "hosting-rtt.csv.gz (the file of -ping-country; needs -geonames): its times of at most 30 ms are more disks for the city check of -rtt-city, which then runs with either file")
+	kosovo := flags.Bool("kosovo", false, "relabel AL rows inside the prefixes of Kosovo holders (a fixed table, kosovo.go) as XK; the operator-statement layers 70-geofeeds, 39-github-geofeeds, 38-asn-geofeed and 68-cloud-regions keep their country")
 	rttCityMove := flags.Float64("rtt-city-move", 0, "km, needs -rtt-city or -ping-city (0 = off): at step C of the city check, when a /24 has an own-country city that fits and its smallest disk has a radius of at most this many km, the most populous city of any country inside every disk replaces it, with its country, if it is in another country and at least as populous (87-rtt-country)")
 	firstCountry := flags.String("first-country", "", "layer file names (comma-separated) whose rows apply only to the addresses where the first layer gives the row's country")
 	flags.Parse(args)
@@ -178,6 +179,7 @@ func runGeo(args []string) {
 		os.Exit(2)
 	}
 	rttMoveKm = *rttCityMove
+	kosovoOn = *kosovo
 	var index geoNames
 	var folded foldedNames
 	if *geonames != "" {
@@ -201,7 +203,7 @@ func runGeo(args []string) {
 		}
 	}
 	stats, err := buildGeoNames(flags.Args(), *names, *out, *debugMode, nameSet(*sameCountry), nameSet(*withinFirst), nameSet(*firstCountry), index, folded, *asnMain, *fallback, *holders, *rttCountry, *rttCity, *pingCountry, *pingCity)
-	prefixes, placed, unplaced, renamed, regioned, territory := 0, 0, 0, 0, 0, 0
+	prefixes, placed, unplaced, renamed, regioned, territory, kosovoRows := 0, 0, 0, 0, 0, 0, 0
 	for _, s := range stats {
 		fmt.Printf("layer %s: %d rows, %d prefixes, %d skipped\n", s.name, s.rows, s.prefixes, s.skipped)
 		if s.note != "" {
@@ -216,6 +218,7 @@ func runGeo(args []string) {
 		renamed += s.renamed
 		regioned += s.regioned
 		territory += s.territory
+		kosovoRows += s.kosovo
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -223,6 +226,9 @@ func runGeo(args []string) {
 	}
 	if territory > 0 {
 		fmt.Printf("territories: %d rows moved to their own country code\n", territory)
+	}
+	if kosovoOn {
+		fmt.Printf("kosovo: %d rows moved to XK\n", kosovoRows)
 	}
 	if index != nil {
 		fmt.Printf("city-names: %d rows renamed\n", renamed)

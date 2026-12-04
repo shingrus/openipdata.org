@@ -826,6 +826,8 @@ type BuildMMDBOutput struct {
 	// RTTCityMoved counts the parts the city check moved to another country (-rtt-city-move);
 	// they are also in RTTCityChanged.
 	RTTCityMoved int `json:"rtt_city_moved,omitempty"`
+	// KosovoRows counts the rows the builder relabelled AL -> XK (-kosovo).
+	KosovoRows int `json:"kosovo_rows,omitempty"`
 	// PingCountry is the status of the speed-of-light country check with the hosting ping times
 	// (-ping-country, the same kind of check as RTTCountry): "on", "skipped: no GeoNames",
 	// "skipped: no ping times", "skipped: ping times unreadable" or "skipped: sites not placed" (the
@@ -862,6 +864,9 @@ var rttCitySummary = regexp.MustCompile(`(?m)^rtt-city: \d+ rows, \d+ skipped, \
 
 // rttCityMoveSummary matches mmdbbuilder's "rtt-city-move: M parts moved to another country".
 var rttCityMoveSummary = regexp.MustCompile(`(?m)^rtt-city-move: (\d+) parts moved to another country$`)
+
+// kosovoSummary matches mmdbbuilder's "kosovo: R rows moved to XK".
+var kosovoSummary = regexp.MustCompile(`(?m)^kosovo: (\d+) rows moved to XK$`)
 
 // pingCountrySummary matches mmdbbuilder's "ping-country: R rows, S skipped, N /24s, C /24s changed, P parts changed".
 var pingCountrySummary = regexp.MustCompile(`(?m)^ping-country: \d+ rows, \d+ skipped, \d+ /24s, (\d+) /24s changed, \d+ parts changed$`)
@@ -965,6 +970,7 @@ func (p *Pipeline) geoArgs(out string, replace map[string]string, extra ...strin
 			args = append(args, flag, strings.Join(named, ","))
 		}
 	}
+	args = append(args, kosovoFlag) // every geo build (final, retries, holdout) passes it: one place, here
 	for _, name := range names {
 		if path := replace[name]; path != "" {
 			args = append(args, path)
@@ -1020,6 +1026,10 @@ func (p *Pipeline) asnMainArgs() (args []string, status string) {
 // Every build passes it, also when the ASN prefixes are missing: then only the country
 // guess (86-country-main) runs.
 const fallbackFlag = "-fallback"
+
+// kosovoFlag makes the builder relabel AL rows inside the prefixes of Kosovo holders as XK (a
+// fixed table in mmdbbuilder). geoArgs adds it to every build.
+const kosovoFlag = "-kosovo"
 
 // BuildMMDB runs "mmdbbuilder geo" on the layer files.
 func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, error) {
@@ -1135,6 +1145,9 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 		b, _ := strconv.Atoi(m[1])
 		c, _ := strconv.Atoi(m[2])
 		out.RTTCityChanged = b + c
+	}
+	if m := kosovoSummary.FindStringSubmatch(stdout); m != nil {
+		out.KosovoRows, _ = strconv.Atoi(m[1])
 	}
 	if m := rttCityMoveSummary.FindStringSubmatch(stdout); m != nil {
 		out.RTTCityMoved, _ = strconv.Atoi(m[1])

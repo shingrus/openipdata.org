@@ -174,7 +174,7 @@ func TestBuildMMDBArgs(t *testing.T) {
 	layers := filepath.Join(dir, "geo", "layers")
 	// Every layer file, by name, and no more; names.tsv is not a layer.
 	want := strings.Join([]string{"geo", "-out", filepath.Join(dir, "out", "geo", "20261109", "ip2geo-openipdata-20261109.mmdb"),
-		"-names", filepath.Join(layers, NamesFile), "-fallback", "-same-country", PDBLayer, "-within-first", FeedsLayer,
+		"-names", filepath.Join(layers, NamesFile), "-fallback", "-same-country", PDBLayer, "-within-first", FeedsLayer, "-kosovo",
 		filepath.Join(layers, RIRLayer), filepath.Join(layers, PDBLayer), filepath.Join(layers, IXLayer), filepath.Join(layers, FeedsLayer)}, " ")
 	if strings.TrimSpace(string(args)) != want {
 		t.Errorf("args = %s\nwant   %s", args, want)
@@ -240,7 +240,7 @@ func TestBuildMMDBASNMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	args, _ = os.ReadFile(argsFile)
-	want := "-names " + filepath.Join(p.layersDir(), NamesFile) + " -geonames " + geonames + " -asn-main " + prefixes + " -fallback " + filepath.Join(p.layersDir(), RIRLayer)
+	want := "-names " + filepath.Join(p.layersDir(), NamesFile) + " -geonames " + geonames + " -asn-main " + prefixes + " -fallback -kosovo " + filepath.Join(p.layersDir(), RIRLayer)
 	if !strings.Contains(string(args), want) || out.ASNMain != "on" || out.Fallback != "on" || out.Prefixes[ASNMainSource] != 4 {
 		t.Errorf("args %s\nwant them to contain %s\nout = %+v", args, want, out)
 	}
@@ -379,7 +379,7 @@ func TestGeoArgs(t *testing.T) {
 	touchLayers(t, p, FeedsLayer, RDNSLayer, WhoisLayer, IXLayer, HostingLayer, RDNSWideLayer, PDBLayer, IPverseLayer, RIRLayer, NamesFile, "notes.txt", "55-extra.csv.gz")
 	os.WriteFile(filepath.Join(p.layersDir(), "60-whois.csv.gz.tmp"), nil, 0o640)
 	prefix := "geo -out out.mmdb -names " + layers + NamesFile
-	want := prefix + " -first-country " + HostingLayer + " -same-country " + PDBLayer + "," + RDNSWideLayer + "," + RDNSLayer + " -within-first " + WhoisLayer + "," + FeedsLayer + " " +
+	want := prefix + " -first-country " + HostingLayer + " -same-country " + PDBLayer + "," + RDNSWideLayer + "," + RDNSLayer + " -within-first " + WhoisLayer + "," + FeedsLayer + " -kosovo " +
 		strings.Join([]string{layers + RIRLayer, layers + IPverseLayer, layers + PDBLayer, layers + RDNSWideLayer, layers + HostingLayer, layers + IXLayer,
 			layers + "55-extra.csv.gz", layers + WhoisLayer, layers + RDNSLayer, layers + FeedsLayer}, " ")
 	if got := args(""); got != want {
@@ -414,7 +414,7 @@ func TestGeoArgs(t *testing.T) {
 				files = append(files, layers+name)
 			}
 		}
-		wantArgs := prefix + " " + strings.TrimSpace(c.flags+" "+strings.Join(files, " "))
+		wantArgs := prefix + " " + strings.TrimSpace(c.flags+" -kosovo "+strings.Join(files, " "))
 		if got != wantArgs {
 			t.Errorf("without %v:\n%s\nwant:\n%s", c.absent, got, wantArgs)
 		}
@@ -704,7 +704,7 @@ func TestBuildMMDBGeoNames(t *testing.T) {
 	txt := filepath.Join(p.evalDir(), "cities1000.txt")
 	args, _ := os.ReadFile(argsFile)
 	names := filepath.Join(p.layersDir(), NamesFile)
-	if want := "-names " + names + " -geonames " + txt + " -fallback " + filepath.Join(p.layersDir(), RIRLayer); !strings.Contains(string(args), want) {
+	if want := "-names " + names + " -geonames " + txt + " -fallback -kosovo " + filepath.Join(p.layersDir(), RIRLayer); !strings.Contains(string(args), want) {
 		t.Errorf("args = %s\nwant them to contain %s", args, want)
 	}
 	if out.Coordinates != "on" || out.CoordinatesPlaced != 7 || out.CoordinatesUnplaced != 2 {

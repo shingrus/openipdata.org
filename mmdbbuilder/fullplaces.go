@@ -198,6 +198,12 @@ func scanOneFile(path string, isHolders bool, index geoNames, cleaner *cityClean
 	p.err = readLayerRegionsWarn(path, warn, func(_ int, prefix, code, region, city string) {
 		code = strings.ToUpper(strings.TrimSpace(code))
 		code, _ = territoryOf(code, city)
+		if code == "AL" && kosovoOn {
+			if kp, kerr := parseGeoPrefix(prefix); kerr == nil && kosovoMoves(code, kp, path) {
+				code = "XK"
+				city, region = kosovoCity(index, cleaner, city, region)
+			}
+		}
 		if !validCountries[code] {
 			return
 		}

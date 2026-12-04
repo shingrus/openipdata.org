@@ -42,6 +42,7 @@ type geoLayerStats struct {
 	unplaced  int    // new records with a city that GeoNames could not place
 	renamed   int    // rows whose city the name cleanup replaced (cityclean.go)
 	regioned  int    // rows whose region changed where the city is placed (geoNames.placeIn)
+	kosovo    int    // rows relabelled AL -> XK (kosovo.go)
 	territory int    // rows moved to a territory's own country code (territory.go)
 	note      string // one more line to print after the layer line (the ASN main city fill)
 }
@@ -203,6 +204,13 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 			var moved bool
 			if code, moved = territoryOf(code, city); moved {
 				s.territory++ // a mainland label on a territory's own city (territory.go)
+			}
+			if code == "AL" && kosovoOn {
+				if kp, kerr := parseGeoPrefix(prefix); kerr == nil && kosovoMoves(code, kp, path) {
+					code = "XK"
+					city, region = kosovoCity(index, cleaner, city, region)
+					s.kosovo++ // an AL row of a Kosovo holder (kosovo.go)
+				}
 			}
 			if n == 0 {
 				first.add(p)
@@ -636,6 +644,10 @@ var validCountries = func() map[string]bool {
 	return valid
 }()
 
+// kosovoName is the name of XK: tzdata's iso3166.tab has no row for it, so without this the
+// records of XK would carry an empty country_name. A names file entry still wins.
+const kosovoName = "Kosovo"
+
 // loadNames returns country names by code: the names file (code<TAB>name)
 // first, then the embedded tzdata list for codes it lacks.
 func loadNames(path string) (map[string]string, error) {
@@ -659,6 +671,7 @@ func loadNames(path string) (map[string]string, error) {
 		}
 		addTab(string(data))
 	}
+	addTab("XK\t" + kosovoName)
 	addTab(countriesTab)
 	return names, nil
 }
