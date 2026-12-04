@@ -34,6 +34,7 @@ Full module descriptions: [`docs/decisions/modules.md`](docs/decisions/modules.m
 ## General rules
 
 - Use Hatchet's current terms: workflow, task, worker, run. Never "job" or "step".
+- The worker has 4 slots (`hatchet.WithSlots(4)`). Every task gets its options from `taskRetry` (`hatchet/main.go`), which lets it wait up to 1 hour for a free slot (`taskQueueWait`; Hatchet's default of 5 minutes failed tasks around 00:15 UTC, when `sync-geofeeds` and other long tasks hold all slots). A new task must use `taskRetry`.
 - Keep it simple: read env vars directly in `main.go`; no config packages or frameworks. Use the standard library where possible (e.g. `encoding/json`).
 - Postgres is the source of truth; the VM only keeps caches and the last few builds. Exception: the ARIN records live in files on the VM with a daily copy in private R2 ([arin.md](docs/decisions/arin.md)).
 - Output files (MMDB, SQLite) are rebuilt from scratch each run and written via a `.tmp` file plus rename. Exception: the light `scores_only` run of `build-asn-data` replaces only the `geo_scores` table in the newest published ASN SQLite file.

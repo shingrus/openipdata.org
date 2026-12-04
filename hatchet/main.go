@@ -543,10 +543,19 @@ func oneRunLimit(name string) hatchet.Concurrency {
 	}
 }
 
-// taskRetry is the retry policy shared by the workflow tasks.
+// taskRetry is the retry policy shared by the workflow tasks. It also lets a task wait up to
+// taskQueueWait for a free worker slot: Hatchet's default of 5 minutes failed tasks every night
+// around 00:15 UTC, when sync-geofeeds and other long tasks hold all slots.
 func taskRetry(opts ...hatchet.TaskOption) []hatchet.TaskOption {
-	return append([]hatchet.TaskOption{hatchet.WithRetries(taskRetries), hatchet.WithRetryBackoff(2, 300)}, opts...)
+	return append([]hatchet.TaskOption{
+		hatchet.WithRetries(taskRetries),
+		hatchet.WithRetryBackoff(2, 300),
+		hatchet.WithScheduleTimeout(taskQueueWait),
+	}, opts...)
 }
+
+// taskQueueWait is how long a queued task may wait for a worker slot before Hatchet fails it.
+const taskQueueWait = time.Hour
 
 // taskRetries is the number of retries taskRetry gives a task (sync-hosting-ping pings its
 // health check's /fail only on the last attempt).
