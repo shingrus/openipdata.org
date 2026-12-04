@@ -63,6 +63,7 @@ type Pipeline struct {
 
 	// The fields below are for tests; the zero values are the real source, client and clock.
 	RelayURL    string
+	WhoisURLs   map[string]string   // dump id (ripe, apnic, afrinic) -> URL; nil = the real ones, else all three ids are needed (empty = the source is skipped)
 	CloudBudget time.Duration       // 0 = 6 minutes
 	CloudURLs   map[string][]string // nil = the real sources; else only these ids (azure: the page URL)
 	BotBudget   time.Duration       // 0 = 5 minutes

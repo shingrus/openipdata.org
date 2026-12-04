@@ -54,6 +54,10 @@ type CollectOutput struct {
 	ConnKinds           map[string]int `json:"connection_kinds,omitempty"`
 	ConnBad             int            `json:"connection_bad"`
 	RelayStatus         string         `json:"relay_status"`
+	ConnWhoisObjects    int            `json:"connection_whois_objects"`
+	ConnWhoisMobile     int            `json:"connection_whois_mobile"`
+	ConnWhoisAdded      int            `json:"connection_whois_added"`
+	ConnWhoisStatus     string         `json:"connection_whois_status"`
 	CloudPrefixes       int            `json:"cloud_prefixes"`
 	CloudByProvider     map[string]int `json:"cloud_by_provider,omitempty"`
 	CloudRegions        map[string]int `json:"cloud_regions,omitempty"`
@@ -581,6 +585,7 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: abuse: no honeypot hit seen within 7 days (or no table), the flag is skipped")
 	}
 
+	connStart := len(rows)
 	connRes, connBad, ok, err := readConnection(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read customer names: %w", err)
@@ -592,6 +597,26 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "connection")
 		p.log("collect: connection: no recent customer names, the connection type is skipped")
+	}
+
+	// The network names of the registries' dumps add the mobile /24s the customer names did not
+	// kind. Trouble only skips this source (the status says so; it is not a skipped flag, because
+	// the builder knows no such flag).
+	whois, err := p.readWhoisMobile(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.ConnWhoisStatus, out.ConnWhoisObjects, out.ConnWhoisMobile = whois.Status, whois.Objects, len(whois.Nets)
+	if whois.Status != "skipped" {
+		added := addWhoisMobile(rows[connStart:], whois.Nets)
+		rows = append(rows, added...)
+		out.ConnWhoisAdded = len(added)
+		out.ConnectionNets += len(added)
+		if out.ConnKinds == nil {
+			out.ConnKinds = map[string]int{}
+		}
+		out.ConnKinds["mobile"] += len(added)
+		p.log("collect: connection whois: %d mobile /24s, %d added", len(whois.Nets), len(added))
 	}
 
 	relay, err := p.readRelay(ctx)
