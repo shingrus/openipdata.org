@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,10 @@ const (
 	blogTitle = "Blog: free IP geolocation database updates | openipdata.org"
 	blogDesc  = "Updates to the free openipdata.org IP geolocation database: new sources, accuracy measurements and how to use the files."
 	blogTail  = " | openipdata.org"
+	// blogPerPage caps the list: /blog shows the newest posts, /blog/page/<n> the older ones,
+	// so the list page does not grow with every post.
+	blogPerPage = 8
+	blogPages   = blogPath + "/page/"
 )
 
 // blogPost is one parsed post.
@@ -196,8 +201,9 @@ func blogNewest() time.Time {
 
 type blogView struct {
 	pageBase
-	Posts []blogPost // the list page
-	Post  *blogPost  // a post page
+	Posts        []blogPost // a list page
+	Newer, Older string     // links to the next list pages, empty at either end
+	Post         *blogPost  // a post page
 }
 
 type ldPublisher struct {
@@ -222,7 +228,7 @@ type ldBlogPosting struct {
 // blogSet holds the rendered pages of one origin.
 type blogSet struct {
 	origin string
-	list   *cachedPage
+	lists  []*cachedPage // list pages: [0] is /blog, [n-1] is /blog/page/<n>
 	posts  map[string]*cachedPage
 }
 
@@ -245,12 +251,26 @@ func (s *server) blogPages() (*blogSet, error) {
 		return c.set, nil
 	}
 	set := &blogSet{origin: s.origin, posts: map[string]*cachedPage{}}
-	body, err := render(s.tmpl, "blog.html", &blogView{
-		pageBase: s.blogBase(blogCSS, blogTitle, blogDesc, s.canon(blogPath)), Posts: blogPosts})
-	if err != nil {
-		return nil, err
+	for i := 0; i < len(blogPosts); i += blogPerPage {
+		n := i/blogPerPage + 1
+		v := &blogView{Posts: blogPosts[i:min(i+blogPerPage, len(blogPosts))]}
+		if n == 1 {
+			v.pageBase = s.blogBase(blogCSS, blogTitle, blogDesc, s.canon(blogPath))
+		} else {
+			// Older list pages: noindex (their posts are in the sitemap), links still followed.
+			v.pageBase = s.blogBase(blogCSS, "Blog, page "+strconv.Itoa(n)+blogTail, "", "")
+			v.NoIndex = true
+			v.Newer = blogListHref(n - 1)
+		}
+		if i+blogPerPage < len(blogPosts) {
+			v.Older = blogListHref(n + 1)
+		}
+		body, err := render(s.tmpl, "blog.html", v)
+		if err != nil {
+			return nil, err
+		}
+		set.lists = append(set.lists, newPage(body))
 	}
-	set.list = newPage(body)
 	org := ldPublisher{"Organization", "openipdata.org", s.canon("/")}
 	for i := range blogPosts {
 		p := &blogPosts[i]
@@ -276,7 +296,28 @@ func (s *server) blogPages() (*blogSet, error) {
 	return set, nil
 }
 
-// serveBlog answers /blog and /blog/<slug>.
+// blogListHref is the path of list page n (1 = /blog).
+func blogListHref(n int) string {
+	if n == 1 {
+		return blogPath
+	}
+	return blogPages + strconv.Itoa(n)
+}
+
+// blogListIndex reads "/page/<n>" (n from 2, no leading zero) as the index into lists.
+func blogListIndex(slug string) (int, bool) {
+	num, ok := strings.CutPrefix(slug, "/page/")
+	if !ok || num == "" || len(num) > 4 || num[0] == '0' {
+		return 0, false
+	}
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 2 {
+		return 0, false
+	}
+	return n - 1, true
+}
+
+// serveBlog answers /blog, /blog/page/<n> and /blog/<slug>.
 func (s *server) serveBlog(w http.ResponseWriter, r *http.Request) {
 	slug := strings.TrimPrefix(r.URL.Path, blogPath)
 	if slug == "/" {
@@ -298,8 +339,14 @@ func (s *server) serveBlog(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusInternalServerError, "error\n")
 		return
 	}
-	pg := set.list
-	if slug != "" {
+	pg := set.lists[0]
+	if i, ok := blogListIndex(slug); ok {
+		if i >= len(set.lists) {
+			s.blogNotFound(w, r)
+			return
+		}
+		pg = set.lists[i]
+	} else if slug != "" {
 		if pg = set.posts[slug[1:]]; pg == nil {
 			s.blogNotFound(w, r)
 			return

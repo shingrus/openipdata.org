@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -80,6 +81,34 @@ func TestParseBlogRejects(t *testing.T) {
 	}
 }
 
+func TestBlogListPages(t *testing.T) {
+	if len(blogPosts) <= blogPerPage {
+		t.Skip("one list page")
+	}
+	s := fixtureServer(t)
+	b := get(s, "GET", "/blog").Body.String()
+	if strings.Count(b, `<time datetime=`) != blogPerPage || !strings.Contains(b, `<a href="/blog/page/2">Older posts &rarr;</a>`) || strings.Contains(b, "Newer posts") {
+		t.Errorf("/blog: not the first %d posts with an Older link", blogPerPage)
+	}
+	w := get(s, "GET", "/blog/page/2")
+	b = w.Body.String()
+	if w.Code != 200 || w.Header().Get("Cache-Control") != edgeCache {
+		t.Fatalf("page 2: %d", w.Code)
+	}
+	if !strings.Contains(b, `<meta name="robots" content="noindex">`) || strings.Contains(b, `rel="canonical"`) || strings.Contains(b, `name="description"`) {
+		t.Error("page 2 must be noindex with no canonical or description")
+	}
+	if !strings.Contains(b, `<a href="/blog">&larr; Newer posts</a>`) || !strings.Contains(b, `<title>Blog, page 2 | openipdata.org</title>`) {
+		t.Error("page 2: Newer link or title")
+	}
+	last := (len(blogPosts)-1)/blogPerPage + 1
+	for _, p := range []string{"/blog/page/1", "/blog/page/02", "/blog/page/" + strconv.Itoa(last+1), "/blog/page/", "/blog/page/x", "/blog/page/2/"} {
+		if c := get(s, "GET", p).Code; c != 404 {
+			t.Errorf("%s: %d, want 404", p, c)
+		}
+	}
+}
+
 func TestBlogPages(t *testing.T) {
 	s := fixtureServer(t)
 	w := get(s, "GET", "/blog")
@@ -93,9 +122,14 @@ func TestBlogPages(t *testing.T) {
 	if n := utf8.RuneCountInString(blogTitle); n > 60 {
 		t.Errorf("list title %d runes", n)
 	}
-	for _, p := range blogPosts {
-		if !strings.Contains(b, `<a href="`+p.Href+`">`+p.Title+`</a>`) {
-			t.Errorf("list lacks %s", p.Slug)
+	lists := map[int]string{1: b}
+	for i, p := range blogPosts {
+		n := i/blogPerPage + 1
+		if lists[n] == "" {
+			lists[n] = get(s, "GET", blogListHref(n)).Body.String()
+		}
+		if !strings.Contains(lists[n], `<a href="`+p.Href+`">`+p.Title+`</a>`) {
+			t.Errorf("list page %d lacks %s", n, p.Slug)
 		}
 		pw := get(s, "GET", p.Href)
 		pb := pw.Body.String()

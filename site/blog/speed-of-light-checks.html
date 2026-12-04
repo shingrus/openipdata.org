@@ -1,0 +1,23 @@
+title: Speed-of-light checks: how we passed GeoLite2 on country
+date: 2026-11-26
+summary: A reply time puts an address inside a circle around a server. M-Lab reply times and pings from 27 Google Cloud regions fix wrong countries and cities.
+---
+<p>A signal in fibre covers about 100 km for each millisecond of round trip. If an address answers a server in 10 ms, it cannot be on another continent. Every reply time draws a circle around a server, and the address must be inside all of its circles. A country or city outside them is impossible, whatever a registry says.</p>
+<h2>Two sources of reply times</h2>
+<ul>
+<li><b>M-Lab speed tests.</b> M-Lab publishes (CC0) the lowest reply time between its servers and each client /24. We use every time up to 30 ms.</li>
+<li><b>Our own pings.</b> Once a month, small machines in 27 Google Cloud regions ping the first address of every /24 of the hosting networks, about 2.2 million targets, and delete themselves when done. Hosting networks held 58% of our wrong countries with only a quarter of the test devices.</li>
+</ul>
+<h2>Fixing the country</h2>
+<p>When no place of a record's country fits inside the circles, the /24 takes the country that does fit. The M-Lab check gained 12 RIPE Atlas devices and lost none. The Google Cloud pings gained 38 and lost 1: right country went from 97.40% to 97.66%.</p>
+<table>
+<thead><tr><th>Right country</th><th>Build of 26 Nov</th></tr></thead>
+<tbody>
+<tr><td><b>openipdata</b></td><td><b>97.68%</b></td></tr>
+<tr><td>MaxMind GeoLite2</td><td>97.62%</td></tr>
+<tr><td>DB-IP Lite</td><td>97.13%</td></tr>
+</tbody>
+</table>
+<h2>Fixing the city</h2>
+<p>The same circles test cities. A city outside them is replaced by the biggest city of the same network that fits, or else by the biggest city of the country that fits. Operator geofeeds are never touched. With 90 days of M-Lab reply times this gained 62 devices and lost 5 (right city 60.89% to 61.30%); the Google Cloud pings added 14 more and lost 2.</p>
+<p>The current numbers are on the <a href="/geolite2-alternative">comparison page</a>.</p>

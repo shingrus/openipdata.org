@@ -11,5 +11,6 @@
 <ul class="bl">
 {{range .Posts}}<li><time datetime="{{.ISO}}">{{.DateText}}</time><div><a href="{{.Href}}">{{.Title}}</a><p>{{.Summary}}</p></div></li>
 {{end}}</ul>
-</section>
+{{if or .Newer .Older}}<p class="note">{{with .Newer}}<a href="{{.}}">&larr; Newer posts</a>{{end}}{{if and .Newer .Older}} · {{end}}{{with .Older}}<a href="{{.}}">Older posts &rarr;</a>{{end}}</p>
+{{end}}</section>
 {{end}}{{template "bottom" .}}

@@ -1,0 +1,29 @@
+title: Is this IP a Tor exit, a VPN or a botnet? A free risk score
+date: 2026-11-28
+updated: 2026-12-04
+summary: Every lookup and the JSON API now say whether an address is Tor, VPN, Private Relay, hosting, a botnet server or an attacker, with a score from 0 to 100.
+---
+<p>Next to the place and the network, every lookup now answers a second question: is this address known for something? The answer is a score from 0 to 100 and the reasons behind it. It is in the Risk panel of every lookup page and in the <a href="/json">JSON API</a>, free and with no key.</p>
+<h2>What it checks</h2>
+<table>
+<thead><tr><th>Key</th><th>Meaning</th><th>Weight</th></tr></thead>
+<tbody>
+<tr><td><code>botnet</code></td><td>a command-and-control server (ThreatFox, ViriBack, C2IntelFeeds)</td><td>100</td></tr>
+<tr><td><code>abuse</code></td><td>probed trap pages on our own sites</td><td>80</td></tr>
+<tr><td><code>tor_exit</code></td><td>a Tor exit relay</td><td>70</td></tr>
+<tr><td><code>attacker</code></td><td>on 3 or more public blocklists (70 on 5 or more)</td><td>60</td></tr>
+<tr><td><code>tor</code></td><td>a Tor relay</td><td>40</td></tr>
+<tr><td><code>vpn</code></td><td>in a public VPN address list</td><td>40</td></tr>
+<tr><td><code>hosting</code></td><td>a hosting or cloud network</td><td>25</td></tr>
+<tr><td><code>unannounced</code></td><td>no network announces it in BGP</td><td>20</td></tr>
+<tr><td><code>relay</code></td><td>Apple iCloud Private Relay</td><td>10</td></tr>
+</tbody>
+</table>
+<p>The score is the weight of the heaviest reason plus 5 for each further one, at most 100: <code>low</code> below 40, <code>medium</code> to 69, <code>high</code> from 70. A score of 0 means the address is on none of the lists. It does not prove the address is safe.</p>
+<h2>Information, not score</h2>
+<p>Some keys describe an address without counting against it: <code>connection</code> (home, mobile, business or education line), <code>cloud_provider</code> and its region, <code>known_bot</code> for the published ranges of Googlebot, Bingbot, GPTBot and other verified crawlers, and <code>network_flagged</code>, how many neighbours in the same /24 are flagged. A known crawler scores 0 unless it is on a list.</p>
+<h2>How the weights were checked</h2>
+<p>We counted how often each kind of address sits on 3 or more blocklists. Hosting addresses do it 7 times as often as ISP addresses, which is why hosting alone scores 25. Of 105,755 Private Relay addresses not one was on 3 lists, so Private Relay went down from 30 to 10. Addresses on 5 or more lists hit our trap pages 5 times as often as those on 3 or 4, so they now score 70.</p>
+<h2>Try it</h2>
+<pre>curl https://openipdata.org/json/185.220.101.1</pre>
+<p>The risk data is rebuilt every hour. It is not a download: it is only on the site and the API. The field list is in <a href="/llms.txt">llms.txt</a>.</p>

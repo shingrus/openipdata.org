@@ -1,0 +1,18 @@
+title: The city of the router: located neighbours vouch for the unknown
+date: 2026-12-02
+summary: Networks behind the same last router are usually in one city. When the well-located ones agree, the others get their city. Right city rose by 0.3 points.
+---
+<p>M-Lab's speed tests also record a traceroute to every client (CC0 data). We keep the last three routers before each client /24. Many /24s sit behind the same router, and a router near the customer serves one town.</p>
+<h2>The rule</h2>
+<p>A /24 is well located when its city comes from a strong source: an operator geofeed, whois, a hosting or exchange record, a cloud region or a reverse-DNS name. A router serves a city when at least 3 well-located /24s sit behind it, all of them in the same city, and it serves at most 300 /24s in all (a bigger router is a core router, not a town). Every other /24 behind such routers takes the city that most of its routers serve, weighted by how many traces went through each. A tie gives nothing, and the city must be in the /24's own country.</p>
+<h2>Accuracy</h2>
+<p>On a 21-day export the layer wrote 229,218 rows. On RIPE Atlas devices it gained 92 right cities and lost 32 (62.56% to 62.99%), and its own city was right for 58% of the devices it answers. A quick script tried looser settings; each gains more but loses far more:</p>
+<table>
+<thead><tr><th>Variant</th><th>Right</th><th>Lost</th></tr></thead>
+<tbody>
+<tr><td><b>all agree, at most 300</b></td><td><b>+92</b></td><td><b>-32</b></td></tr>
+<tr><td>80% agree</td><td>+137</td><td>-71</td></tr>
+<tr><td>80% agree, at most 500</td><td>+145</td><td>-77</td></tr>
+</tbody>
+</table>
+<p>In production it lifted right city from 62.91% to 63.21%. With 90 days of traceroutes instead of 21, the next build reached 63.54%. The layer is <code>36-same-router</code> in the <code>city_source</code> of the <a href="/download">ip2geo file</a>.</p>

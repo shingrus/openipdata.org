@@ -1,0 +1,14 @@
+title: Portland, Maine is not Portland, Oregon: placing cities by region
+date: 2026-11-28
+summary: A city name alone can point to the wrong place. Cities are now placed in the state or region their row names, and small places in the full GeoNames list.
+---
+<p>A geofeed row often says <code>US-ME, Portland</code>. Our builder used to read only the name and put the address in the biggest Portland, in Oregon, over 4,000 km away. Arlington, Virginia went to Texas the same way. Four changes fix the name problem.</p>
+<h2>1. The state of a US row</h2>
+<p>When a row names a US state and GeoNames has a place of that name in that state, the address gets that place. 245,342 layer rows are now placed by their state. On RIPE Atlas devices this gained 59 right cities and lost none: right city 61.57% to 62.00%.</p>
+<h2>2. Regions of other countries</h2>
+<p>Elsewhere, ISO region codes (<code>DE-SN</code>, <code>IT-25</code>) differ from the codes GeoNames uses, and no table links them. We learn the link from the rows: a region code that 5 or more unambiguous cities put in one GeoNames region, 90% of the time, is learned. This found 552 links (+9 and -2 devices).</p>
+<h2>3. Places the main list lacks</h2>
+<p>We place cities with the GeoNames list of places of 1,000 people or more. Districts, suburbs and small towns are not in it, so their records had a city name but no position. These names are now looked up in the full GeoNames list of 13 million places, and a name with two candidates more than 50 km apart stays unplaced. Records with a city and no position fell from 12,615 to 5,969, and right city gained 44 devices and lost 1.</p>
+<h2>4. Hong Kong and Macao</h2>
+<p>Some feeds write Hong Kong as country <code>CN</code>. A row of <code>CN, Hong Kong</code> or <code>CN, Macao</code> is now read as <code>HK</code> or <code>MO</code>: +7 devices on both country and city.</p>
+<p>All four are in the files of the <a href="/download">download page</a>, rebuilt twice a day.</p>
