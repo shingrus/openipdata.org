@@ -28,7 +28,7 @@ import (
 // walk in the current cycle. The lane and the walk skip those, so nothing is looked up twice in
 // a cycle. Losing the file costs only some repeated lookups.
 const (
-	nearNetworks = 1500 // at most this many of the /24s of a run come from the lane
+	nearNetworks = 6000 // at most this many of the /24s of a run come from the lane
 	nearBits     = 16   // a block is a /16
 	doneFile     = "sample-done.bits"
 

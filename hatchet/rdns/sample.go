@@ -40,7 +40,7 @@ import (
 // walk takes the rest. The done file (sample-done.bits) records which /24s were sampled in this cycle,
 // so the lane and the walk never repeat one.
 const (
-	sampleNetworks = 2000 // gap /24s per run
+	sampleNetworks = 8000 // gap /24s per run (about 15 of the 25 budget minutes at 32 workers)
 	sampleMaxSteps = 100000
 	sampleMinGap   = 25 * time.Minute // a run less than this after the last one does nothing
 	cycleLength    = 180 * 24 * time.Hour
