@@ -73,3 +73,51 @@ func TestRTTCity(t *testing.T) {
 		t.Error("-rtt-city without GeoNames was accepted")
 	}
 }
+
+func TestRTTCityMove(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, filepath.Join(dir, "cities1000.txt"),
+		geoNamesLine("1", "Toronto", "", "43.70011", "-79.4163", "CA", "2731571")+
+			geoNamesLine("2", "Buffalo", "", "42.88645", "-78.87837", "US", "258071")+
+			geoNamesLine("3", "Seattle", "", "47.60621", "-122.33207", "US", "737015"))
+	index, err := loadGeoNames(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, err := loadGeoNames(writeFile(t, filepath.Join(dir, "small.txt"),
+		geoNamesLine("1", "Toronto", "", "43.70011", "-79.4163", "CA", "100000")+
+			geoNamesLine("2", "Buffalo", "", "42.88645", "-78.87837", "US", "258071")+
+			geoNamesLine("3", "Seattle", "", "47.60621", "-122.33207", "US", "737015")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(old float64) { rttMoveKm = old }(rttMoveKm)
+	rttPath := writeFile(t, filepath.Join(dir, "rtt.csv.gz"), rttHeader+"10.1.1.0/24,CA,Toronto,2\n") // disk of 300 km
+	withBuffalo := writeFile(t, filepath.Join(dir, "10-a.csv.gz"), "prefix,country,region,city,source\n"+
+		"10.1.1.0/24,US,,Seattle,x\n10.1.2.0/24,CA,,Toronto,x\n10.1.3.0/24,US,,Buffalo,x\n")
+	noBuffalo := writeFile(t, filepath.Join(dir, "10-b.csv.gz"), "prefix,country,region,city,source\n"+
+		"10.1.1.0/24,US,,Seattle,x\n10.1.2.0/24,CA,,Toronto,x\n")
+	const buffalo, toronto = "US/Buffalo/87-rtt-country", "CA/Toronto/87-rtt-country"
+	cases := []struct {
+		name  string
+		layer string
+		km    float64
+		index geoNames
+		want  string
+	}{
+		{"off", withBuffalo, 0, index, buffalo},
+		{"move within km", withBuffalo, 400, index, toronto},
+		{"min disk above km", withBuffalo, 200, index, buffalo},
+		{"own pick missing", noBuffalo, 400, index, "US/Seattle/10-b"},
+		{"foreign city less populous", withBuffalo, 400, small, buffalo},
+	}
+	for _, c := range cases {
+		rttMoveKm = c.km
+		out := filepath.Join(dir, "out.mmdb")
+		if _, err := buildGeoNames([]string{c.layer}, "", out, false, nil, nil, nil, c.index, nil, "", false, "", "", rttPath, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(c.name)
+		checkCities(t, out, map[string]string{"10.1.1.9": c.want})
+	}
+}

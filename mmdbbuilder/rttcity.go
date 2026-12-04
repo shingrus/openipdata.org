@@ -56,12 +56,76 @@ const (
 
 type rttCityCounts struct {
 	rows, skipped, clients, impossible, byNet, byCountry, kept int
+	moved                                                      int            // parts moved to another country (-rtt-city-move)
 	ping                                                       pingCityCounts // empty without -ping-city
 }
 
 func (c rttCityCounts) String() string {
 	return fmt.Sprintf("rtt-city: %d rows, %d skipped, %d /24s, %d impossible parts, %d 87-rtt-network, %d 87-rtt-country, %d kept",
 		c.rows, c.skipped, c.clients, c.impossible, c.byNet, c.byCountry, c.kept)
+}
+
+// rttMoveKm is the value of -rtt-city-move, set by main (0 = off). It is a package variable because
+// buildGeoNames has many callers; applyRTTCity takes it as a parameter.
+var rttMoveKm float64
+
+func (c rttCityCounts) moveLine() string {
+	return fmt.Sprintf("rtt-city-move: %d parts moved to another country", c.moved)
+}
+
+// anyCand is a counted city of any country (the candidates of -rtt-city-move).
+type anyCand struct {
+	code string
+	pickCand
+}
+
+// anyCands lists the placed counted cities of every country, most populous first (ties: code, name,
+// key); built once, on the first use.
+func (ev *cityEvidence) anyCands(index geoNames) []anyCand {
+	if ev.all != nil {
+		return ev.all
+	}
+	ev.all = []anyCand{}
+	for code, g := range ev.countries {
+		for _, c := range g.pick(code, index) {
+			ev.all = append(ev.all, anyCand{code, c})
+		}
+	}
+	slices.SortFunc(ev.all, func(a, b anyCand) int {
+		switch {
+		case a.pop != b.pop:
+			if a.pop > b.pop {
+				return -1
+			}
+			return 1
+		case a.code != b.code:
+			return strings.Compare(a.code, b.code)
+		case a.c.name != b.c.name:
+			return strings.Compare(a.c.name, b.c.name)
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	return ev.all
+}
+
+// pickAny returns the most populous candidate of any country that lies inside every disk.
+func (ev *cityEvidence) pickAny(index geoNames, disks []disk) (anyCand, bool) {
+	minKm := math.Inf(1)
+	var ref disk
+	for _, d := range disks {
+		if d.km < minKm {
+			minKm, ref = d.km, d
+		}
+	}
+	// 111.0 is a little under a real degree (111.195 km): the pre-check must never reject a point insideAll accepts
+	deg := minKm / 111.0
+	for _, c := range ev.anyCands(index) {
+		if math.Abs(c.lat-ref.lat) > deg || !insideAll(disks, c.lat, c.lon) {
+			continue
+		}
+		return c, true
+	}
+	return anyCand{}, false
 }
 
 // cityLeaf is a range of the snapshot with a country, a city and its source.
@@ -113,6 +177,7 @@ func snapshotCities(tree *mmdbwriter.Tree) ([]cityLeaf, []cityRec) {
 type cityEvidence struct {
 	groups    map[groupKey]*asnGroup // not-guess cities per (ASN, country)
 	countries map[string]*asnGroup   // every counted city per country
+	all       []anyCand              // every placed counted city of every country, for -rtt-city-move
 }
 
 func buildCityEvidence(leaves []cityLeaf, recs []cityRec, segs []asnSeg, index geoNames) *cityEvidence {
@@ -174,6 +239,14 @@ func insideAll(disks []disk, lat, lon float64) bool {
 // smaller place key (two places of one name, such as the Portlands, are two entries).
 // It returns the written spelling (the city and its region).
 func pickCity(g *asnGroup, code string, index geoNames, disks []disk, byCount bool) (spelled, bool) {
+	best := pickCityCand(g, code, index, disks, byCount)
+	if best == nil {
+		return spelled{}, false
+	}
+	return best.c.spelling(), true
+}
+
+func pickCityCand(g *asnGroup, code string, index geoNames, disks []disk, byCount bool) *pickCand {
 	var best *pickCand
 	for i := range g.pick(code, index) {
 		c := &g.picks[i]
@@ -193,11 +266,7 @@ func pickCity(g *asnGroup, code string, index geoNames, disks []disk, byCount bo
 			best = c
 		}
 	}
-	if best == nil {
-		return spelled{}, false
-	}
-	spell := best.c.spelling()
-	return spell, true
+	return best
 }
 
 // pickCand is a counted city of a group that the index places: its place and written spelling,
@@ -289,7 +358,7 @@ func addPingRows(path string, index geoNames, rows []rttRow, sites []rttSite, c 
 // applyRTTCity runs the check on the tree with the M-Lab reply times of path ("" for none) and
 // the ping times of pingPath ("" for none). segs are the ASN segments fillGuesses read (nil
 // without -asn-main). It returns the counts and the stats of the two sources.
-func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, index geoNames, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) (rttCityCounts, []geoLayerStats, error) {
+func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, index geoNames, moveKm float64, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) (rttCityCounts, []geoLayerStats, error) {
 	var counts rttCityCounts
 	stNet, stCountry := geoLayerStats{name: rttNetworkSource}, geoLayerStats{name: rttCountrySource}
 	var rows []rttRow
@@ -316,6 +385,7 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 	type decision struct {
 		city spelled // an empty city keeps the record
 		net  bool
+		code string // -rtt-city-move: the country of a moved part, else ""
 	}
 	for lo := 0; lo < len(rows); {
 		hi := lo
@@ -355,14 +425,21 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 				if hasASN {
 					if g := ev.groups[groupKey{asn, key.code}]; g != nil {
 						if c, ok := pickCity(g, key.code, index, disks, true); ok {
-							d = decision{c, true}
+							d = decision{city: c, net: true}
 						}
 					}
 				}
 				if d.city.city == "" {
+					var own *pickCand
 					if g := ev.countries[key.code]; g != nil {
-						if c, ok := pickCity(g, key.code, index, disks, false); ok {
-							d = decision{city: c}
+						if c := pickCityCand(g, key.code, index, disks, false); c != nil {
+							own = c
+							d = decision{city: c.c.spelling()}
+						}
+					}
+					if moveKm > 0 && own != nil && minDiskKm(disks) <= moveKm {
+						if a, ok := ev.pickAny(index, disks); ok && a.code != key.code && a.pop >= own.pop {
+							d = decision{city: a.c.spelling(), code: a.code}
 						}
 					}
 				}
@@ -373,6 +450,11 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 				return existing, nil
 			}
 			st, source := &stCountry, rttCountrySource
+			outCode := key.code
+			if d.code != "" {
+				outCode = d.code
+				counts.moved++
+			}
 			if d.net {
 				counts.byNet++
 				st, source = &stNet, rttNetworkSource
@@ -381,7 +463,7 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 			}
 			st.rows++
 			st.prefixes++
-			record := records(recordFor(place{code: key.code, city: d.city.city, source: source, region: d.city.region}, st))
+			record := records(recordFor(place{code: outCode, city: d.city.city, source: source, region: d.city.region}, st))
 			if debug {
 				withNet := mmdbtype.Map{"network": mmdbtype.String(prefix.String())}
 				for k, v := range record {
@@ -396,4 +478,12 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 		}
 	}
 	return counts, []geoLayerStats{stNet, stCountry}, nil
+}
+
+func minDiskKm(disks []disk) float64 {
+	m := math.Inf(1)
+	for _, d := range disks {
+		m = math.Min(m, d.km)
+	}
+	return m
 }

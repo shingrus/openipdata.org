@@ -823,6 +823,9 @@ type BuildMMDBOutput struct {
 	// with PingCity on the check runs, and RTTCityChanged is set, also when RTTCity says skipped.
 	RTTCity        string `json:"rtt_city"`
 	RTTCityChanged int    `json:"rtt_city_changed,omitempty"`
+	// RTTCityMoved counts the parts the city check moved to another country (-rtt-city-move);
+	// they are also in RTTCityChanged.
+	RTTCityMoved int `json:"rtt_city_moved,omitempty"`
 	// PingCountry is the status of the speed-of-light country check with the hosting ping times
 	// (-ping-country, the same kind of check as RTTCountry): "on", "skipped: no GeoNames",
 	// "skipped: no ping times", "skipped: ping times unreadable" or "skipped: sites not placed" (the
@@ -856,6 +859,9 @@ var coordinatesSummary = regexp.MustCompile(`(?m)^coordinates: (\d+) records pla
 
 // rttCitySummary matches mmdbbuilder's "rtt-city: R rows, S skipped, N /24s, I impossible parts, B 87-rtt-network, C 87-rtt-country, K kept".
 var rttCitySummary = regexp.MustCompile(`(?m)^rtt-city: \d+ rows, \d+ skipped, \d+ /24s, \d+ impossible parts, (\d+) 87-rtt-network, (\d+) 87-rtt-country, \d+ kept$`)
+
+// rttCityMoveSummary matches mmdbbuilder's "rtt-city-move: M parts moved to another country".
+var rttCityMoveSummary = regexp.MustCompile(`(?m)^rtt-city-move: (\d+) parts moved to another country$`)
 
 // pingCountrySummary matches mmdbbuilder's "ping-country: R rows, S skipped, N /24s, C /24s changed, P parts changed".
 var pingCountrySummary = regexp.MustCompile(`(?m)^ping-country: \d+ rows, \d+ skipped, \d+ /24s, (\d+) /24s changed, \d+ parts changed$`)
@@ -1067,6 +1073,10 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	extra = append(extra, guesses...)
 	extra = append(extra, rttArgs...)  // -rtt-country and -rtt-city; not in guesses: the retry without GeoNames must not pass them
 	extra = append(extra, pingArgs...) // -ping-country and -ping-city, the same
+	// the city check runs: it may move a country to a clearly fitting neighbour city
+	if slices.Contains(rttArgs, rttCityFlag) || slices.Contains(pingArgs, pingCityFlag) {
+		extra = append(extra, rttCityMoveFlag, strconv.Itoa(rttCityMoveKm))
+	}
 	args, err := p.geoArgs(final, nil, extra...)
 	if err != nil {
 		return BuildMMDBOutput{}, err
@@ -1125,6 +1135,9 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 		b, _ := strconv.Atoi(m[1])
 		c, _ := strconv.Atoi(m[2])
 		out.RTTCityChanged = b + c
+	}
+	if m := rttCityMoveSummary.FindStringSubmatch(stdout); m != nil {
+		out.RTTCityMoved, _ = strconv.Atoi(m[1])
 	}
 	for _, m := range layerSummary.FindAllStringSubmatch(stdout, -1) {
 		out.Prefixes[m[1]], _ = strconv.Atoi(m[2])

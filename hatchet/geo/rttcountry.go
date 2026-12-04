@@ -36,6 +36,13 @@ const (
 	// which runs after the guesses and is passed exactly when rttCountryFlag is.
 	rttCityFlag = "-rtt-city"
 
+	// rttCityMoveFlag and rttCityMoveKm: the city check may move a /24 to a clearly fitting city of
+	// another country when its smallest disk has a radius of at most rttCityMoveKm (measured; see
+	// geo-guesses-and-checks.md). Passed exactly when the city check runs (-rtt-city or -ping-city),
+	// so never in the retry without GeoNames or the holdout build.
+	rttCityMoveFlag = "-rtt-city-move"
+	rttCityMoveKm   = 400
+
 	rttCountryFile = mlab.SiteRTTFile
 )
 
