@@ -58,6 +58,9 @@ type ipJSON struct {
 	BotnetFamily   string   `json:"botnet_family,omitempty"`
 	Attacker       bool     `json:"attacker,omitempty"`        // on 3 or more public blocklists (ipsum)
 	AttackerLists  uint16   `json:"attacker_lists,omitempty"`  // how many
+	Spam           bool     `json:"spam,omitempty"`            // reported for forum spam in the last 30 days
+	SpamReports    uint32   `json:"spam_reports,omitempty"`    // how many reports
+	SpamLastSeen   string   `json:"spam_last_seen,omitempty"`  // YYYY-MM-DD of the last
 	NetworkFlagged uint16   `json:"network_flagged,omitempty"` // addresses of the /24 with a botnet, attacker or abuse flag (5 or more); information only, never in the score
 	RiskScore      *uint16  `json:"risk_score,omitempty"`
 	RiskLevel      string   `json:"risk_level,omitempty"`
@@ -95,6 +98,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 		out.VPN, out.VPNProvider = r.VPN, r.VPNProvider
 		out.Abuse, out.AbuseHits, out.AbuseLastSeen, out.AbuseOld = r.Abuse, r.AbuseHits, r.AbuseLastSeen, r.AbuseOld
 		out.Attacker, out.AttackerLists = r.Attacker, r.AttackerLists
+		out.Spam, out.SpamReports, out.SpamLastSeen = r.Spam, r.SpamReports, r.SpamLastSeen
 		out.BotnetFamily, out.RiskScore, out.RiskLevel, out.RiskReasons = r.BotnetFamily, &r.Score, r.Level, r.Reasons
 	} else if st == riskNone && s.public(a) {
 		zero := uint16(0)

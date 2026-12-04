@@ -365,6 +365,9 @@ func runRisk(args []string) {
 	if stats.near > 0 {
 		fmt.Println(nearSummary(stats))
 	}
+	if stats.spam > 0 {
+		fmt.Println(spamSummary(stats))
+	}
 }
 
 func runGaps(args []string) {

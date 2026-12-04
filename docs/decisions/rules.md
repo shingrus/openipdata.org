@@ -22,7 +22,7 @@ Moved here from `AGENTS.md` and the READMEs on 2026-12-03, unchanged apart from 
   `public.visitor_ips` ← external websites insert through `iplistener` (insert, or update of `last_seen_at` only); `resolve-ips` is its only deleter (exception to one writer: it never inserts or updates),
   `public.network_traces`, `public.traced_networks`, `public.ip_ptr_names`, `public.customer_name_networks` and `public.rdns_geo_layer` ← `resolve-ips`,
   `public.rdns_city_rules`, `public.rdns_hoiho_rules`, `public.rdns_hoiho_rejected_domains` and `public.rdns_llm_answers` ← `learn-rdns-rules`,
-  `public.mlab_hop_names` ← `import-mlab`, `public.tor_relays` ← `sync-tor`, `public.vpn_addresses` ← `sync-vpn`, `public.attacker_ips` ← `sync-ipsum`, `public.c2_feed_servers` ← `sync-c2-feeds`, `public.botnet_c2_servers` ← `sync-threatfox`, `public.honeypot_hits` ← `sync-honeypots`.
+  `public.mlab_hop_names` ← `import-mlab`, `public.tor_relays` ← `sync-tor`, `public.vpn_addresses` ← `sync-vpn`, `public.attacker_ips` ← `sync-ipsum`, `public.forum_spam_ips` ← `sync-forum-spam`, `public.c2_feed_servers` ← `sync-c2-feeds`, `public.botnet_c2_servers` ← `sync-threatfox`, `public.honeypot_hits` ← `sync-honeypots`.
 - Schema changes go in `hatchet/schema` (idempotent `IF NOT EXISTS` statements), never by hand. A workflow runs DDL only
   for tables it writes: `ALTER TABLE` takes an ACCESS EXCLUSIVE lock even when the column exists.
 - Secrets live only in the env file. Never put secrets or visitor IPs in Hatchet task inputs, outputs, log lines, or returned errors.

@@ -234,14 +234,14 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "known_bot"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "abuse", "connection", "known_bot"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,spam,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 
@@ -434,6 +434,34 @@ func TestCollect(t *testing.T) {
 	}
 	p.Now = func() time.Time { return testNow }
 
+	// forum spam: "<reports> <date>" is the value; the window counts back from the newest time
+	if err := schema.EnsureForumSpam(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || !slices.Contains(out.SkippedFlags, "spam") {
+		t.Fatalf("empty spam table: %+v %v", out, err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.forum_spam_ips VALUES ('49.1.1.1', 12, $1, $1), ('49.1.1.2', 1, $1, $1), ('49.1.1.3', 9, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-spamWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 2 || out.SpamNewestAge != 1 || slices.Contains(out.SkippedFlags, "spam") {
+		t.Fatalf("spam: %+v %v", out, err)
+	}
+	text = readInput(t, p.inputPath())
+	day := testNow.Add(-time.Hour).UTC().Format("2006-01-02")
+	if !strings.Contains(text, "\n49.1.1.1/32,spam,12 "+day+"\n49.1.1.2/32,spam,1 "+day+"\n") || strings.Contains(text, "49.1.1.3") {
+		t.Error("spam rows wrong")
+	}
+	p.Now = func() time.Time { return testNow.Add(5 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 2 {
+		t.Fatalf("spam outage: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 0 || !slices.Contains(out.SkippedFlags, "spam") {
+		t.Fatalf("spam too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
+
 	// honeypot hits: summed over sources, at least 3 hits or 2 different trap paths in the window
 	if err := schema.EnsureHoneypotHits(ctx, conn); err != nil {
 		t.Fatal(err)
@@ -453,7 +481,6 @@ func TestCollect(t *testing.T) {
 	if out, err = p.Collect(ctx); err != nil || out.AbuseAddresses != 6 || out.AbuseRecent != 4 || out.AbuseOld != 2 || out.AbuseNewestAgeHours != 1 || slices.Contains(out.SkippedFlags, "abuse") {
 		t.Fatalf("abuse: %+v %v", out, err)
 	}
-	day := testNow.Add(-time.Hour).UTC().Format("2006-01-02")
 	text = readInput(t, p.inputPath())
 	for _, want := range []string{"\n47.1.1.1/32,abuse,3 " + day + " recent\n", "\n47.1.1.2/32,abuse,2 " + day + " recent\n", "\n47.1.1.3/32,abuse,3 " + day + " recent\n", "\n2001:4860:1:2::/64,abuse,3 " + day + " recent\n",
 		// the rule met only in the 90-day window: old, with the hits and the last day of that window

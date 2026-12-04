@@ -34,6 +34,8 @@ type CollectOutput struct {
 	BotnetCDNDropped    int            `json:"botnet_cdn_dropped"`
 	AttackerAddresses   int            `json:"attacker_addresses"`
 	AttackerNewestAge   int            `json:"attacker_newest_age_hours"`
+	SpamAddresses       int            `json:"spam_addresses"`
+	SpamNewestAge       int            `json:"spam_newest_age_hours"`
 	C2FeedAddresses     int            `json:"c2_feed_addresses"`
 	C2FeedSources       map[string]int `json:"c2_feed_sources,omitempty"`
 	C2FeedNewestAge     map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
@@ -74,8 +76,8 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, bot, relay, tor, vpn, botnet, attacker or abuse
-	value  string // the bot slug (bot), hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), else empty
+	kind   string // network, connection, cloud, bot, relay, tor, vpn, botnet, attacker, spam or abuse
+	value  string // the bot slug (bot), hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -293,6 +295,40 @@ func readAttackers(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []i
 			continue
 		}
 		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "attacker", value: strconv.Itoa(int(lists))})
+	}
+	if err := res.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	return rows, age, len(rows) > 0, nil
+}
+
+// readForumSpam reads the addresses whose last report is within spamWindow before the newest seen
+// time of the table; the value is "<reports> <YYYY-MM-DD of the last report>". ok is false when the
+// table is missing or empty or its newest time is older than spamMaxAge; the caller then skips the
+// flag.
+func readForumSpam(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.forum_spam_ips", now, spamMaxAge)
+	if err != nil || !ok {
+		return nil, 0, false, err
+	}
+	age = now.Sub(newest)
+	res, err := conn.Query(ctx, `SELECT host(ip), reports, last_seen_at FROM public.forum_spam_ips WHERE last_seen_at > $1`, newest.Add(-spamWindow))
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer res.Close()
+	for res.Next() {
+		var text string
+		var reports int32
+		var last time.Time
+		if err := res.Scan(&text, &reports, &last); err != nil {
+			return nil, 0, false, err
+		}
+		addr, perr := netip.ParseAddr(text)
+		if perr != nil || reports < 1 {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "spam", value: fmt.Sprintf("%d %s", reports, last.UTC().Format("2006-01-02"))})
 	}
 	if err := res.Err(); err != nil {
 		return nil, 0, false, err
@@ -572,6 +608,19 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: attacker: no blocklisted address seen within 7 days (or no table), the flag is skipped")
 	}
 
+	spam, spamAge, ok, err := readForumSpam(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read forum spam addresses: %w", err)
+	}
+	if ok {
+		rows = append(rows, spam...)
+		out.SpamAddresses = len(spam)
+		out.SpamNewestAge = int(spamAge / time.Hour)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "spam")
+		p.log("collect: spam: no forum spam address seen within 7 days (or no table), the flag is skipped")
+	}
+
 	abuse, abuseRecent, abuseOld, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read honeypot hits: %w", err)
@@ -673,6 +722,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

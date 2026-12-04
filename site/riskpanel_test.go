@@ -61,6 +61,8 @@ func TestRiskJSON(t *testing.T) {
 		{"198.51.100.161", []string{"vpn", "vpn_provider", "risk_score", "risk_level", "risk_reasons"}, `"vpn":true,"vpn_provider":"mullvad","risk_score":40,"risk_level":"medium","risk_reasons":["vpn"]`},
 		{"198.51.100.180", []string{"vpn", "risk_score", "risk_level", "risk_reasons"}, `"vpn":true,"risk_score":40,"risk_level":"medium","risk_reasons":["vpn"]`},
 		{"198.51.100.241", []string{"attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}, `"attacker":true,"attacker_lists":5,"risk_score":70,"risk_level":"high","risk_reasons":["attacker"]`},
+		{"198.51.100.20", []string{"spam", "spam_reports", "spam_last_seen", "risk_score", "risk_level", "risk_reasons"}, `"spam":true,"spam_reports":3,"spam_last_seen":"2026-12-01","risk_score":40,"risk_level":"medium","risk_reasons":["spam"]`},
+		{"198.51.100.209", []string{"hosting", "spam", "spam_reports", "spam_last_seen", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"spam":true,"spam_reports":12,"spam_last_seen":"2026-12-02","risk_score":65,"risk_level":"medium","risk_reasons":["spam","hosting"]`},
 		{"198.51.100.70", []string{"cloud_provider", "cloud_region", "risk_score", "risk_level"}, `"cloud_provider":"aws","cloud_region":"eu-west-1","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.100", []string{"cloud_provider", "risk_score", "risk_level"}, `"cloud_provider":"cloudflare","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.130", []string{"known_bot", "known_bot_kind", "risk_score", "risk_level"}, `"known_bot":"googlebot","known_bot_kind":"crawler","risk_score":0,"risk_level":"none"`},
@@ -101,9 +103,44 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,network_flagged,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-23:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-26:], ","); got != want {
 		t.Errorf("fields %s", got)
+	}
+}
+
+func TestRiskSpamNormAndRows(t *testing.T) {
+	r := riskRecord{Spam: true, SpamReports: 12, SpamLastSeen: "2026-12-02"}
+	r.norm()
+	if !r.Spam || r.SpamReports != 12 || r.SpamLastSeen != "2026-12-02" {
+		t.Errorf("good: %+v", r)
+	}
+	bad := riskRecord{Spam: true, SpamReports: 3, SpamLastSeen: "yesterday"}
+	bad.norm()
+	if bad.SpamLastSeen != "" || bad.SpamReports != 3 {
+		t.Errorf("bad date: %+v", bad)
+	}
+	off := riskRecord{SpamReports: 3, SpamLastSeen: "2026-12-02"}
+	off.norm()
+	if off.SpamReports != 0 || off.SpamLastSeen != "" {
+		t.Errorf("flag off: %+v", off)
+	}
+	// the JSON keeps no spam key for an address without the flag
+	b, _ := json.Marshal(ipJSON{Tor: true})
+	if strings.Contains(string(b), "spam") {
+		t.Errorf("json: %s", b)
+	}
+	// the reason row: 1 time, N times, no count
+	for rep, want := range map[uint32]string{0: "Reported for forum spam", 1: "Reported for forum spam 1 time", 1200: "Reported for forum spam 1,200 times"} {
+		rows := riskWhyRows(riskRecord{Score: 40, Reasons: []string{"spam"}, Spam: true, SpamReports: rep}, "")
+		if len(rows) != 1 || rows[0].Text != want {
+			t.Errorf("%d: %+v", rep, rows)
+		}
+	}
+	// the panel never names the source
+	s := riskServer(t)
+	if b := get(s, "GET", "/?198.51.100.20").Body.String(); strings.Contains(strings.ToLower(b), "stopforumspam") {
+		t.Error("the page names the source")
 	}
 }
 
@@ -156,6 +193,8 @@ func TestRiskPanel(t *testing.T) {
 		{"198.51.100.130", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "Googlebot"}, "no", "no", "no", "no")},
 		{"198.51.100.150", "l", 2, `0`, "No risk found", "", pairs([]string{"Bot", "ChatGPT-User (user fetch)"}, "no", "no", "no", "no")},
 		{"198.51.100.241", "h", 0, `70`, "High risk", li("70", "On 5 attacker blocklists", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.20", "m", 1, `40`, "Medium risk", li("40", "Reported for forum spam 3 times", "last on 1 Dec"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.51.100.209", "m", 1, `65`, "Medium risk", li("60", "Reported for forum spam 12 times", "last on 2 Dec") + li("+5", "Hosting network", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.161", "m", 1, `40`, "Medium risk", li("40", "VPN", "Mullvad"), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.180", "m", 1, `40`, "Medium risk", li("40", "VPN", ""), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 	} {

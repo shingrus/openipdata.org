@@ -300,10 +300,10 @@ func TestReadBotsCancelled(t *testing.T) {
 
 // builderKnownFlags is a copy of mmdbbuilder riskKnownFlags: the builder accepts a `#skipped`
 // name only from this list, so every flag collect can skip must be in it.
-var builderKnownFlags = strings.Fields("abuse attacker botnet cloud connection hosting known_bot relay tor unannounced vpn")
+var builderKnownFlags = strings.Fields("abuse attacker botnet cloud connection hosting known_bot relay spam tor unannounced vpn")
 
 func TestSkippedFlagsAreKnownToTheBuilder(t *testing.T) {
-	for _, f := range []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "relay", "known_bot"} {
+	for _, f := range []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "relay", "known_bot", "spam"} {
 		if !slices.Contains(builderKnownFlags, f) {
 			t.Errorf("collect can skip %q, which the builder rejects", f)
 		}

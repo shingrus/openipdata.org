@@ -36,6 +36,7 @@ const (
 	flagAbuseOld // with flagAbuse: the rule was met only in the 30 to 90 day window
 	flagVPN
 	flagAttacker // an address on 3 or more public blocklists (stamparm/ipsum)
+	flagSpam     // reported for forum or blog spam within 30 days (StopForumSpam)
 )
 
 // Reason weights. Most values are a first guess; relay and attacker were measured (below).
@@ -52,9 +53,18 @@ const (
 	// lists hit our trap pages 5 times as often as those on 3 or 4 lists (3.15% against 0.62%).
 	weightAttackerMany = 70
 	attackerManyLists  = 5
-	weightProxy        = 75 // reserved
-	weightAbuse        = 80
-	weightAbuseOld     = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
+	// A spam address weighs 40 (a first guess). Measured on 2026-12-04 on the 53,486 addresses of
+	// the 30-day StopForumSpam list: only 5% are on ipsum, so it is a signal of its own. Per
+	// 100,000 addresses, those that also hit our trap pages: 60 with 1 report, 106 with 2, 214
+	// with 3 to 9 and 280 with 10 to 99, against 0.23 for hosting space. On an ipsum list (any
+	// count): 2.4% of the addresses with 1 report and 20.6% of those with 10 to 99, so 10 or more
+	// reports weigh 60.
+	weightSpam      = 40
+	weightSpamMany  = 60
+	spamManyReports = 10
+	weightProxy     = 75 // reserved
+	weightAbuse     = 80
+	weightAbuseOld  = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
 	// An old abuser with many hits fades slower. Measured on 2026-11-30 (small sample): the
 	// share of the trap feed's addresses that are also on a public blocklist (ipsum, any
 	// count) was 42% (13 of 31) for addresses last seen 31 to 90 days ago with 1000 or more
@@ -68,7 +78,7 @@ const (
 
 // riskKnownFlags are the flags this builder knows (metadata description "flags", sorted); a new
 // flag is added here, and a site treats a flag missing from the list as unknown.
-var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "known_bot", "relay", "tor", "unannounced", "vpn"}
+var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "known_bot", "relay", "spam", "tor", "unannounced", "vpn"}
 
 // riskBotOrder is the list of known bots (verified crawlers and fetchers that publish their
 // ranges), in the order of hatchet/risk (a copy, pinned by a test there).
@@ -100,7 +110,7 @@ type riskReason struct {
 }
 
 // riskReasons lists the reasons of a flag set (tor_exit is a flag, not a reason).
-func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16) []riskReason {
+func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16, spamReports uint32) []riskReason {
 	var out []riskReason
 	if f&flagHosting != 0 {
 		out = append(out, riskReason{"hosting", weightHosting})
@@ -128,6 +138,13 @@ func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16) []riskReas
 		}
 		out = append(out, riskReason{"attacker", w})
 	}
+	if f&flagSpam != 0 {
+		w := weightSpam
+		if spamReports >= spamManyReports {
+			w = weightSpamMany
+		}
+		out = append(out, riskReason{"spam", w})
+	}
 	if f&flagAbuse != 0 {
 		w := weightAbuse
 		if f&flagAbuseOld != 0 {
@@ -152,8 +169,8 @@ func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16) []riskReas
 
 // riskScore returns the score (1 to 100), the level and the reasons by weight, heaviest
 // first. Flags with no reason give score 0 and no level.
-func riskScore(f riskFlags, abuseHits uint32, attackerLists uint16) (int, string, []string) {
-	reasons := riskReasons(f, abuseHits, attackerLists)
+func riskScore(f riskFlags, abuseHits uint32, attackerLists uint16, spamReports uint32) (int, string, []string) {
+	reasons := riskReasons(f, abuseHits, attackerLists, spamReports)
 	if len(reasons) == 0 {
 		return 0, "", nil
 	}
@@ -180,7 +197,7 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 		// a known bot is not hosting or unannounced risk
 		f &^= flagHosting | flagUnannounced
 	}
-	score, level, reasons := riskScore(f, x.abuseHits, x.attackerLists)
+	score, level, reasons := riskScore(f, x.abuseHits, x.attackerLists, x.spamReports)
 	m := mmdbtype.Map{}
 	if x.bot != "" {
 		m["known_bot"] = mmdbtype.String(x.bot)
@@ -229,6 +246,15 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 			m["attacker_lists"] = mmdbtype.Uint16(x.attackerLists)
 		}
 	}
+	if f&flagSpam != 0 {
+		m["spam"] = mmdbtype.Bool(true)
+		if x.spamReports > 0 {
+			m["spam_reports"] = mmdbtype.Uint32(x.spamReports)
+		}
+		if x.spamLast != "" {
+			m["spam_last_seen"] = mmdbtype.String(x.spamLast)
+		}
+	}
 	if f&flagUnannounced != 0 {
 		m["unannounced"] = mmdbtype.Bool(true)
 	}
@@ -268,6 +294,8 @@ type riskExtra struct {
 	attackerLists                        uint16 // with flagAttacker: the most blocklists that name the address
 	abuseHits                            uint32 // with flagAbuse
 	abuseLast                            string // YYYY-MM-DD, with flagAbuse
+	spamReports                          uint32 // with flagSpam
+	spamLast                             string // YYYY-MM-DD, with flagSpam
 	near                                 uint16 // flagged addresses in the /24 (nearMinFlagged to 256); information only
 }
 
@@ -291,7 +319,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld, "vpn": flagVPN, "attacker": flagAttacker} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld, "vpn": flagVPN, "attacker": flagAttacker, "spam": flagSpam} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
@@ -306,6 +334,11 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		hits = uint32(v)
 	}
 	last, _ := m["abuse_last_seen"].(mmdbtype.String)
+	var spamReports uint32
+	if v, ok := m["spam_reports"].(mmdbtype.Uint32); ok {
+		spamReports = uint32(v)
+	}
+	spamLast, _ := m["spam_last_seen"].(mmdbtype.String)
 	vpnProv, _ := m["vpn_provider"].(mmdbtype.String)
 	var lists uint16
 	if v, ok := m["attacker_lists"].(mmdbtype.Uint16); ok {
@@ -315,7 +348,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 	if v, ok := m["network_flagged"].(mmdbtype.Uint16); ok {
 		near = uint16(v)
 	}
-	return f, riskExtra{near: near, attackerLists: lists, bot: string(bot), vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last)}
+	return f, riskExtra{near: near, attackerLists: lists, bot: string(bot), vpnProvider: string(vpnProv), family: string(family), connection: string(conn), provider: string(prov), region: string(region), abuseHits: hits, abuseLast: string(last), spamReports: spamReports, spamLast: string(spamLast)}
 }
 
 // riskRow is one valid input row.
@@ -327,6 +360,9 @@ type riskRow struct {
 
 type riskStats struct {
 	rows, hosting, tor, exits, vpn, relay, botnet, attacker, abuse, connection, cloud, bot, unannounced, skipped int
+	// spam is the number of spam rows (not in the summary line, which hatchet parses; printed as
+	// its own line, like near)
+	spam int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -345,6 +381,11 @@ const nearMinFlagged = 5
 // nearSummary is the line printed after the summary line.
 func nearSummary(s riskStats) string {
 	return fmt.Sprintf("near: %d /24s with %d or more flagged addresses", s.near, nearMinFlagged)
+}
+
+// spamSummary is the line printed after the summary line.
+func spamSummary(s riskStats) string {
+	return fmt.Sprintf("spam: %d addresses", s.spam)
 }
 
 // riskNonPublic is a copy of hatchet/ipdata's NonPublicV4 and nonPublicV6 (mmdbbuilder must not
@@ -499,6 +540,15 @@ func parseAbuse(v string) (hits uint32, last string, old, ok bool) {
 	return uint32(n), f[1], old, true
 }
 
+// parseSpam reads a spam value "<reports> <YYYY-MM-DD>": reports 1 to 4e9, a valid date.
+func parseSpam(v string) (reports uint32, last string, ok bool) {
+	if len(strings.Fields(v)) != 2 {
+		return 0, "", false
+	}
+	reports, last, old, ok := parseAbuse(v)
+	return reports, last, ok && !old
+}
+
 func formatAbuse(hits uint32, last string, old bool) string {
 	age := "recent"
 	if old {
@@ -583,6 +633,15 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 			return riskRow{}, false
 		}
 		value = botnetFamily(value)
+	case "spam":
+		if bits != p.Addr().BitLen() {
+			return riskRow{}, false
+		}
+		reports, last, ok := parseSpam(value)
+		if !ok {
+			return riskRow{}, false
+		}
+		value = strconv.FormatUint(uint64(reports), 10) + " " + last
 	case "abuse":
 		if (is4 && bits != 32) || (!is4 && bits < 64) {
 			return riskRow{}, false
@@ -769,7 +828,7 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "bot": 3, "relay": 4, "tor": 5, "vpn": 6, "botnet": 7, "abuse": 8, "attacker": 9}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "bot": 3, "relay": 4, "tor": 5, "vpn": 6, "botnet": 7, "abuse": 8, "attacker": 9, "spam": 10}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -831,6 +890,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			x.abuseHits, x.abuseLast = 0, ""
 			f &^= flagAbuseOld
 		}
+		if f&flagSpam == 0 {
+			x.spamReports, x.spamLast = 0, ""
+		}
 		k := recKey{f, x}
 		m, ok := cache[k]
 		if !ok {
@@ -878,6 +940,15 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 				x.family = add.family
 			}
 			nf := f | addFlags
+			if addFlags&flagSpam != 0 {
+				// the most reports win, then the later date
+				if add.spamReports > x.spamReports {
+					x.spamReports = add.spamReports
+				}
+				if add.spamLast > x.spamLast {
+					x.spamLast = add.spamLast
+				}
+			}
 			if addFlags&flagAbuse != 0 {
 				// recent wins over old, then the higher hits, then the later date
 				addOld := addFlags&flagAbuseOld != 0
@@ -971,6 +1042,10 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		case "botnet":
 			fn = merge(flagBotnet, riskExtra{family: row.value})
 			stats.botnet++
+		case "spam":
+			reports, last, _ := parseSpam(row.value)
+			fn = merge(flagSpam, riskExtra{spamReports: reports, spamLast: last})
+			stats.spam++
 		case "abuse":
 			hits, last, old, _ := parseAbuse(row.value)
 			add := flagAbuse

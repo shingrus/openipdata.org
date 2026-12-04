@@ -40,7 +40,7 @@ func TestRiskScore(t *testing.T) {
 		{flagVPN | flagRelay | flagHosting, 50, "medium", []string{"vpn", "hosting", "relay"}},
 	}
 	for _, c := range cases {
-		score, level, reasons := riskScore(c.flags, 0, 0)
+		score, level, reasons := riskScore(c.flags, 0, 0, 0)
 		if score != c.score || level != c.level || !reflect.DeepEqual(reasons, c.reasons) {
 			t.Errorf("flags %b: got %d %q %v, want %d %q %v", c.flags, score, level, reasons, c.score, c.level, c.reasons)
 		}
@@ -62,7 +62,7 @@ func TestRiskScoreAttackerLists(t *testing.T) {
 		{flagAttacker | flagTor | flagTorExit, 4, 75, []string{"tor", "attacker"}},
 	}
 	for _, c := range cases {
-		score, _, why := riskScore(c.flags, 0, c.lists)
+		score, _, why := riskScore(c.flags, 0, c.lists, 0)
 		if score != c.score || !reflect.DeepEqual(why, c.why) {
 			t.Errorf("flags %b lists %d: got %d %v, want %d %v", c.flags, c.lists, score, why, c.score, c.why)
 		}
@@ -490,6 +490,10 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"198.51.100.128/28,bot,googlebot",
 		"198.51.100.144/28,network,",
 		"198.51.100.144/28,bot,chatgpt-user",
+		"198.51.100.0/27,network,",
+		"198.51.100.20/32,spam,3 2026-12-01",
+		"198.51.100.208/28,network,hosting",
+		"198.51.100.209/32,spam,12 2026-12-02",
 		"198.18.7.0/24,network,",
 		"198.18.7.1/32,attacker,5",
 		"198.18.7.2/32,attacker,5",
@@ -876,7 +880,7 @@ func TestRiskAbuseHeavyOld(t *testing.T) {
 			t.Errorf("%s: %+v %v, want %d", ip, rec, err, want)
 		}
 	}
-	if s, _, _ := riskScore(flagAbuse|flagAbuseOld|flagHosting, 1000, 0); s != 65 {
+	if s, _, _ := riskScore(flagAbuse|flagAbuseOld|flagHosting, 1000, 0, 0); s != 65 {
 		t.Errorf("heavy old + hosting = %d", s)
 	}
 }
@@ -1116,7 +1120,7 @@ func TestRiskVPNSkippedFlag(t *testing.T) {
 
 func TestRiskFlagsMetadata(t *testing.T) {
 	r, _ := buildBotnet(t, []string{"8.8.4.4/32,tor,"})
-	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
+	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,spam,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
 		t.Errorf("flags %q", got)
 	}
 }
@@ -1173,6 +1177,104 @@ func TestRiskAttackerOrderDoesNotMatter(t *testing.T) {
 	b, _ := buildBotnet(t, rev)
 	if ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7"); !reflect.DeepEqual(ra, rb) || ra["attacker_lists"] != uint64(9) && ra["attacker_lists"] != uint16(9) {
 		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskScoreSpam(t *testing.T) {
+	cases := []struct {
+		flags   riskFlags
+		lists   uint16
+		reports uint32
+		score   int
+		why     []string
+	}{
+		{flagSpam, 0, 1, 40, []string{"spam"}},
+		{flagSpam, 0, 9, 40, []string{"spam"}},
+		{flagSpam, 0, 10, 60, []string{"spam"}},
+		{flagSpam, 0, 1000000, 60, []string{"spam"}},
+		{flagSpam | flagHosting, 0, 1, 45, []string{"spam", "hosting"}},
+		{flagSpam | flagHosting, 0, 12, 65, []string{"spam", "hosting"}},
+		// spam 60 and attacker 60 tie: the name decides, attacker first
+		{flagSpam | flagAttacker, 3, 10, 65, []string{"attacker", "spam"}},
+		{flagSpam | flagAttacker, 3, 9, 65, []string{"attacker", "spam"}},
+		{flagSpam | flagTor | flagTorExit, 0, 10, 75, []string{"tor", "spam"}},
+	}
+	for _, c := range cases {
+		score, _, why := riskScore(c.flags, 0, c.lists, c.reports)
+		if score != c.score || !reflect.DeepEqual(why, c.why) {
+			t.Errorf("flags %b lists %d reports %d: got %d %v, want %d %v", c.flags, c.lists, c.reports, score, why, c.score, c.why)
+		}
+	}
+}
+
+func TestRiskSpam(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.4/32,spam,3 2026-12-01",
+		"8.8.4.5/32,spam,2 2026-11-20",
+		"8.8.4.5/32,spam,12 2026-11-10", // the most reports win, the later date wins
+		"8.8.4.5/32,spam,1 2026-12-02",
+		"8.8.4.6/32,spam,0 2026-12-01",      // reports 0
+		"8.8.4.7/32,spam,x 2026-12-01",      // not a number
+		"8.8.4.8/32,spam,3",                 // no date
+		"8.8.4.9/32,spam,3 2026-13-01",      // bad date
+		"8.8.4.11/32,spam,3 2026-12-01 old", // no third field
+		"8.8.4.12/32,spam,",
+		"8.8.4.0/24,spam,3 2026-12-01",       // an address only
+		"2606:4700::1/128,spam,3 2026-12-01", // an IPv6 address is accepted
+		"2606:4700::/64,spam,3 2026-12-01",   // an address only
+		"8.8.4.10/32,attacker,3",
+		"8.8.4.10/32,spam,10 2026-12-03",
+	})
+	if stats.spam != 6 || stats.skipped != 8 {
+		t.Fatalf("stats %+v", stats)
+	}
+	type rec struct {
+		Spam    bool     `maxminddb:"spam"`
+		Reports uint32   `maxminddb:"spam_reports"`
+		Last    string   `maxminddb:"spam_last_seen"`
+		Score   uint16   `maxminddb:"risk_score"`
+		Level   string   `maxminddb:"risk_level"`
+		Reasons []string `maxminddb:"risk_reasons"`
+	}
+	get := func(ip string) rec {
+		var x rec
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	if x := get("8.8.4.4"); !x.Spam || x.Reports != 3 || x.Last != "2026-12-01" || x.Score != 40 || x.Level != "medium" || !reflect.DeepEqual(x.Reasons, []string{"spam"}) {
+		t.Errorf("8.8.4.4: %+v", x)
+	}
+	if x := get("8.8.4.5"); x.Reports != 12 || x.Last != "2026-12-02" || x.Score != 60 {
+		t.Errorf("8.8.4.5: %+v", x)
+	}
+	if x := get("8.8.4.10"); !x.Spam || x.Score != 65 || !reflect.DeepEqual(x.Reasons, []string{"attacker", "spam"}) {
+		t.Errorf("8.8.4.10: %+v", x)
+	}
+	if raw := lookupRaw(t, r, "8.8.4.20"); raw["spam"] != nil || raw["spam_reports"] != nil || raw["spam_last_seen"] != nil {
+		t.Errorf("8.8.4.20: %v", raw)
+	}
+	// the flag is off on an address that has none: no stray reports or date
+	if raw := lookupRaw(t, r, "8.8.4.10"); raw["abuse"] != nil || raw["abuse_hits"] != nil {
+		t.Errorf("8.8.4.10: %v", raw)
+	}
+}
+
+func TestRiskSpamOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"8.8.4.7/32,spam,3 2026-12-01", "8.8.4.7/32,spam,9 2026-11-01", "8.8.4.7/32,spam,5 2026-12-03", "8.8.4.7/32,tor,"}
+	rev := []string{lines[3], lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7")
+	if !reflect.DeepEqual(ra, rb) || ra["spam_last_seen"] != "2026-12-03" {
+		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskSpamSummaryLine(t *testing.T) {
+	if got := spamSummary(riskStats{spam: 7}); got != "spam: 7 addresses" {
+		t.Errorf("got %q", got)
 	}
 }
 

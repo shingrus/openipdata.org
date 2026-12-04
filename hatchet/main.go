@@ -11,6 +11,7 @@
 //	openipdata-worker run-tor                    # sync-tor (Tor relay addresses -> public.tor_relays)
 //	openipdata-worker run-vpn                    # sync-vpn (public VPN address lists -> public.vpn_addresses)
 //	openipdata-worker run-ipsum                  # sync-ipsum (stamparm/ipsum addresses on 3 or more blocklists -> public.attacker_ips)
+//	openipdata-worker run-forum-spam [-force]    # sync-forum-spam (StopForumSpam 30-day spam list -> public.forum_spam_ips)
 //	openipdata-worker run-c2-feeds               # sync-c2-feeds (ViriBack and C2IntelFeeds botnet C2 addresses -> public.c2_feed_servers)
 //	openipdata-worker run-threatfox [-force]     # sync-threatfox (abuse.ch ThreatFox botnet C2 addresses -> public.botnet_c2_servers)
 //	openipdata-worker run-honeypots              # sync-honeypots (honeypot feeds of HONEYPOT_FEEDS -> public.honeypot_hits)
@@ -31,7 +32,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
-// sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
+// sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-forum-spam writes public.forum_spam_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.forum_spam_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -73,6 +74,7 @@ import (
 	"openipdata.org/hatchet/bgp"
 	"openipdata.org/hatchet/c2feeds"
 	"openipdata.org/hatchet/domains"
+	"openipdata.org/hatchet/forumspam"
 	"openipdata.org/hatchet/geo"
 	"openipdata.org/hatchet/geofeeds"
 	"openipdata.org/hatchet/honeypot"
@@ -117,6 +119,13 @@ type (
 // SyncThreatFoxInput is the sync-threatfox input; cron runs use the zero value.
 type SyncThreatFoxInput struct {
 	// ForceReplace replaces public.botnet_c2_servers even when the new list has fewer than 70% of
+	// the stored addresses (a manual run after checking that the drop is real).
+	ForceReplace bool `json:"force_replace"`
+}
+
+// SyncForumSpamInput is the sync-forum-spam input; cron runs use the zero value.
+type SyncForumSpamInput struct {
+	// ForceReplace replaces public.forum_spam_ips even when the new list has fewer than 50% of
 	// the stored addresses (a manual run after checking that the drop is real).
 	ForceReplace bool `json:"force_replace"`
 }
@@ -273,6 +282,8 @@ func main() {
 		err = runVPN(ctx, os.Args[2:])
 	case "run-ipsum":
 		err = runIPsum(ctx, os.Args[2:])
+	case "run-forum-spam":
+		err = runForumSpam(ctx, os.Args[2:])
 	case "run-c2-feeds":
 		err = runC2Feeds(ctx, os.Args[2:])
 	case "run-threatfox":
@@ -294,7 +305,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-vpn, run-ipsum, run-c2-feeds, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-vpn, run-ipsum, run-forum-spam, run-c2-feeds, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -338,6 +349,11 @@ func newVPNPipeline(progress func(string)) *vpn.Pipeline {
 // newIPsumPipeline reads the environment; progress receives log lines.
 func newIPsumPipeline(progress func(string)) *ipsum.Pipeline {
 	return &ipsum.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newForumSpamPipeline reads the environment; progress receives log lines.
+func newForumSpamPipeline(progress func(string)) *forumspam.Pipeline {
+	return &forumspam.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
 }
 
 // newC2FeedsPipeline reads the environment; progress receives log lines.
@@ -501,6 +517,7 @@ func serve(ctx context.Context) error {
 			syncTorWorkflow(client),
 			syncVPNWorkflow(client),
 			syncIPsumWorkflow(client),
+			syncForumSpamWorkflow(client),
 			syncC2FeedsWorkflow(client),
 			syncThreatFoxWorkflow(client),
 			syncHoneypotsWorkflow(client),
@@ -868,6 +885,27 @@ func syncIPsumWorkflow(client *hatchet.Client) *hatchet.Workflow {
 		out, err := newIPsumPipeline(taskLog(ctx)).Sync(ctx)
 		// A retry would read the same file; the damaged copy was removed, so the next run fetches again.
 		if errors.Is(err, ipsum.ErrUnusable) {
+			err = hatchet.NewNonRetryableError(err)
+		}
+		return out, err
+	}, taskRetry(hatchet.WithExecutionTimeout(15*time.Minute))...)
+	return wf
+}
+
+// syncForumSpamWorkflow keeps the addresses StopForumSpam lists for forum spam in the last 30 days
+// in public.forum_spam_ips for build-risk-data. The source allows 2 downloads a day per address, so
+// the cron runs once a day and a failed download is not retried.
+func syncForumSpamWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-forum-spam",
+		hatchet.WithWorkflowDescription("StopForumSpam 30-day list of reported addresses -> public.forum_spam_ips (address, reports, first/last seen)"),
+		hatchet.WithWorkflowCron("47 4 * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("forumspam")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, input SyncForumSpamInput) (forumspam.SyncOutput, error) {
+		out, err := newForumSpamPipeline(taskLog(ctx)).Sync(ctx, input.ForceReplace)
+		// A retry would read the same file or hit the same shrink check, and the source limits
+		// downloads: a failed fetch waits for the next day.
+		if errors.Is(err, forumspam.ErrUnusable) || errors.Is(err, forumspam.ErrShrink) || errors.Is(err, forumspam.ErrDownload) {
 			err = hatchet.NewNonRetryableError(err)
 		}
 		return out, err
@@ -1551,6 +1589,18 @@ func runIPsum(ctx context.Context, args []string) error {
 		return fmt.Errorf("run-ipsum: unexpected argument %q", args[0])
 	}
 	_, err := newIPsumPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runForumSpam runs the sync-forum-spam task once, without Hatchet.
+func runForumSpam(ctx context.Context, args []string) error {
+	flags := flag.NewFlagSet("run-forum-spam", flag.ExitOnError)
+	force := flags.Bool("force", false, "replace the table even when the new list is much smaller")
+	flags.Parse(args)
+	if flags.NArg() > 0 {
+		return fmt.Errorf("run-forum-spam: unexpected argument %q", flags.Arg(0))
+	}
+	_, err := newForumSpamPipeline(cliLog).Sync(ctx, *force)
 	return err
 }
 

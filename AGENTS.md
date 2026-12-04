@@ -51,7 +51,7 @@ Full module descriptions: [`docs/decisions/modules.md`](docs/decisions/modules.m
   `public.visitor_ips` ← external websites through `iplistener` (insert, or update of `last_seen_at` only); `resolve-ips` is its only deleter (never inserts or updates);
   `public.network_traces`, `public.traced_networks`, `public.ip_ptr_names`, `public.customer_name_networks`, `public.rdns_geo_layer` ← `resolve-ips`;
   `public.rdns_city_rules`, `public.rdns_hoiho_rules`, `public.rdns_hoiho_rejected_domains`, `public.rdns_llm_answers` ← `learn-rdns-rules`;
-  `public.mlab_hop_names` ← `import-mlab`; `public.tor_relays` ← `sync-tor`; `public.vpn_addresses` ← `sync-vpn`; `public.attacker_ips` ← `sync-ipsum`; `public.c2_feed_servers` ← `sync-c2-feeds`; `public.botnet_c2_servers` ← `sync-threatfox`; `public.honeypot_hits` ← `sync-honeypots`.
+  `public.mlab_hop_names` ← `import-mlab`; `public.tor_relays` ← `sync-tor`; `public.vpn_addresses` ← `sync-vpn`; `public.attacker_ips` ← `sync-ipsum`; `public.forum_spam_ips` ← `sync-forum-spam`; `public.c2_feed_servers` ← `sync-c2-feeds`; `public.botnet_c2_servers` ← `sync-threatfox`; `public.honeypot_hits` ← `sync-honeypots`.
 - Schema changes go in `hatchet/schema` (idempotent `IF NOT EXISTS` statements), never by hand. A workflow runs DDL only for tables it writes, through its own `schema.Ensure<X>` (never `schema.Ensure` unless it writes the ASN tables): `ALTER TABLE` takes an ACCESS EXCLUSIVE lock even when the column exists. `public.geofeed_urls` pre-dates this repo; its definition must not change.
 - Do not delete rows from `public.asn`. `build-asn-data` sets `public.asn.seen_at` for every ASN in the source each run; readers use it to ignore old rows (NULL = not yet seen since the column was added).
 - `sync-peeringdb` replaces `public.asn_geo_pdb` and `public.geo_ix_pdb` in one transaction; an `asn_geo_pdb` shrink refuses the whole replace, a `geo_ix_pdb` shrink keeps only the old `geo_ix_pdb` rows. `public.asn_domain` holds the final domain per ASN (PeeringDB wins over RDAP; cleanup rules in `hatchet/domains/clean.go`).
@@ -92,7 +92,7 @@ Each workflow has its own concurrency limit (the ASN writers share `asn-db`). Fu
 | `import-mlab-sites` | by hand | M-Lab reply-time export → `35-speedtest-site`, RTT file | [mlab.md](docs/decisions/mlab.md), [mlab-export.md](docs/mlab-export.md) |
 | `sync-hosting-ping` | 02:26 on the 1st | pings hosting /24s from 27 Google Cloud regions → ping file | [hosting-ping.md](docs/decisions/hosting-ping.md) |
 | `sync-arin-whois` | :19, :49 | ARIN RDAP walk of the gap → `37-whois-arin`, holder blocks | [arin.md](docs/decisions/arin.md) |
-| `sync-tor`, `sync-vpn`, `sync-ipsum`, `sync-c2-feeds`, `sync-threatfox`, `sync-honeypots` | hourly to daily | risk source tables | [risk.md](docs/decisions/risk.md) |
+| `sync-tor`, `sync-vpn`, `sync-ipsum`, `sync-forum-spam`, `sync-c2-feeds`, `sync-threatfox`, `sync-honeypots` | hourly to daily | risk source tables | [risk.md](docs/decisions/risk.md) |
 | `build-risk-data` | :33 hourly | risk tables + cloud/bot/relay files → `ip2risk.mmdb` in private R2 (never a release) | [risk.md](docs/decisions/risk.md) |
 
 Workflow-specific hard rules:

@@ -50,7 +50,7 @@ Each is its own Go module and builds on its own; the repo root has no Go code.
 | `sync-arin-whois` | :19 and :49 each hour | `hatchet/arin/` |
 | `sync-hosting-ping` | 02:26 on the 1st of the month | `hatchet/ping/` |
 | `import-mlab`, `import-mlab-sites` | by hand | `hatchet/mlab/` |
-| `sync-tor`, `sync-vpn`, `sync-ipsum`, `sync-c2-feeds`, `sync-threatfox`, `sync-honeypots` | hourly to daily | `hatchet/tor/` etc. |
+| `sync-tor`, `sync-vpn`, `sync-ipsum`, `sync-forum-spam`, `sync-c2-feeds`, `sync-threatfox`, `sync-honeypots` | hourly to daily | `hatchet/tor/` etc. |
 | `build-risk-data` | :33 each hour | `hatchet/risk/` |
 
 Each Postgres table has exactly one writer (list in `AGENTS.md`). What each workflow does, its inputs, outputs and limits: the files in `docs/decisions/`.
@@ -91,6 +91,7 @@ openipdata-worker run-bgp -mrt dump.gz # read a local MRT dump, write the file, 
 openipdata-worker run-tor              # run sync-tor once locally, without Hatchet
 openipdata-worker run-vpn              # run sync-vpn once locally, without Hatchet
 openipdata-worker run-ipsum            # run sync-ipsum once locally, without Hatchet
+openipdata-worker run-forum-spam       # run sync-forum-spam once locally; -force accepts a big drop (the source allows 2 downloads a day)
 openipdata-worker run-c2-feeds         # run sync-c2-feeds once locally, without Hatchet
 openipdata-worker run-threatfox        # run sync-threatfox once locally (needs ABUSE_CH_KEY); -force accepts a big drop
 openipdata-worker run-honeypots        # run sync-honeypots once locally (needs HONEYPOT_FEEDS)

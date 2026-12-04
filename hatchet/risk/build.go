@@ -30,6 +30,7 @@ type BuildOutput struct {
 	BotnetAddresses       int   `json:"botnet_addresses,omitempty"`
 	AttackerAddresses     int   `json:"attacker_addresses,omitempty"`
 	AbuseAddresses        int   `json:"abuse_addresses,omitempty"`
+	SpamAddresses         int   `json:"spam_addresses,omitempty"`
 	RelayPrefixes         int   `json:"relay_prefixes,omitempty"`
 	ConnectionPrefixes    int   `json:"connection_prefixes,omitempty"`
 	CloudPrefixes         int   `json:"cloud_prefixes,omitempty"`
@@ -43,6 +44,10 @@ func (p *Pipeline) outRoot() string { return filepath.Join(p.DataDir, "out", "ri
 // builderLine is the one line "mmdbbuilder risk" prints on stdout.
 var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) vpn prefixes, (\d+) relay prefixes, (\d+) botnet addresses, (\d+) attacker addresses, (\d+) abuse addresses, (\d+) connection prefixes, (\d+) cloud prefixes, (\d+) bot prefixes, (\d+) unannounced seed blocks, (\d+) skipped\)\s*$`)
 
+// spamLine is the extra line the builder prints after the summary when it wrote spam rows (a
+// line of its own, so the summary stays the one the older workers parse).
+var spamLine = regexp.MustCompile(`(?m)^spam: (\d+) addresses\s*$`)
+
 // parseBuilderLine reads the numbers of the builder's stdout line; ok is false for any other text.
 func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 	m := builderLine.FindStringSubmatch(stdout)
@@ -51,6 +56,9 @@ func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 	}
 	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
 	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.VPNPrefixes, out.RelayPrefixes, out.BotnetAddresses, out.AttackerAddresses, out.AbuseAddresses, out.ConnectionPrefixes, out.CloudPrefixes, out.BotPrefixes, out.UnannouncedSeedBlocks, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9), n(10), n(11), n(12), n(13), n(14)
+	if sm := spamLine.FindStringSubmatch(stdout); sm != nil {
+		out.SpamAddresses, _ = strconv.Atoi(sm[1])
+	}
 	return out, true
 }
 

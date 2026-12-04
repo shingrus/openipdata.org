@@ -56,6 +56,9 @@ type riskRecord struct {
 	BotnetFamily   string   `maxminddb:"botnet_family"`
 	Attacker       bool     `maxminddb:"attacker"`
 	AttackerLists  uint16   `maxminddb:"attacker_lists"` // blocklists that name the address
+	Spam           bool     `maxminddb:"spam"`           // reported for forum spam in the last 30 days
+	SpamReports    uint32   `maxminddb:"spam_reports"`   // reports in those 30 days
+	SpamLastSeen   string   `maxminddb:"spam_last_seen"` // YYYY-MM-DD
 	Score          uint16   `maxminddb:"risk_score"`
 	Level          string   `maxminddb:"risk_level"`
 	Reasons        []string `maxminddb:"risk_reasons"`
@@ -101,6 +104,12 @@ func (r *riskRecord) norm() {
 	if !r.Attacker {
 		r.AttackerLists = 0
 	}
+	if !r.Spam {
+		r.SpamReports = 0
+	}
+	if _, err := time.Parse("2006-01-02", r.SpamLastSeen); err != nil || !r.Spam {
+		r.SpamLastSeen = ""
+	}
 	r.BotnetFamily = clip(r.BotnetFamily, 48)
 	if !r.Abuse {
 		r.AbuseOld = false
@@ -128,7 +137,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Spam || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -271,6 +280,17 @@ func riskWhyRows(rec riskRecord, host string) []riskWhy {
 			case rec.AttackerLists > 1:
 				w.Text = "On " + strconv.Itoa(int(rec.AttackerLists)) + " attacker blocklists"
 			}
+		case "spam":
+			w.Text = "Reported for forum spam"
+			switch {
+			case rec.SpamReports == 1:
+				w.Text += " 1 time"
+			case rec.SpamReports > 1:
+				w.Text += " " + fmtInt(int64(rec.SpamReports)) + " times"
+			}
+			if t, err := time.Parse("2006-01-02", rec.SpamLastSeen); err == nil {
+				w.Detail = "last on " + t.Format("2 Jan")
+			}
 		case "botnet":
 			w.Text, w.Detail = "Botnet control server", rec.BotnetFamily
 		}
@@ -280,7 +300,7 @@ func riskWhyRows(rec riskRecord, host string) []riskWhy {
 }
 
 // reasonPair names the pair a reason replaces.
-var reasonPair = map[string]string{"tor": "Tor", "vpn": "VPN", "botnet": "Botnet", "abuse": "Abuse", "hosting": "Hosting", "unannounced": "Unannounced", "relay": "Private Relay", "attacker": "Attacker"}
+var reasonPair = map[string]string{"tor": "Tor", "vpn": "VPN", "botnet": "Botnet", "abuse": "Abuse", "hosting": "Hosting", "unannounced": "Unannounced", "relay": "Private Relay", "attacker": "Attacker", "spam": "Spam"}
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
 // is not loaded or the lookup gave nothing usable.
