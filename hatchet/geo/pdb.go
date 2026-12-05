@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -42,14 +43,55 @@ const pdbMinDominance = 0.4
 // addresses; PeeringDB rows were right 39% at /8-/15, 47% at /16-/19, 63% at /20-/23, 74% at /24.
 const pdbMinBitsV4 = 16
 
+// The queries return (json, country, city, region, used org city). pdbQuery gives the presence city
+// and no region. pdbOrgQuery (used once the org_* columns exist, see pdbQueries) gives the
+// organization's own city for the network types in pdbOrgCityTypes, see pdbSelect. The columns are
+// created by schema.Ensure (run by sync-peeringdb and build-asn-data) and filled by sync-peeringdb;
+// until then they are NULL and the rows are the same as with pdbQuery.
 var (
-	pdbQuery      = pdbSelect(ipdata.PrefixesJSON)
-	pdbWholeQuery = pdbSelect("a.json")
+	pdbQuery         = pdbSelect(ipdata.PrefixesJSON, false)
+	pdbWholeQuery    = pdbSelect("a.json", false)
+	pdbOrgQuery      = pdbSelect(ipdata.PrefixesJSON, true)
+	pdbOrgWholeQuery = pdbSelect("a.json", true)
 )
 
-func pdbSelect(doc string) string {
-	return `SELECT ` + doc + `, upper(btrim(g.country)), btrim(g.city)
-	FROM public.asn a JOIN public.asn_geo_pdb g USING (asn)
+// pdbOrgCityTypes are the PeeringDB network types (info_type) whose rows get the organization's own
+// city instead of the presence city (the most common exchange or facility city, often London,
+// Amsterdam or Frankfurt for a regional ISP). Measured 2026-12-05 on RIPE Atlas (14,235 probes):
+// for these three types (34,439 of 104,054 30-pdb rows) +133 and 43 lost probes (net +90, right
+// city 63.09% to 63.72%), country unchanged; for all types +156/-78 (net +78), and on 713 NLNOG
+// RING servers (data-centre hosts) all types lost 6 probes, these three 1.
+var pdbOrgCityTypes = []string{"Cable/DSL/ISP", "NSP", "Educational/Research"}
+
+// pdbOrgColumns are the columns pdbOrgQuery reads; schema.Ensure creates them (run by sync-peeringdb
+// and build-asn-data, never by this workflow) and sync-peeringdb fills them.
+var pdbOrgColumns = []string{"org_city", "org_country", "org_state"}
+
+func pdbSelect(doc string, org bool) string {
+	city := `btrim(g.city)`
+	region := `''`
+	used := `false`
+	from := `FROM public.asn a JOIN public.asn_geo_pdb g USING (asn)`
+	if org {
+		// The organization city is used for one of the types when it has a city in the row's
+		// country that differs from the presence city. A US row also takes the organization's
+		// state when it is exactly two letters. NULL columns (sync-peeringdb has not filled them
+		// yet) give false, so the row is as without them.
+		types := make([]string, len(pdbOrgCityTypes))
+		for i, t := range pdbOrgCityTypes {
+			types[i] = "'" + t + "'"
+		}
+		from += `, LATERAL (SELECT coalesce(g.info_type IN (` + strings.Join(types, ", ") + `)
+			AND btrim(coalesce(g.org_city, '')) <> ''
+			AND upper(btrim(coalesce(g.org_country, ''))) = upper(btrim(g.country))
+			AND lower(btrim(g.org_city)) <> lower(btrim(g.city)), false) AS org_city) o`
+		city = `CASE WHEN o.org_city THEN btrim(g.org_city) ELSE btrim(g.city) END`
+		region = `CASE WHEN o.org_city AND upper(btrim(g.country)) = 'US'
+			AND upper(btrim(coalesce(g.org_state, ''))) ~ '^[A-Z]{2}$' THEN upper(btrim(g.org_state)) ELSE '' END`
+		used = `o.org_city`
+	}
+	return `SELECT ` + doc + `, upper(btrim(g.country)), ` + city + `, ` + region + `, ` + used + `
+	` + from + `
 	WHERE btrim(coalesce(g.city, '')) <> ''
 	  AND upper(btrim(a.country)) = upper(btrim(g.country))
 	  AND g.dominance >= ` + strconv.FormatFloat(pdbMinDominance, 'f', -1, 64) + `
@@ -71,7 +113,7 @@ var (
 )
 
 func hostingSelect(doc string) string {
-	return `SELECT ` + doc + `, upper(btrim(g.fac_country)), btrim(g.fac_city)
+	return `SELECT ` + doc + `, upper(btrim(g.fac_country)), btrim(g.fac_city), '', false
 	FROM public.asn a JOIN public.asn_geo_pdb g USING (asn)
 	WHERE g.info_type = 'Content'
 	  AND coalesce(g.info_scope, '') <> 'Global'
@@ -83,16 +125,37 @@ func hostingSelect(doc string) string {
 }
 
 // writePDBRows writes every announced prefix of those ASNs as a layer row
-// with the PeeringDB country and city.
-// It returns the ASNs that had a prefix, the rows written and the IPv4 rows skipped for having
-// fewer than pdbMinBitsV4 prefix bits.
-func writePDBRows(ctx context.Context, dsn string, w *csv.Writer) (asns, prefixes, broad int, err error) {
+// with the PeeringDB country and city (and a US state, see pdbOrgCityTypes).
+// It returns the ASNs that had a prefix, the rows written, the IPv4 rows skipped for having
+// fewer than pdbMinBitsV4 prefix bits and the ASNs (with a prefix) that got the organization's city.
+// Before the org_* columns exist the presence city is used for every row; orgColumns is true when
+// the organization query was used.
+func writePDBRows(ctx context.Context, dsn string, w *csv.Writer) (asns, prefixes, broad, orgCity int, orgColumns bool, err error) {
 	conn, err := connect(ctx, dsn)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, false, err
 	}
 	defer conn.Close(ctx)
-	return writeASNPrefixRows(ctx, conn, pdbQuery, pdbWholeQuery, pdbMinBitsV4, w)
+	reduced, whole, orgColumns, err := pdbQueries(ctx, conn)
+	if err != nil {
+		return 0, 0, 0, 0, false, err
+	}
+	asns, prefixes, broad, orgCity, err = writeASNPrefixRows(ctx, conn, reduced, whole, pdbMinBitsV4, w)
+	return asns, prefixes, broad, orgCity, orgColumns, err
+}
+
+// pdbQueries picks the organization queries when public.asn_geo_pdb has all the org_* columns
+// (information_schema, no DDL) and the plain ones otherwise.
+func pdbQueries(ctx context.Context, conn *pgx.Conn) (reduced, whole string, orgColumns bool, err error) {
+	var columns int
+	if err := conn.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'asn_geo_pdb' AND column_name = ANY($1)`, pdbOrgColumns).Scan(&columns); err != nil {
+		return "", "", false, err
+	}
+	if columns == len(pdbOrgColumns) {
+		return pdbOrgQuery, pdbOrgWholeQuery, true, nil
+	}
+	return pdbQuery, pdbWholeQuery, false, nil
 }
 
 // connect opens the read-only connection. There is no schema.Ensure in this
@@ -110,27 +173,28 @@ func connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 }
 
 // writeASNPrefixRows runs a query that returns (public.asn.json or its prefixes object,
-// country, city) and writes every announced prefix of each ASN as a layer row. It returns the
+// country, city, region, used org city) and writes every announced prefix of each ASN as a layer row. It returns the
 // number of ASNs that had a prefix (counted before the cut), the number of rows written and the
-// number of IPv4 rows skipped for having fewer than minBitsV4 prefix bits (0 = no cut). A damaged json value fails the
+// number of IPv4 rows skipped for having fewer than minBitsV4 prefix bits (0 = no cut) and the number
+// of ASNs (with a prefix) whose city is the organization's. A damaged json value fails the
 // reduced query (a document Postgres cannot cast to jsonb, ipdata.WithJSONFallback) and the read is repeated with the whole query. The CSV writer
 // is never touched by a failed pass: a pass collects its rows in memory and they are written
 // only after it has read every row, so nothing is written twice or half.
-func writeASNPrefixRows(ctx context.Context, conn *pgx.Conn, reduced, whole string, minBitsV4 int, w *csv.Writer) (asns, prefixes, broad int, err error) {
+func writeASNPrefixRows(ctx context.Context, conn *pgx.Conn, reduced, whole string, minBitsV4 int, w *csv.Writer) (asns, prefixes, broad, orgCity int, err error) {
 	var rows []prefixRow
 	err = ipdata.WithJSONFallback(reduced, whole, func(query string) error {
 		var perr error
-		rows, asns, perr = readASNPrefixRows(ctx, conn, query)
+		rows, asns, orgCity, perr = readASNPrefixRows(ctx, conn, query)
 		return perr
 	})
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, 0, 0, err
 	}
 	rows, broad = dropBroadV4(rows, minBitsV4)
 	for _, r := range rows {
-		layerRow(w, r.prefix, r.code, r.city)
+		layerRowRegion(w, r.prefix, r.code, r.region, r.city)
 	}
-	return asns, len(rows), broad, nil
+	return asns, len(rows), broad, orgCity, nil
 }
 
 // dropBroadV4 removes the IPv4 rows with fewer than minBitsV4 prefix bits and counts them.
@@ -149,30 +213,35 @@ func dropBroadV4(rows []prefixRow, minBitsV4 int) ([]prefixRow, int) {
 }
 
 // prefixRow is one layer row read by readASNPrefixRows.
-type prefixRow struct{ prefix, code, city string }
+type prefixRow struct{ prefix, code, region, city string }
 
 // readASNPrefixRows reads the rows of one query: every announced prefix (masked) with the
-// country and city of its ASN, and the number of ASNs that had a prefix.
-func readASNPrefixRows(ctx context.Context, conn *pgx.Conn, query string) (out []prefixRow, asns int, err error) {
+// country, city and region of its ASN, the number of ASNs that had a prefix and how many of them
+// used the organization's city.
+func readASNPrefixRows(ctx context.Context, conn *pgx.Conn, query string) (out []prefixRow, asns, orgCity int, err error) {
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var raw, code, city string
-		if err := rows.Scan(&raw, &code, &city); err != nil {
-			return nil, 0, err
+		var raw, code, city, region string
+		var org bool
+		if err := rows.Scan(&raw, &code, &city, &region, &org); err != nil {
+			return nil, 0, 0, err
 		}
 		before := len(out)
 		for _, p := range ipdata.ASNPrefixes(raw) {
-			out = append(out, prefixRow{p.Masked().String(), code, city})
+			out = append(out, prefixRow{p.Masked().String(), code, region, city})
 		}
 		if len(out) > before {
 			asns++
+			if org {
+				orgCity++
+			}
 		}
 	}
-	return out, asns, rows.Err()
+	return out, asns, orgCity, rows.Err()
 }
 
 // writeHostingRows writes every announced prefix of the hosting networks as a
@@ -194,7 +263,7 @@ func writeHostingRows(ctx context.Context, dsn string, w *csv.Writer) (int, erro
 	if columns < 5 {
 		return 0, ErrNoRows
 	}
-	_, prefixes, _, err := writeASNPrefixRows(ctx, conn, hostingQuery, hostingWholeQuery, 0, w)
+	_, prefixes, _, _, err := writeASNPrefixRows(ctx, conn, hostingQuery, hostingWholeQuery, 0, w)
 	if err != nil {
 		return 0, err
 	}

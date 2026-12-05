@@ -30,7 +30,7 @@ const (
 
 // datasets lists each PeeringDB object and the fields the computation needs.
 var datasets = []struct{ name, fields string }{
-	{"org", "id,city,country,website"},
+	{"org", "id,city,country,state,website"},
 	{"net", "id,asn,org_id,website,info_scope,info_type"},
 	{"fac", "id,city,country"},
 	{"ix", "id,city,country"},

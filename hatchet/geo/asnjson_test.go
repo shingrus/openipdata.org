@@ -18,7 +18,7 @@ import (
 
 // The three reads of public.asn take only the prefixes object; the fallback ones the whole json.
 func TestQueriesReadReducedJSON(t *testing.T) {
-	for name, q := range map[string]string{"announced": announcedQuery, "pdb": pdbQuery, "hosting": hostingQuery} {
+	for name, q := range map[string]string{"announced": announcedQuery, "pdb": pdbQuery, "pdb org": pdbOrgQuery, "hosting": hostingQuery} {
 		sel := q[:strings.Index(q, "FROM")]
 		if !strings.Contains(sel, ipdata.PrefixesJSON) || strings.Contains(strings.ReplaceAll(sel, ipdata.PrefixesJSON, ""), "a.json") {
 			t.Errorf("%s: SELECT list is not the reduced json: %s", name, sel)
@@ -27,6 +27,7 @@ func TestQueriesReadReducedJSON(t *testing.T) {
 	for name, c := range map[string]struct{ whole, reduced string }{
 		"announced": {announcedWholeQuery, announcedQuery},
 		"pdb":       {pdbWholeQuery, pdbQuery},
+		"pdb org":   {pdbOrgWholeQuery, pdbOrgQuery},
 		"hosting":   {hostingWholeQuery, hostingQuery},
 	} {
 		sel := c.whole[:strings.Index(c.whole, "FROM")]
@@ -99,7 +100,7 @@ func TestWriteASNPrefixRowsPostgres(t *testing.T) {
 	rowsOf := func(reduced, whole string) (string, int, int) {
 		var sb strings.Builder
 		w := csv.NewWriter(&sb)
-		asns, prefixes, _, err := writeASNPrefixRows(ctx, conn, reduced, whole, 0, w)
+		asns, prefixes, _, _, err := writeASNPrefixRows(ctx, conn, reduced, whole, 0, w)
 		if err != nil {
 			t.Fatal(err)
 		}

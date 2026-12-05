@@ -218,6 +218,11 @@ var statements = []string{
 	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS fac_count INTEGER`,
 	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS fac_city TEXT`,
 	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS fac_country TEXT`,
+	// The network's PeeringDB organization's own city, country and state (not the presence
+	// city above); build-geo-data uses them for access ISPs. NULL until the next sync-peeringdb run.
+	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS org_city TEXT`,
+	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS org_country TEXT`,
+	`ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS org_state TEXT`,
 	// Peering LAN prefixes of internet exchanges with the exchange's country and
 	// city; sync-peeringdb replaces them together with asn_geo_pdb.
 	`CREATE TABLE IF NOT EXISTS public.geo_ix_pdb (

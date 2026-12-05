@@ -67,7 +67,7 @@ asn-ip data plus the latest PeeringDB data and domains. `update-asn-domains` and
 
 | Task | Runs after | Does |
 |---|---|---|
-| `download` | | fetches PeeringDB `org`, `net`, `fac`, `ix`, `netfac`, `netixlan`, `ixlan`, `ixpfx` fresh into `/var/lib/openipdata/pdb/*.jsonl` |
+| `download` | | fetches PeeringDB `org` (fields `id,city,country,state,website`), `net`, `fac`, `ix`, `netfac`, `netixlan`, `ixlan`, `ixpfx` fresh into `/var/lib/openipdata/pdb/*.jsonl` |
 | `compute-and-store` | `download` | derives one row per ASN and one row per exchange prefix, and replaces `public.asn_geo_pdb` and `public.geo_ix_pdb` in one transaction |
 
 Per ASN, every facility and exchange link is one presence point:
@@ -83,6 +83,13 @@ Per ASN, every facility and exchange link is one presence point:
   if ALL of them are in the same city (city names compared case-insensitively after trimming, and together
   with the country); NULL when the facilities are in several cities, when there are none, or when one has
   no city or no 2-letter country. NULL in all three until `sync-peeringdb` has run with these columns.
+- `org_city`, `org_country`, `org_state`: the network's PeeringDB organization's own address (`net.org_id`
+  to `org`; city with spaces cleaned, country trimmed and upper-cased, state trimmed; NULL when empty or
+  the org is unknown), whatever the network type. Not used by the website or the SQLite export (they read
+  `city`); `build-geo-data` uses them for the `30-pdb` layer of some network types (geo-layers.md). The
+  columns are created by `schema.Ensure` (run by `sync-peeringdb` and `build-asn-data`) and filled by
+  `sync-peeringdb`; NULL until it has run with them. `build-geo-data` checks that they exist and never
+  creates them (`download` output `pdb_org_columns` is false when they are missing).
 
 `public.geo_ix_pdb` (`prefix` primary key, `ix_id`, `country`, `city`) has one row per internet
 exchange peering LAN prefix (`ixpfx` → `ixlan` → `ix`), as masked CIDR text with the exchange's

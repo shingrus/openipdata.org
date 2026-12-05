@@ -30,12 +30,16 @@ type GeoRow struct {
 	FacCount   int
 	FacCity    *string
 	FacCountry *string
+	// OrgCity, OrgCountry and OrgState are the network's PeeringDB organization's own address
+	// (city cleaned by normCity, country and state trimmed, the country upper-cased).
+	OrgCity, OrgCountry, OrgState *string
 }
 
 type orgRow struct {
 	ID      int64  `json:"id"`
 	City    string `json:"city"`
 	Country string `json:"country"`
+	State   string `json:"state"`
 	Website string `json:"website"`
 }
 
@@ -68,6 +72,8 @@ type place struct{ country, city string }
 //   - country is the most common country among located points, else the org's HQ country;
 //   - city is the most common city within that country, if it holds at least
 //     cityThreshold of all located points (its share is the dominance);
+//   - the org's city, country and state are kept as they are (OrgCity, OrgCountry, OrgState);
+//     the geo build decides by network type whether to use them;
 //   - domain is the host of the network's website, else the org's website.
 //
 // Ties go to the value seen first, in file order.
@@ -140,6 +146,10 @@ func Compute(dir string) ([]GeoRow, error) {
 			FacCount:   facCount,
 			FacCity:    optional(facCity),
 			FacCountry: optional(facCountry),
+
+			OrgCity:    optional(normCity(org.City)),
+			OrgCountry: optional(strings.ToUpper(strings.TrimSpace(org.Country))),
+			OrgState:   optional(strings.TrimSpace(org.State)),
 		})
 	}
 	return rows, nil

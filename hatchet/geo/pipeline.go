@@ -241,6 +241,11 @@ type Source struct {
 	GeoBlocks   string            `json:"geo_ip_blocks_status"`
 	PDBASNs     int               `json:"pdb_asns"`
 	PDBBroad    int               `json:"pdb_broad_skipped"`
+	// PDBOrgCity is the number of 30-pdb ASNs (with a prefix) whose city is the PeeringDB organization's.
+	PDBOrgCity int `json:"pdb_org_city"`
+	// PDBOrgColumns is true when the organization query was used (asn_geo_pdb has the org_* columns);
+	// false means the plain presence-city rows (the fallback before the columns exist).
+	PDBOrgColumns bool `json:"pdb_org_columns"`
 	// ASNFeedASNs is the number of ASNs in the 38-asn-geofeed layer.
 	ASNFeedASNs int `json:"asn_feed_asns"`
 	// ASNFeedStates is the number of its decisions (an ASN and an address family) whose rows carry a
@@ -424,7 +429,7 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 
 	// 3. PeeringDB rows.
 	rows, err = writeLayer(filepath.Join(layers, PDBLayer), func(w *csv.Writer) error {
-		asns, _, broad, err := writePDBRows(ctx, p.PGSQL, w)
+		asns, _, broad, orgCity, orgColumns, err := writePDBRows(ctx, p.PGSQL, w)
 		if err == nil && asns < minPDBASNs {
 			err = fmt.Errorf("%d ASNs, fewer than %d", asns, minPDBASNs)
 		}
@@ -433,13 +438,15 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 		}
 		src.PDBASNs = asns
 		src.PDBBroad = broad
+		src.PDBOrgCity = orgCity
+		src.PDBOrgColumns = orgColumns
 		return nil
 	})
 	if err != nil {
 		return src, err
 	}
 	src.Rows[PDBLayer] = rows
-	p.log("download: PeeringDB rows for %d ASNs, %d prefixes, %d broad IPv4 skipped", src.PDBASNs, rows, src.PDBBroad)
+	p.log("download: PeeringDB rows for %d ASNs, %d prefixes, %d broad IPv4 skipped, %d ASNs with the organization city (org columns %t)", src.PDBASNs, rows, src.PDBBroad, src.PDBOrgCity, src.PDBOrgColumns)
 
 	// 4. Hosting networks with all facilities in one city.
 	write := p.writeHosting

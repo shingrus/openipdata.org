@@ -93,6 +93,36 @@ func TestCompute(t *testing.T) {
 	}
 }
 
+// The org's own address is kept next to the presence city: city cleaned, country upper-cased,
+// state trimmed, empty values nil.
+func TestComputeOrgAddress(t *testing.T) {
+	dir := t.TempDir()
+	writeDataset(t, dir, "org",
+		`{"id": 1, "city": "  Santa   Clara ", "country": " us ", "state": " CA "}`,
+		`{"id": 2, "city": "", "country": "DE", "state": ""}`,
+	)
+	writeDataset(t, dir, "fac")
+	writeDataset(t, dir, "ix")
+	writeDataset(t, dir, "net",
+		`{"id": 100, "asn": 64500, "org_id": 1}`,
+		`{"id": 101, "asn": 64501, "org_id": 2}`,
+		`{"id": 102, "asn": 64502, "org_id": 99}`,
+	)
+	writeDataset(t, dir, "netfac")
+	writeDataset(t, dir, "netixlan")
+	rows, err := Compute(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][3]string{{"Santa Clara", "US", "CA"}, {"<nil>", "DE", "<nil>"}, {"<nil>", "<nil>", "<nil>"}}
+	for i, w := range want {
+		r := rows[i]
+		if got := [3]string{str(r.OrgCity), str(r.OrgCountry), str(r.OrgState)}; got != w {
+			t.Errorf("row %d org = %v, want %v", i, got, w)
+		}
+	}
+}
+
 func TestBestPlace(t *testing.T) {
 	repeat := func(p place, n int) []place {
 		out := make([]place, n)

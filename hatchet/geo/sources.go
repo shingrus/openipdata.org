@@ -98,7 +98,12 @@ func fetchWithin(ctx context.Context, client *http.Client, rawURL, path string, 
 // layerRow writes one row of a layer file (prefix,country,region,city,source):
 // region and source are left empty.
 func layerRow(w *csv.Writer, prefix, country, city string) {
-	w.Write([]string{prefix, country, "", city, ""})
+	layerRowRegion(w, prefix, country, "", city)
+}
+
+// layerRowRegion is layerRow with a region; only the source is left empty.
+func layerRowRegion(w *csv.Writer, prefix, country, region, city string) {
+	w.Write([]string{prefix, country, region, city, ""})
 }
 
 // euBlockRows gives countries to the delegated blocks that the registry tags

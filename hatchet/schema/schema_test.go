@@ -46,7 +46,7 @@ func TestEnsureAddsFacilityColumns(t *testing.T) {
 	if err := Ensure(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	for _, col := range []string{"fac_count INTEGER", "fac_city TEXT", "fac_country TEXT"} {
+	for _, col := range []string{"fac_count INTEGER", "fac_city TEXT", "fac_country TEXT", "org_city TEXT", "org_country TEXT", "org_state TEXT"} {
 		want := "ALTER TABLE public.asn_geo_pdb ADD COLUMN IF NOT EXISTS " + col
 		if !slices.Contains(r.sqls, want) {
 			t.Errorf("Ensure does not run %q", want)

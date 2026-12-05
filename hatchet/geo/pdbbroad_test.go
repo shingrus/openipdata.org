@@ -8,11 +8,11 @@ import (
 
 func TestDropBroadV4(t *testing.T) {
 	rows := []prefixRow{
-		{"10.0.0.0/8", "DE", "Berlin"},
-		{"10.0.0.0/15", "DE", "Berlin"},
-		{"10.1.0.0/16", "DE", "Berlin"},
-		{"10.2.3.0/24", "DE", "Berlin"},
-		{"2a00::/32", "DE", "Berlin"},
+		{prefix: "10.0.0.0/8", code: "DE", city: "Berlin"},
+		{prefix: "10.0.0.0/15", code: "DE", city: "Berlin"},
+		{prefix: "10.1.0.0/16", code: "DE", city: "Berlin"},
+		{prefix: "10.2.3.0/24", code: "DE", city: "Berlin"},
+		{prefix: "2a00::/32", code: "DE", city: "Berlin"},
 	}
 	var sb strings.Builder
 	w := csv.NewWriter(&sb)
