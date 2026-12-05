@@ -1,0 +1,142 @@
+package main
+
+// MCP_URL and the page GET /mcp. The endpoint lives on its own host
+// (default https://mcp.openipdata.org/mcp); nothing else of the site is served
+// there. On every other host /mcp is the description page, and a POST there
+// is sent on to the endpoint.
+
+import (
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+)
+
+const (
+	mcpPath       = "/mcp"
+	defaultMCPURL = "https://mcp.openipdata.org/mcp"
+	mcpTitle      = "IP geolocation MCP server, free and no key | openipdata.org"
+	mcpDesc       = "Free MCP server for IP geolocation, ASN and IP risk data. No key, read-only. Add it to Claude, Claude Code, Cursor or VS Code with one URL."
+)
+
+// checkMCPURL accepts an absolute https URL with a host and a path (http only
+// for 127.0.0.1, localhost and *.localhost). It cannot be empty.
+func checkMCPURL(v string) (*url.URL, error) {
+	u, err := url.Parse(v)
+	if err != nil || !u.IsAbs() || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || strings.ContainsAny(v, " \t\r\n\"'<>") {
+		return nil, errors.New("not an absolute https URL")
+	}
+	h := u.Hostname()
+	local := h == "127.0.0.1" || h == "localhost" || strings.HasSuffix(h, ".localhost")
+	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
+		return nil, errors.New("must be an https URL")
+	}
+	if len(u.Path) < 2 || u.Path[0] != '/' {
+		return nil, errors.New("needs a path")
+	}
+	// nginx passes $host: lower case, no port, no trailing dot. A port is
+	// kept only for a local run, where the site sees the Host as sent.
+	if !local && (u.Port() != "" || strings.HasSuffix(h, ".")) {
+		return nil, errors.New("no port or trailing dot outside a local run")
+	}
+	return u, nil
+}
+
+// useMCP sets the endpoint (already checked here).
+func (s *server) useMCP(v string) error {
+	u, err := checkMCPURL(v)
+	if err != nil {
+		return err
+	}
+	// The site's own host would hand every page to the MCP handler.
+	if o, err := url.Parse(s.origin); err == nil && s.origin != "" && strings.EqualFold(o.Host, u.Host) {
+		return errors.New("must not be the host of SITE_ORIGIN")
+	}
+	s.mcpURL, s.mcpHost, s.mcpEP = v, strings.ToLower(u.Host), u.Path
+	return nil
+}
+
+// serveMCPHost answers what belongs to MCP: everything on the MCP host, and
+// /mcp on any other. It reports whether it answered.
+func (s *server) serveMCPHost(w http.ResponseWriter, r *http.Request) bool {
+	if strings.EqualFold(r.Host, s.mcpHost) {
+		if r.URL.Path == s.mcpEP {
+			s.serveMCP(w, r)
+		} else {
+			w.Header().Set("Cache-Control", "no-store")
+			plain(w, http.StatusNotFound, "not found\n")
+		}
+		return true
+	}
+	if r.URL.Path != mcpPath {
+		return false
+	}
+	h := w.Header()
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
+		pg, err := s.mcpPage()
+		if err != nil {
+			plain(w, http.StatusInternalServerError, "error\n")
+			return true
+		}
+		pageHeaders(h, s.pageCSP(false, false, true, false))
+		servePage(w, r, pg, "text/html; charset=utf-8", edgeCache)
+	case http.MethodPost:
+		h.Set("Cache-Control", "no-store")
+		h.Set("Access-Control-Allow-Origin", "*") // a browser client may follow it
+		h.Set("Location", s.mcpURL)
+		w.WriteHeader(http.StatusPermanentRedirect)
+	case http.MethodOptions:
+		mcpPreflight(w)
+	default:
+		h.Set("Allow", "GET, HEAD, POST")
+		plain(w, http.StatusMethodNotAllowed, "method not allowed\n")
+	}
+	return true
+}
+
+type mcpTool struct{ Name, Returns, Example string }
+
+type mcpView struct {
+	pageBase
+	Endpoint, ClaudeCode, JSON string
+	Tools                      []mcpTool
+}
+
+// mcpCache holds the one rendered page (it holds no data, only the settings).
+type mcpCache struct {
+	mu       sync.Mutex
+	org, url string
+	pg       *cachedPage
+}
+
+var mcpToolRows = []mcpTool{
+	{"lookup_ip", "Country, city, coordinates, network and risk of up to 100 addresses", "Where is 8.8.8.8?"},
+	{"lookup_asn", "Organization, country, type, domain and address space of a network", "Who runs AS13335?"},
+	{"search_networks", "Organizations by name, biggest first", "Find Hetzner's networks"},
+	{"lookup_prefix", "Who announces a prefix and where its addresses are", "Who announces 1.1.1.0/24?"},
+}
+
+func (s *server) mcpPage() (*cachedPage, error) {
+	c := &s.mcp
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pg != nil && c.org == s.origin && c.url == s.mcpURL {
+		return c.pg, nil
+	}
+	v := &mcpView{pageBase: pageBase{
+		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: downloadCSS,
+		Title: mcpTitle, Desc: mcpDesc, Canon: s.canon(mcpPath),
+		Pnl: true, PnlJS: template.JS(panelJS),
+	}, Endpoint: s.mcpURL, ClaudeCode: "claude mcp add --transport http openipdata " + s.mcpURL,
+		JSON:  "{\n  \"mcpServers\": {\n    \"openipdata\": {\n      \"url\": \"" + s.mcpURL + "\"\n    }\n  }\n}",
+		Tools: mcpToolRows}
+	body, err := render(s.tmpl, "mcp.html", v)
+	if err != nil {
+		return nil, err
+	}
+	c.org, c.url, c.pg = s.origin, s.mcpURL, newPage(body)
+	return c.pg, nil
+}

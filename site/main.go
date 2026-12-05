@@ -121,6 +121,10 @@ type server struct {
 	seo        atomic.Pointer[seoStatic] // robots.txt, llms.txt and the fixed sitemaps for s.origin
 	dl         dlCache                   // the rendered /download page
 	bulk       bulkCache                 // the rendered GET /bulk-ip-lookup page
+	mcp        mcpCache                  // the rendered GET /mcp page
+	mcpURL     string                    // MCP_URL: where the MCP endpoint is
+	mcpHost    string                    // host (and port) of MCP_URL: the only thing served there
+	mcpEP      string                    // path of MCP_URL
 	smMain     smMainCache               // the rendered /sitemap.xml
 	cmp        cmpCache                  // the rendered /geolite2-alternative page
 	blog       blogCache                 // the rendered /blog pages
@@ -251,6 +255,9 @@ func newServer(geoPath, asnPath, realIP string) (*server, error) {
 	sc := s.geo.stamp()
 	s.scores.Store(&sc)
 	s.buildCSP()
+	if err := s.useMCP(defaultMCPURL); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -310,6 +317,9 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Strict-Transport-Security", hstsValue)
 	h.Set("Permissions-Policy", permissionsVal)
 	if s.trap(w, r) {
+		return
+	}
+	if s.serveMCPHost(w, r) {
 		return
 	}
 	p, post := r.URL.Path, r.Method == http.MethodPost
@@ -707,6 +717,11 @@ func main() {
 	}
 	s.useShare(shareOn, origin)
 	s.useURLs(urls["V4_URL"], urls["V6_URL"])
+	if v, isSet := os.LookupEnv("MCP_URL"); isSet {
+		if err := s.useMCP(v); err != nil {
+			fatal("MCP_URL", err)
+		}
+	}
 	s.useBeacon(zone, redisAddr)
 	s.useASN(asnSQLite)
 	s.useRisk(riskDB)

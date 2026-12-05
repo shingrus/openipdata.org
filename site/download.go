@@ -258,6 +258,7 @@ func (s *server) llmsText() string {
 	}
 	b.WriteString("```\n\nFields: `" + strings.Join(ipJSONFields, "`, `") + "`. A field is absent when unknown. An address that cannot be looked up gives `{\"ip\" or \"input\", \"error\"}` instead.\n\n")
 	b.WriteString(riskLlms)
+	b.WriteString("## MCP server\n\n" + s.mcpURL + " (Streamable HTTP, no key; setup: " + o + mcpPath + "): tools lookup_ip, lookup_asn, search_networks, lookup_prefix.\n\n")
 	b.WriteString("## Download\n\n")
 	for _, f := range []struct{ name, what string }{
 		{geoFile, "IP to country, city and coordinates (MMDB)"},
