@@ -1,5 +1,7 @@
 # openipdata.org
 
+[![mcptry](https://mcptry.com/badge/org.openipdata/openipdata)](https://mcptry.com/servers/org.openipdata/openipdata)
+
 Free IP geolocation data (CC0) and the website [openipdata.org](https://openipdata.org).
 
 A Go [Hatchet](https://hatchet.run) worker runs the data workflows on a VM (Hatchet Cloud keeps the schedules, run history and dashboard). They collect registry data, geofeeds, BGP, traceroutes, router names and measurements into Postgres, build MMDB and SQLite files with `mmdbbuilder`, score them, and publish them to the GitHub release `latest` and a private R2 bucket. The website is one Go binary that reads the published files.
