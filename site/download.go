@@ -257,8 +257,9 @@ func (s *server) llmsText() string {
 		b.WriteString(c[0] + strings.Repeat(" ", col+2-len(c[0])) + c[1] + "\n")
 	}
 	b.WriteString("```\n\nFields: `" + strings.Join(ipJSONFields, "`, `") + "`. A field is absent when unknown. An address that cannot be looked up gives `{\"ip\" or \"input\", \"error\"}` instead.\n\n")
+	b.WriteString("OpenAPI: " + o + openAPIPath + "\n\n")
 	b.WriteString(riskLlms)
-	b.WriteString("## MCP server\n\n" + s.mcpURL + " (Streamable HTTP, no key; tools and setup: " + o + mcpPath + ").\n\n")
+	b.WriteString("## MCP server\n\n" + s.mcpURL + " (Streamable HTTP, no key; setup: " + o + mcpPath + "): tools lookup_ip, lookup_text, summarize_ips, lookup_asn, list_prefixes, search_networks, lookup_prefix.\n\n")
 	b.WriteString("## Download\n\n")
 	for _, f := range []struct{ name, what string }{
 		{geoFile, "IP to country, city and coordinates (MMDB)"},
@@ -320,5 +321,6 @@ const riskLlms = "## Risk keys\n\n" +
 	"- `risk_score`: 0 to 100. 0 means on none of the lists, 100 is the highest risk. It is the weight of the heaviest reason plus 5 for each further reason, at most 100. Weights (mostly first guesses): botnet 100, abuse 80 (40 when only 30 to 90 days old, 60 with 1,000+ hits), attacker 60 (70 on 5 or more lists), Tor exit 70, spam 40 (60 with 10+ reports), Tor relay 40, VPN 40, Private Relay 10, hosting 25, unannounced 20.\n" +
 	"- `risk_level`: `none` (score 0: nothing known against the address, which does not prove it is safe), `low` (below 40), `medium` (40 to 69), `high` (70 and up).\n" +
 	"- `risk_reasons`: the reasons behind the score, heaviest first.\n" +
+	"- `risk_unknown_flags`: with a known risk, the flags the risk data could not check (unknown, not \"no\").\n" +
 	"- Sources: Joe12387 (CC0) and X4BNet (MIT) VPN lists; ipsum by stamparm (Unlicense); StopForumSpam (its own Creative Commons based licence, non-commercial use, no resale: https://www.stopforumspam.com/license); C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0); ViriBack C2 tracker; crawler ranges published by their operators (Google: CC BY 4.0).\n" +
-	"- When the risk data is not loaded, the risk keys are absent.\n\n"
+	"- When the risk data is not loaded, `risk_level` is `unknown` and there is no other risk key.\n\n"

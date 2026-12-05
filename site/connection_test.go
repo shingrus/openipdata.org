@@ -49,9 +49,9 @@ func TestConnectionJSON(t *testing.T) {
 	if !strings.Contains(b, `"connection":"isp","risk_score":0,"risk_level":"none"`) {
 		t.Errorf("no record: %s", b)
 	}
-	// Without the risk file the key is still there.
+	// Without the risk file the connection is still there, and risk_level is "unknown".
 	nr := netServer(t, []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", cc: "PT", v4: 5, category: "business"}})
-	if b := get(nr, "GET", "/json/203.0.113.9").Body.String(); !strings.Contains(b, `"connection":"business"`) || strings.Contains(b, "risk") {
+	if b := get(nr, "GET", "/json/203.0.113.9").Body.String(); !strings.Contains(b, `"connection":"business"`) || strings.Contains(b, "risk_score") {
 		t.Errorf("no risk file: %s", b)
 	}
 	// Without ASN data the connection comes only from the risk file.

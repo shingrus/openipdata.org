@@ -118,7 +118,7 @@ type server struct {
 	hp         *honeypot                 // the trap paths; nil = off (HONEYPOT_TOKEN)
 	share      bool                      // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
 	origin     string                    // SITE_ORIGIN: the origin of the share links
-	seo        atomic.Pointer[seoStatic] // robots.txt, llms.txt and the fixed sitemaps for s.origin
+	seo        atomic.Pointer[seoStatic] // robots.txt, llms.txt, openapi.json and the fixed sitemaps for s.origin
 	dl         dlCache                   // the rendered /download page
 	bulk       bulkCache                 // the rendered GET /bulk-ip-lookup page
 	mcp        mcpCache                  // the rendered GET /mcp page
@@ -386,6 +386,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMovedPermanently)
 	case p == "/llms.txt":
 		s.serveLLMs(w, r)
+	case p == openAPIPath:
+		s.serveOpenAPI(w, r)
 	case p == "/robots.txt":
 		s.serveRobots(w, r)
 	case strings.HasPrefix(p, "/sitemap") && s.serveSitemap(w, r):

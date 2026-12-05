@@ -231,7 +231,7 @@ func TestMcpLookupIP(t *testing.T) {
 	res := mcpCallTool(t, s, "lookup_ip", string(args))
 	want := make([]any, len(items))
 	for i, it := range items {
-		b, _ := json.Marshal(s.mcpEntry(it))
+		b, _ := json.Marshal(s.listEntry(it))
 		json.Unmarshal(b, &want[i])
 	}
 	sc := res["structuredContent"].(map[string]any)
@@ -242,15 +242,15 @@ func TestMcpLookupIP(t *testing.T) {
 	if first["city_name"] != "Lisbon" || first["asn"] != float64(64500) {
 		t.Errorf("fixture data: %v", first)
 	}
-	// No city_guess in MCP (city_source stays); the /json API keeps it. No risk file: risk_level is "unknown".
+	// The entry is the /json answer: no city_guess (city_source stays); no risk file: risk_level is "unknown".
 	if _, has := first["city_guess"]; has || first["city_source"] != "90-fixture" || first["risk_level"] != "unknown" {
 		t.Errorf("mcp entry: %v", first)
 	}
 	if _, has := first["risk_score"]; has {
 		t.Errorf("risk_score without a risk file: %v", first)
 	}
-	if m := jsonBody(t, get(s, "GET", "/json/203.0.113.9").Body.String()); m["city_guess"] != false || m["risk_level"] != nil {
-		t.Errorf("/json changed: %v", m)
+	if m := jsonBody(t, get(s, "GET", "/json/203.0.113.9").Body.String()); !reflect.DeepEqual(m, first) {
+		t.Errorf("/json differs from the MCP entry:\n%v\n%v", m, first)
 	}
 	// An error entry is left as it is.
 	if e := sc["results"].([]any)[1].(map[string]any); e["error"] != "not a public address" || e["risk_level"] != nil {
@@ -456,7 +456,7 @@ func TestMcpInRobotsLlmsSitemap(t *testing.T) {
 	if b := get(s, "GET", "/robots.txt").Body.String(); strings.Contains(b, "/mcp") {
 		t.Errorf("robots.txt names /mcp: %q", b)
 	}
-	if b := get(s, "GET", "/llms.txt").Body.String(); !strings.Contains(b, "## MCP server\n\nhttps://mcp.openipdata.org/mcp (Streamable HTTP, no key; tools and setup: https://openipdata.org/mcp).\n") {
+	if b := get(s, "GET", "/llms.txt").Body.String(); !strings.Contains(b, "## MCP server\n\nhttps://mcp.openipdata.org/mcp (Streamable HTTP, no key; setup: https://openipdata.org/mcp): tools lookup_ip, lookup_text, summarize_ips, lookup_asn, list_prefixes, search_networks, lookup_prefix.\n") {
 		t.Errorf("llms.txt: %q", b)
 	}
 	if b := get(s, "GET", "/sitemap.xml").Body.String(); !strings.Contains(b, "<loc>https://openipdata.org/mcp</loc>") {

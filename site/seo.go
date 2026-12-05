@@ -131,9 +131,10 @@ func prefixMeta(prefix string, asn uint32, name, place string) (title, desc stri
 
 // seoStatic are the bodies that depend only on the origin, built once for it.
 type seoStatic struct {
-	origin string
-	robots []byte
-	llms   []byte
+	origin  string
+	robots  []byte
+	llms    []byte
+	openapi []byte
 }
 
 const xmlHead = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
@@ -163,6 +164,7 @@ func (s *server) static() *seoStatic {
 	p := &seoStatic{origin: s.origin}
 	p.robots = []byte("User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip\nDisallow: /json\nSitemap: " + s.canon("/sitemap.xml") + "\nSitemap: " + s.canon("/sitemap-index.xml") + "\n")
 	p.llms = []byte(s.llmsText())
+	p.openapi = openAPIText(s.origin)
 	s.seo.Store(p)
 	return p
 }

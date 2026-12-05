@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -27,7 +28,6 @@ type ipJSON struct {
 	InEU          *bool    `json:"in_eu,omitempty"` // only for a new-layout record with a country
 	CityName      string   `json:"city_name,omitempty"`
 	CitySource    string   `json:"city_source,omitempty"` // only with a city
-	CityGuess     *bool    `json:"city_guess,omitempty"`  // only with a city and a source
 	Latitude      *float64 `json:"latitude,omitempty"`    // only for a placed city
 	Longitude     *float64 `json:"longitude,omitempty"`
 	TimeZone      string   `json:"timezone,omitempty"`
@@ -43,7 +43,8 @@ type ipJSON struct {
 	KnownBotKind  string   `json:"known_bot_kind,omitempty"` // crawler or user (a fetch a person triggered)
 	// The risk file (ip2risk.mmdb); each key only when true or known. With the file
 	// loaded, an address with no record has risk_score 0 and risk_level "none";
-	// without the file there is no risk key at all.
+	// without the file (or when the record cannot be read) risk_level is "unknown"
+	// and there is no other risk key.
 	Hosting        bool     `json:"hosting,omitempty"`
 	Unannounced    bool     `json:"unannounced,omitempty"`
 	Abuse          bool     `json:"abuse,omitempty"`
@@ -66,6 +67,8 @@ type ipJSON struct {
 	RiskScore      *uint16  `json:"risk_score,omitempty"`
 	RiskLevel      string   `json:"risk_level,omitempty"`
 	RiskReasons    []string `json:"risk_reasons,omitempty"`
+	// With a known risk: the flags the risk file could not check (unknown, never "no").
+	RiskUnknownFlags []string `json:"risk_unknown_flags,omitempty"`
 }
 
 // ipJSONFields are the JSON field names of ipJSON in struct order (for llms.txt),
@@ -89,6 +92,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix, Connection: info.Conn, Anycast: g.Traits.IsAnycast}
 	r, st := s.riskCheck(a)
 	if st != riskUnknown {
+		out.RiskUnknownFlags = s.skippedRiskFlags()
 		out.CloudProvider, out.CloudRegion = r.CloudProvider, r.CloudRegion
 		out.KnownBot, out.KnownBotKind = r.KnownBot, r.KnownBotKind
 		out.Connection = connectionOf(r, st, info.Conn) // hosting wins, then the /24 value, then the category
@@ -104,17 +108,15 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	} else if st == riskNone && s.public(a) {
 		zero := uint16(0)
 		out.RiskScore, out.RiskLevel = &zero, "none"
+	} else if st == riskUnknown && s.public(a) {
+		out.RiskLevel = "unknown" // no data is not "no risk"
 	}
 	if g.newLayout && g.CountryCode != "" {
 		eu := g.Country.EU
 		out.InEU = &eu
 	}
 	if g.CityName != "" {
-		if g.CitySource != "" {
-			out.CitySource = g.CitySource
-			guess := guessSources[g.CitySource]
-			out.CityGuess = &guess
-		}
+		out.CitySource = g.CitySource
 		if lat, lon, ok := g.coords(); ok {
 			out.Latitude, out.Longitude = &lat, &lon
 		}
@@ -122,9 +124,22 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	return out
 }
 
+// skippedRiskFlags is the sorted list of the risk flags the loaded risk file could
+// not read (nil when none, or no file).
+func (s *server) skippedRiskFlags() []string {
+	var out []string
+	for f, on := range s.risk.skipped() {
+		if on {
+			out = append(out, f)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // guessSources are the city_sources of a guessed city. Copied from `guessSources`
 // in mmdbbuilder/asnmain.go (the site must not import it); TestGuessSourcesMatchBuilder
-// fails when the two lists differ.
+// fails when the two lists differ. No answer uses it since city_guess went; the copy stays for the check.
 var guessSources = map[string]bool{
 	"80-asn-main": true, "82-asn-likely": true, "84-asn-near": true, "85-asn-half": true, "85-holder-city": true,
 	"86-country-main": true, "87-rtt-network": true, "87-rtt-country": true, "88-asn-far": true, "89-asn-anywhere": true, "89-country-near": true,

@@ -97,14 +97,14 @@ func TestRiskJSON(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"tor_exit":true`) || strings.Count(w.Body.String(), "risk_score") != 2 {
 		t.Errorf("list: %s", w.Body.String())
 	}
-	// No risk file: no key.
+	// No risk file: risk_level "unknown" and no other risk key.
 	nf := fixtureServer(t)
-	if b := get(nf, "GET", "/json/203.0.113.9").Body.String(); strings.Contains(b, "risk") || strings.Contains(b, "hosting") || strings.Contains(b, "tor") {
+	if b := get(nf, "GET", "/json/203.0.113.9").Body.String(); !strings.Contains(b, `"risk_level":"unknown"`) || strings.Contains(b, "risk_score") || strings.Contains(b, "hosting") || strings.Contains(b, "tor") {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-26:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons,risk_unknown_flags"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-27:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -392,7 +392,7 @@ func TestRiskUnusableRecordIsUnknown(t *testing.T) {
 	if !found.IsValid() {
 		t.Fatal("no address with a record in the fixture")
 	}
-	if b := get(s, "GET", "/json/"+found.String()).Body.String(); strings.Contains(b, "risk") {
+	if b := get(s, "GET", "/json/"+found.String()).Body.String(); !strings.Contains(b, `"risk_level":"unknown"`) || strings.Contains(b, "risk_score") {
 		t.Errorf("risk keys: %s", b)
 	}
 	if b := get(s, "GET", "/?"+found.String()).Body.String(); strings.Contains(b, "<h2>Risk</h2>") {
@@ -599,7 +599,7 @@ func TestSkippedFlagsShowADash(t *testing.T) {
 			t.Errorf("page lacks %s", w)
 		}
 	}
-	if j := get(s, "GET", "/json/198.51.100.200").Body.String(); strings.Contains(j, "tor") || strings.Contains(j, "botnet") {
+	if j := get(s, "GET", "/json/198.51.100.200").Body.String(); strings.Contains(j, `"tor":`) || strings.Contains(j, `"botnet":`) || !strings.Contains(j, `"risk_unknown_flags":["botnet","tor"]`) {
 		t.Errorf("json %s", j)
 	}
 }
@@ -625,7 +625,7 @@ func TestSkippedFromFixtureFile(t *testing.T) {
 			t.Errorf("page lacks %s", w)
 		}
 	}
-	if j := get(s, "GET", "/json/"+ip).Body.String(); strings.Contains(j, `"tor`) || strings.Contains(j, `"botnet`) {
+	if j := get(s, "GET", "/json/"+ip).Body.String(); strings.Contains(j, `"tor":`) || strings.Contains(j, `"botnet":`) || !strings.Contains(j, `"risk_unknown_flags":["botnet","tor","vpn"]`) {
 		t.Errorf("json %s", j)
 	}
 }

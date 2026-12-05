@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -281,22 +282,38 @@ func TestIPJSONNewFields(t *testing.T) {
 	if _, ok := m["in_eu"]; ok || m["city_name"] != "Lisbon" || m["continent_code"] != nil {
 		t.Errorf("flat: %v", m)
 	}
-	// city_guess, from the record's source.
-	for src, want := range map[string]bool{"70-geofeeds": false, "36-mlab": false, "80-asn-main": true, "89-asn-anywhere": true, "86-country-main": true} {
-		if guessSources[src] != want {
-			t.Errorf("%s: guess %v", src, guessSources[src])
-		}
-	}
 }
 
-func TestIPJSONCityGuessFromSource(t *testing.T) {
+// TestIPJSONBinaryRisk: the answer has no city_guess (city_source stays), and with no risk
+// file risk_level is "unknown" with no other risk key; a known risk has a level, and a
+// risk file that skipped flags lists them, sorted.
+func TestIPJSONBinaryRisk(t *testing.T) {
 	s := fixtureServer(t)
-	m := jsonBody(t, get(s, "GET", "/json/203.0.113.9").Body.String())
-	if src, ok := m["city_source"].(string); ok {
-		if g, ok := m["city_guess"].(bool); !ok || g != guessSources[src] {
-			t.Errorf("city_guess %v for %q", m["city_guess"], src)
+	b := get(s, "GET", "/json/203.0.113.9").Body.String()
+	m := jsonBody(t, b)
+	if _, has := m["city_guess"]; has || m["city_source"] != "90-fixture" || m["risk_level"] != "unknown" {
+		t.Errorf("no risk file: %s", b)
+	}
+	for _, k := range []string{"risk_score", "risk_reasons", "risk_unknown_flags"} {
+		if _, has := m[k]; has {
+			t.Errorf("%s without a risk file: %s", k, b)
 		}
-	} else if _, has := m["city_guess"]; has {
-		t.Errorf("city_guess without a source: %v", m)
+	}
+	// An address that cannot be looked up keeps its error entry.
+	if e := jsonBody(t, get(s, "GET", "/json/10.1.2.3").Body.String()); e["risk_level"] != nil || e["error"] == nil {
+		t.Errorf("error entry: %v", e)
+	}
+	// A known risk: a level, and no flags list when the file skipped nothing.
+	r := fixtureServer(t)
+	r.public = func(a netip.Addr) bool { return !a.IsLoopback() && !a.IsPrivate() }
+	r.useRisk("testdata/lookup-risk.mmdb")
+	if m := jsonBody(t, get(r, "GET", "/json/203.0.113.9").Body.String()); m["risk_level"] != "high" || m["risk_unknown_flags"] != nil {
+		t.Errorf("risk file: %v", m)
+	}
+	// A file that skipped flags: they are listed next to a known risk.
+	r.useRisk("testdata/lookup-risk-skipped.mmdb")
+	m = jsonBody(t, get(r, "GET", "/json/198.51.100.200").Body.String())
+	if m["risk_level"] != "none" || !reflect.DeepEqual(m["risk_unknown_flags"], []any{"botnet", "tor", "vpn"}) {
+		t.Errorf("skipped flags: %v", m)
 	}
 }

@@ -309,51 +309,9 @@ func (s *server) toolLookupIP(raw json.RawMessage) map[string]any {
 	}
 	out := make([]any, len(a.IPs))
 	for i, it := range a.IPs {
-		out[i] = s.mcpEntry(it)
+		out[i] = s.listEntry(it)
 	}
 	return mcpOK(map[string]any{"results": out})
-}
-
-// mcpIP is an ip entry with the flags the risk file did not know (unknown stays unknown, never "no").
-type mcpIP struct {
-	ipJSON
-	RiskUnknownFlags []string `json:"risk_unknown_flags,omitempty"`
-}
-
-// mcpSkipped is the sorted list of the risk flags the loaded risk file could not read.
-func (s *server) mcpSkipped() []string {
-	var out []string
-	for f, on := range s.risk.skipped() {
-		if on {
-			out = append(out, f)
-		}
-	}
-	slices.Sort(out)
-	return out
-}
-
-// mcpWrap shapes an ip answer for MCP: no city_guess; risk_level "unknown" when the
-// risk data was unavailable (so an agent can tell "no data" from "no risk"); the
-// flags the risk file skipped next to a known risk. The /json API is not changed.
-func (s *server) mcpWrap(j ipJSON) any {
-	j.CityGuess = nil
-	if j.RiskLevel == "" {
-		j.RiskLevel = "unknown"
-		return j
-	}
-	if sk := s.mcpSkipped(); len(sk) > 0 {
-		return mcpIP{j, sk}
-	}
-	return j
-}
-
-// mcpEntry is listEntry for MCP. Error entries are left as they are.
-func (s *server) mcpEntry(item string) any {
-	e := s.listEntry(item)
-	if j, ok := e.(ipJSON); ok {
-		return s.mcpWrap(j)
-	}
-	return e
 }
 
 type mcpTextOut struct {
@@ -374,7 +332,7 @@ func (s *server) toolLookupText(raw json.RawMessage) map[string]any {
 	addrs, np, inv, more := s.extractAddrs(a.Text, mcpTextIPs)
 	out := mcpTextOut{Results: make([]any, 0, len(addrs)), Found: len(addrs), More: more, NotPublic: np, Invalid: inv}
 	for _, ad := range addrs {
-		out.Results = append(out.Results, s.mcpWrap(s.ipJSONFor(ad)))
+		out.Results = append(out.Results, s.ipJSONFor(ad))
 	}
 	return mcpOK(out)
 }
@@ -476,11 +434,7 @@ func (s *server) toolSummarize(raw json.RawMessage) map[string]any {
 		if j.Connection != "" {
 			conn[j.Connection]++
 		}
-		lv := j.RiskLevel
-		if lv == "" {
-			lv = "unknown"
-		}
-		risk[lv]++
+		risk[j.RiskLevel]++
 		for name, on := range map[string]bool{"tor": j.Tor, "tor_exit": j.TorExit, "vpn": j.VPN, "relay": j.Relay, "botnet": j.Botnet,
 			"attacker": j.Attacker, "abuse": j.Abuse, "spam": j.Spam, "hosting": j.Hosting, "known_bot": j.KnownBot != "", "anycast": j.Anycast} {
 			if on {
@@ -511,9 +465,7 @@ func (s *server) toolSummarize(raw json.RawMessage) map[string]any {
 	})
 	out.Networks = out.Networks[:min(len(out.Networks), mcpSummaryTop)]
 	out.Connection, out.RiskLevel, out.Flags = conn, risk, flags
-	if s.risk.status().Loaded {
-		out.RiskUnknown = s.mcpSkipped()
-	}
+	out.RiskUnknown = s.skippedRiskFlags()
 	return mcpOK(out)
 }
 

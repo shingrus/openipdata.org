@@ -8,7 +8,7 @@ The openipdata.org website: one static Go binary, `openipdata-site` (`net/http`,
 |------------|----------------------------------------------------|-------------------------------------------------|
 | `LISTEN`   | `127.0.0.1:8080`                                   | address to listen on                            |
 | `GEO_MMDB` | `/var/lib/openipdata-site/data/openipdata-org-ip2geo.mmdb` | the ip2geo MMDB (GeoLite2-City layout; the old flat file is read too): city and country of an address, and in its metadata the scores |
-| `RISK_MMDB` | `/var/lib/openipdata-site/data/ip2risk.mmdb` | the ip2risk MMDB (`OpenIPData-Risk`: hosting, Tor, VPN, Private Relay and botnet flags, score, level, reasons); a missing file means no Risk panel and no risk keys in the JSON |
+| `RISK_MMDB` | `/var/lib/openipdata-site/data/ip2risk.mmdb` | the ip2risk MMDB (`OpenIPData-Risk`: hosting, Tor, VPN, Private Relay and botnet flags, score, level, reasons); a missing file means no Risk panel, and `risk_level` is `"unknown"` with no other risk key in the JSON |
 | `ASN_MMDB` | `/var/lib/openipdata-site/data/openipdata-org-ip2asn.mmdb` | the ip2asn MMDB (GeoLite2-ASN layout; the old flat file is read too): network, AS number and announced prefix |
 | `ASN_SQLITE` | `/var/lib/openipdata-site/data/asn-openipdata.sqlite3` | the SQLite file of the ASN pages (published by the worker as `asn-openipdata.sqlite3`); missing or unreadable = the ASN pages answer 503 |
 | `REAL_IP_HEADER` | `X-Real-IP` | header that holds the visitor address (the server unit sets it too); set it to empty to use the address of the TCP connection |
