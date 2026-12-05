@@ -197,6 +197,11 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 		// a known bot is not hosting or unannounced risk
 		f &^= flagHosting | flagUnannounced
 	}
+	if f&flagRelay != 0 && x.vpnProvider == "" {
+		// Apple's relay ranges are all inside the generic VPN ranges; without a named
+		// provider the address is the relay, not a VPN
+		f &^= flagVPN
+	}
 	score, level, reasons := riskScore(f, x.abuseHits, x.attackerLists, x.spamReports)
 	m := mmdbtype.Map{}
 	if x.bot != "" {

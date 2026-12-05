@@ -1574,3 +1574,25 @@ func TestRiskNeighboursAbsent(t *testing.T) {
 		t.Error("the key is in the file")
 	}
 }
+
+// An Apple relay address inside a generic VPN range is the relay, not a VPN; a named
+// provider keeps the flag.
+func TestRiskRelayIsNotVPN(t *testing.T) {
+	r, _ := buildBotnet(t, []string{
+		"8.8.4.0/24,network,hosting",
+		"8.8.4.0/24,vpn,",
+		"8.8.4.0/28,relay,",
+		"8.8.5.0/24,vpn,ivpn",
+		"8.8.5.0/28,relay,",
+	})
+	a := lookupRaw(t, r, "8.8.4.1")
+	if a["relay"] != true || a["vpn"] != nil || a["risk_score"] != uint64(30) || !reflect.DeepEqual(a["risk_reasons"], []any{"hosting", "relay"}) {
+		t.Errorf("relay in a generic vpn range: %v", a)
+	}
+	if b := lookupRaw(t, r, "8.8.4.100"); b["vpn"] != true || b["relay"] != nil {
+		t.Errorf("vpn outside the relay range: %v", b)
+	}
+	if c := lookupRaw(t, r, "8.8.5.1"); c["vpn"] != true || c["vpn_provider"] != "ivpn" || c["relay"] != true {
+		t.Errorf("relay in a named provider's range: %v", c)
+	}
+}
