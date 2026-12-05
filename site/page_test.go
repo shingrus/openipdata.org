@@ -121,7 +121,10 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`class="pb"`, ".pb{"},                            // blog.css: a post page
 		{`class="bl"`, ".bl{"},                            // blog.css: the list
 		{`<div class="chart">`, ".pw svg{"},               // chart.css: the score history of the status page
-		{`class="tl"`, ".tl{"},                            // risk.css: the Risk panel
+		{`class="tl"`, ".tl{"},                            // risk.css: the Risk panel; tabs.css: the labels of a tab group
+		{`class="tabs"`, ".tabs{position:relative"},       // tabs.css: /mcp, /api, /download
+		{`<div class="cols">`, ".cols{display:grid"},      // apiref.css: the request and answer of /api
+		{`class="ep"`, ".ep{padding"},                     // apiref.css: the endpoints of /api
 	}
 	rs := fixtureServer(t)
 	rs.useRisk("testdata/lookup-risk.mmdb")
@@ -138,6 +141,8 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		"organization":  get(as, "GET", "/asn-example-net").Body.String(),
 		"prefix":        get(as, "GET", "/prefix/203.0.113.0/24").Body.String(),
 		"download":      get(s, "GET", "/download").Body.String(),
+		"api":           get(s, "GET", "/api").Body.String(),
+		"mcp":           get(s, "GET", "/mcp").Body.String(),
 		"ranking":       get(as, "GET", "/top-asn-by-ip-address").Body.String(),
 		"status":        get(as, "GET", "/status").Body.String(),
 		"status, hist":  get(historyServer(t), "GET", "/status").Body.String(),

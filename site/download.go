@@ -28,8 +28,8 @@ const (
 	sqliteFile   = "asn-openipdata.sqlite3"
 	downloadPath = "/download"
 
-	downloadTitle = "Free GeoIP database download (MMDB) | openipdata.org"
-	downloadDesc  = "Download the free IP to city and IP to ASN database in MMDB and SQLite. Public domain (CC0), no signup, no key. With examples for Python, Go and AI agents."
+	downloadTitle = "IP geolocation database download (MMDB) | openipdata.org"
+	downloadDesc  = "Download the free IP geolocation and ASN database as MMDB and SQLite. CC0, no signup, rebuilt twice a day. Python, Go and AI agent examples."
 
 	// The record fields of the two MMDBs, as mmdbbuilder convert writes them: the
 	// GeoLite2-City and GeoLite2-ASN layouts; any field can be absent.
@@ -143,8 +143,8 @@ func dlSize(st fileStatus) string {
 	return fmtMB(st.Size)
 }
 
-// downloadCSS is the whole style of the page, joined once.
-var downloadCSS = template.CSS(styleCSS + dlCSS)
+// downloadCSS is the whole style of the page (the tabs and boxed code of /mcp and /api included), joined once.
+var downloadCSS = template.CSS(styleCSS + dlCSS + tabsCSS)
 
 // dlKey is everything the page shows that changes: the rows of the table, the
 // date of the JSON-LD and the origin. The page is rendered again only when it
@@ -284,7 +284,7 @@ func (s *server) llmsText() string {
 	}
 	b.WriteString("- [Free GeoLite2 alternative](" + o + comparePath + "): same MMDB layout, accuracy compared with GeoLite2 and DB-IP\n")
 	for _, rk := range rankings {
-		b.WriteString("- [" + rk.title + "](" + o + rk.path + ")\n")
+		b.WriteString("- [" + rk.h1 + "](" + o + rk.path + ")\n")
 	}
 	b.WriteString("\n## URL patterns\n\n")
 	b.WriteString("- " + o + "/?<ip>: one address\n")

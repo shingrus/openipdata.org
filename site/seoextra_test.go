@@ -47,13 +47,13 @@ func TestOneH1(t *testing.T) {
 		path, h1   string
 		h2Contains string
 	}{
-		{s, "/as64500", "<h1>AS64500</h1>", `<h2>Example Net</h2>`},
-		{s, "/asn-example-net", "<h1>Example Net</h1>", `<h2>Organization</h2>`},
-		{p, "/prefix/203.0.113.0/24", "<h1>203.0.113.0/24</h1>", `<h2>Prefix</h2>`},
-		{p, "/prefix/203.0.113.0/26", "<h1>203.0.113.0/26</h1>", `<h2>Prefix</h2>`}, // covered, not announced
+		{s, "/as64500", "<h1>AS64500 Example Net</h1>", `<h2>Example Net</h2>`},
+		{s, "/asn-example-net", "<h1>Example Net</h1>", `<span class="t">Organization</span>`},
+		{p, "/prefix/203.0.113.0/24", "<h1>203.0.113.0/24</h1>", `<span class="t">Prefix</span>`},
+		{p, "/prefix/203.0.113.0/26", "<h1>203.0.113.0/26</h1>", `<span class="t">Prefix</span>`}, // covered, not announced
 		{s, "/as1", "<h1>Not found</h1>", ""},
 		{s, "/asn-nothing", "<h1>Not found</h1>", ""},
-		{s, "/top-asn-by-ip-address", "<h1>Top networks by IPv4 addresses</h1>", ""},
+		{s, "/top-asn-by-ip-address", "<h1>Top ASN by IPv4 addresses</h1>", ""},
 	} {
 		w := get(c.srv, "GET", c.path)
 		body := w.Body.String()

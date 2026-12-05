@@ -38,7 +38,6 @@ const (
 	blogPath  = "/blog"
 	blogTitle = "Blog: free IP geolocation database updates | openipdata.org"
 	blogDesc  = "Updates to the free openipdata.org IP geolocation database: new sources, accuracy measurements and how to use the files."
-	blogTail  = " | openipdata.org"
 	// blogPerPage caps the list: /blog shows the newest posts, /blog/page/<n> the older ones,
 	// so the list page does not grow with every post.
 	blogPerPage = 8
@@ -258,7 +257,7 @@ func (s *server) blogPages() (*blogSet, error) {
 			v.pageBase = s.blogBase(blogCSS, blogTitle, blogDesc, s.canon(blogPath))
 		} else {
 			// Older list pages: noindex (their posts are in the sitemap), links still followed.
-			v.pageBase = s.blogBase(blogCSS, "Blog, page "+strconv.Itoa(n)+blogTail, "", "")
+			v.pageBase = s.blogBase(blogCSS, "Blog, page "+strconv.Itoa(n)+siteTail, "", "")
 			v.NoIndex = true
 			v.Newer = blogListHref(n - 1)
 		}
@@ -284,8 +283,8 @@ func (s *server) blogPages() (*blogSet, error) {
 		if err != nil {
 			return nil, err
 		}
-		b := s.blogBase(postCSS, fitName("", p.Title, blogTail), p.Summary, url)
-		b.LD = template.JS(ld)
+		b := s.blogBase(postCSS, postTitle(p.Title), p.Summary, url)
+		b.LD, b.Article = template.JS(ld), true
 		body, err := render(s.tmpl, "blog.html", &blogView{pageBase: b, Post: p})
 		if err != nil {
 			return nil, err

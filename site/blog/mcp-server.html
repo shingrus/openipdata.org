@@ -1,0 +1,24 @@
+title: A free IP geolocation MCP server for AI assistants
+date: 2026-12-05
+summary: Claude, ChatGPT, Cursor, VS Code and other AI assistants can now look up IP addresses, networks and prefixes in our data. One URL, no key, read-only.
+---
+<p>Our <a href="/mcp">IP geolocation MCP server</a> gives an AI assistant the same data as the website: the country, city, network and risk of an address, who runs a network and where a prefix is. Ask "Where is 8.8.8.8?" or "Summarize the IPs in this log", and the assistant calls the server.</p>
+<pre>https://mcp.openipdata.org/mcp</pre>
+<p>It is free, needs no key or sign-up, and only reads. It uses Streamable HTTP.</p>
+<h2>Add it</h2>
+<p>In Claude Code, run:</p>
+<pre>claude mcp add --transport http openipdata https://mcp.openipdata.org/mcp</pre>
+<p>The <a href="/mcp">MCP server page</a> has the steps for Claude, ChatGPT, Cursor, VS Code, Codex, Gemini CLI and LM Studio, with one-click install buttons where the app has them.</p>
+<h2>Tools</h2>
+<table>
+<tr><th>Tool</th><th>What it answers</th></tr>
+<tr><td><code>lookup_ip</code></td><td>Country, city, coordinates, network and risk of up to 100 addresses</td></tr>
+<tr><td><code>lookup_text</code></td><td>The same for the addresses found in pasted text</td></tr>
+<tr><td><code>summarize_ips</code></td><td>Counts by country, network and risk for up to 1000 addresses</td></tr>
+<tr><td><code>lookup_asn</code></td><td>Organization, country, type, domain and address space of a network</td></tr>
+<tr><td><code>list_prefixes</code></td><td>The prefixes of a network or organization</td></tr>
+<tr><td><code>search_networks</code></td><td>Organizations by name, biggest first</td></tr>
+<tr><td><code>lookup_prefix</code></td><td>Who announces a prefix and where its addresses are</td></tr>
+</table>
+<h2>Answers</h2>
+<p>A value we do not know is left out, never guessed. When the risk data could not be read, <code>risk_level</code> is <code>unknown</code>, not clean. Anycast addresses are marked. The answers are the same as the <a href="/api">IP geolocation API</a>, which also has an <a href="/openapi.json">OpenAPI description</a>.</p>

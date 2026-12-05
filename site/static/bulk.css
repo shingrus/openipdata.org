@@ -1,5 +1,4 @@
 /* The bulk lookup page: with style.css it is the whole style of the page. */
-.head h1{font:inherit;color:var(--text);min-width:0}
 .bf{padding:16px 20px}
 .bf textarea{display:block;width:100%;min-height:200px;padding:12px 14px;resize:vertical;background:var(--bg);color:var(--text);border:1px solid var(--line-2);border-radius:8px;font:400 14px/1.6 "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;outline:0}
 .bf textarea:focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}

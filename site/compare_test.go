@@ -84,7 +84,7 @@ func TestCompareLinks(t *testing.T) {
 	for _, c := range []struct{ target, want string }{
 		{"/sitemap.xml", "<loc>https://openipdata.org/geolite2-alternative</loc>"},
 		{"/llms.txt", "https://openipdata.org/geolite2-alternative"},
-		{"/download", `<a href="/geolite2-alternative">Compare with MaxMind GeoLite2</a>`},
+		{"/download", `<a href="/geolite2-alternative">Compare with GeoLite2</a>`},
 		{"/", `<a href="/geolite2-alternative">Compare &rarr;</a>`},
 	} {
 		if b := get(s, "GET", c.target).Body.String(); !strings.Contains(b, c.want) {

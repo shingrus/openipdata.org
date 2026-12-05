@@ -26,4 +26,4 @@ summary: Every lookup and the JSON API now say whether an address is Tor, VPN, P
 <p>We counted how often each kind of address sits on 3 or more blocklists. Hosting addresses do it 7 times as often as ISP addresses, which is why hosting alone scores 25. Of 105,755 Private Relay addresses not one was on 3 lists, so Private Relay went down from 30 to 10. Addresses on 5 or more lists hit our trap pages 5 times as often as those on 3 or 4, so they now score 70.</p>
 <h2>Try it</h2>
 <pre>curl https://openipdata.org/json/185.220.101.1</pre>
-<p>The risk data is rebuilt every hour. It is not a download: it is only on the site and the API. The field list is in <a href="/llms.txt">llms.txt</a>.</p>
+<p>The risk data is rebuilt every hour. It is not a download: it is only on the site and the <a href="/api">IP geolocation API</a>. The field list is in <a href="/llms.txt">llms.txt</a>.</p>

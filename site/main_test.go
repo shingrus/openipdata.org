@@ -255,7 +255,7 @@ func TestPageHygiene(t *testing.T) {
 	// The only URL is the GitHub link (the SVG namespace of the data: favicon is no request).
 	clean := strings.ReplaceAll(body, "http://www.w3.org/2000/svg", "")
 	for _, m := range regexp.MustCompile(`https?://[^\s"'<>]+`).FindAllString(clean, -1) {
-		if m != "https://github.com/shingrus/openipdata.org" && m != "https://openipdata.org/" { // the canonical link
+		if m != "https://github.com/shingrus/openipdata.org" && m != "https://openipdata.org/" && m != "https://schema.org" { // the canonical link and og:url; schema.org is the namespace of the JSON-LD block, no request
 			t.Errorf("unexpected URL %s", m)
 		}
 	}

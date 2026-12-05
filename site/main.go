@@ -451,6 +451,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 	code, input, cache := http.StatusOK, "", "public, max-age=300"
 	title, desc, canon := "openipdata.org", "", ""
 	var p panel
+	var ld template.JS
 	fill, res := false, false
 	var visitor netip.Addr
 	switch q.kind {
@@ -491,6 +492,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 	default: // the visitor: private data
 		cache = "private, no-store"
 		title, desc, canon = homeTitle, homeDesc, s.canon("/")
+		ld = s.static().homeLD // the same for every visitor
 		if a, ok := clientAddr(r, s.realIP); ok {
 			visitor = a
 			input = a.String()
@@ -541,7 +543,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 	p.H2 = v.Home // the heading in the header is the page's h1
 	share := p.Share
 	v.Share = share
-	v.Desc, v.Canon = desc, canon
+	v.Desc, v.Canon, v.LD = desc, canon, ld
 	v.NoIndex = q.kind == "bad" || q.kind == "lookup"
 	if fill || res || v.Pnl {
 		h.Set("Content-Security-Policy", s.pageCSP(fill, res, v.Pnl, share))

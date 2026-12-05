@@ -1,31 +1,41 @@
-{{template "top" .}}<section class="panel"><div class="pb">
-<h1>IP geolocation API</h1>
-<p class="meta">Free · no key · no daily limit · HTTPS · CORS · IPv4 and IPv6 · CC0</p>
-<div class="body">
-<p>Country, city, coordinates, network and risk of any IP address as JSON. No key, no sign-up and no daily quota: one request is all it takes.</p>{{if .Probes}}
+{{define "apicode"}}<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.}}</pre></div>{{end}}{{template "top" .}}<section class="panel bx ar">
+<div class="head"><h1>IP geolocation API</h1></div>
+<div class="lede">
+<p>Country, city, coordinates, network and risk of any IP address as JSON. No key, no sign-up and no daily quota: one request is all it takes.</p>
+<p>Free · no key · no daily limit · HTTPS · CORS · IPv4 and IPv6 · CC0</p>{{if .Probes}}
 <p>Tested on every build against <a href="/geolite2-alternative">{{.Probes}} devices whose real location is known</a>: right country {{.Country}}%, right city {{.City}}%.</p>{{end}}
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.One}}</pre></div>
-<h2>Endpoints</h2>
-<table>
-<thead><tr><th>Request</th><th>Answer</th></tr></thead>
+</div>
+<div class="cols">
+<div class="tabs">
+<input type="radio" name="rq" id="rq-curl" checked><input type="radio" name="rq" id="rq-js"><input type="radio" name="rq" id="rq-py">
+<div class="tl"><label for="rq-curl">curl</label><label for="rq-js">JavaScript</label><label for="rq-py">Python</label></div>
+<div class="tps"><div class="tp">{{template "apicode" .One}}</div><div class="tp">{{template "apicode" .JS}}</div><div class="tp">{{template "apicode" .Py}}</div></div>
+</div>{{with .Answer}}
+<div class="ep"><p class="mono"><b>Example answer</b></p>{{template "apicode" .}}</div>{{end}}
+</div>
+</section>
+<section class="panel bx ar">
+<div class="head"><h2>Endpoints</h2></div>
+<div class="ep"><p class="mono"><b>GET /json</b></p><p>Your own address</p>{{template "apicode" .Own}}</div>
+<div class="ep"><p class="mono"><b>GET /json/&lt;ip&gt;</b></p><p>One address</p>{{template "apicode" .One}}</div>
+<div class="ep"><p class="mono"><b>GET /json/&lt;ip&gt;,&lt;ip&gt;</b></p><p>Up to 100 addresses, in order</p>{{template "apicode" .List}}</div>
+<div class="ep"><p class="mono"><b>POST /json</b></p><p>Up to 1000 addresses: one per line, commas, or a JSON array</p>{{template "apicode" .Post}}</div>
+</section>
+<section class="panel ar">
+<div class="head"><h2>Fields</h2></div>
+<p class="lede">A field is left out when it is unknown.</p>
+<details><summary>All {{.NFields}} fields</summary>
+<table class="dl">
+<thead><tr><th>Field</th><th>Meaning</th></tr></thead>
 <tbody>
-<tr><td><code>GET /json</code></td><td>Your own address</td></tr>
-<tr><td><code>GET /json/&lt;ip&gt;</code></td><td>One address</td></tr>
-<tr><td><code>GET /json/&lt;ip&gt;,&lt;ip&gt;</code></td><td>Up to 100 addresses, in order</td></tr>
-<tr><td><code>POST /json</code></td><td>Up to 1000 addresses: one per line, commas, or a JSON array</td></tr>
-</tbody>
+{{range .Fields}}<tr><td class="f">{{.Name}}</td><td>{{.Desc}}</td></tr>
+{{end}}</tbody>
 </table>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.List}}</pre></div>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.Post}}</pre></div>
-{{with .Answer}}<h2>Example answer</h2>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.}}</pre></div>
-{{end}}<h2>Code</h2>
-<h3>JavaScript</h3>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.JS}}</pre></div>
-<h3>Python</h3>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.Py}}</pre></div>
-<h2>Free IP APIs compared</h2>
-<table>
+</details>
+</section>
+<section class="panel ar">
+<div class="head"><h2>Free IP APIs compared</h2></div>
+<table class="dl">
 <thead><tr><th>API</th><th>Key</th><th>Free limit</th><th>City</th><th>Commercial use</th></tr></thead>
 <tbody>
 <tr><td><b>openipdata.org</b></td><td>No</td><td>No daily limit</td><td>Yes</td><td>Yes (CC0)</td></tr>
@@ -35,34 +45,21 @@
 <tr><td>ipinfo.io Lite</td><td>Sign-up</td><td>Unlimited</td><td>No, country only</td><td>With attribution</td></tr>
 </tbody>
 </table>
-<p class="meta">From each provider's own pricing and documentation pages, 5 Dec 2026.</p>
-<h2>Questions</h2>
-<h3>Is it free for commercial use?</h3>
-<p>Yes. The API is free with no key, and the data is <a href="{{.CC0}}">CC0</a>: use it in any product, paid or not.</p>
-<h3>Is there a rate limit?</h3>
-<p>One address per request has no key and no daily limit. Lists and POST are limited to 2 requests a second per client address; above that the answer is 429. For millions of lookups, <a href="/download">download the database</a> and query it locally.</p>
-<h3>Does it work over HTTPS, from a browser and for IPv6?</h3>
-<p>Yes to all three: HTTPS only, CORS open to every origin, IPv4 and IPv6.</p>
-<h3>How accurate is it?</h3>
-<p>{{if .Probes}}On the current build: right country {{.Country}}%, right city {{.City}}%, measured on {{.Probes}} devices whose real location is known. {{end}}<a href="/geolite2-alternative">Compare it with GeoLite2 and DB-IP</a>.</p>
-<h3>How fresh is the data?</h3>
-<p>The database is rebuilt twice a day from registries, BGP, geofeeds and network measurements.</p>
-<h2>Fields</h2>
-<p>A field is left out when it is unknown.</p>
-<table>
-<thead><tr><th>Field</th><th>Meaning</th></tr></thead>
-<tbody>
-{{range .Fields}}<tr><td><code>{{.Name}}</code></td><td>{{.Desc}}</td></tr>
-{{end}}</tbody>
-</table>
-<h2>Limits</h2>
-<ul>
-<li>No key, CORS open to every origin.</li>
-<li>Lists and POST: 2 requests a second per address, then 429.</li>
-<li>A bad address gives <code>{"input", "error"}</code>, a private one <code>{"ip", "error"}</code>.</li>
-<li>Data <a href="{{.CC0}}">CC0 1.0</a>; coordinates and time zones <a href="{{.GeoNames}}">GeoNames (CC BY 4.0)</a>.</li>
-</ul>
-<p>For AI agents: <a href="/mcp">MCP server</a>. Offline: <a href="/download">download the databases</a>.</p>
-</div></div></section>
+<p class="note">From each provider's own pricing and documentation pages, 5 Dec 2026.</p>
+</section>
+<section class="panel ar">
+<div class="head"><h2>Questions</h2></div>
+<details open><summary>Is it free for commercial use?</summary>
+<p class="lede">Yes. The API is free with no key, and the data is <a href="{{.CC0}}">CC0</a>: use it in any product, paid or not. Coordinates and time zones come from <a href="{{.GeoNames}}">GeoNames (CC BY 4.0)</a>.</p></details>
+<details><summary>Is there a rate limit?</summary>
+<p class="lede">One address per request has no key and no daily limit. Lists and POST are limited to 2 requests a second per client address; above that the answer is 429. A bad address gives <span class="mono">{"input", "error"}</span>, a private one <span class="mono">{"ip", "error"}</span>. For millions of lookups, <a href="/download">download the database</a> and query it locally.</p></details>
+<details><summary>Does it work over HTTPS, from a browser and for IPv6?</summary>
+<p class="lede">Yes to all three: HTTPS only, CORS open to every origin, IPv4 and IPv6.</p></details>
+<details><summary>How accurate is it?</summary>
+<p class="lede">Every build is scored against devices whose real location is known. <a href="/geolite2-alternative">Compare it with GeoLite2 and DB-IP</a>.</p></details>
+<details><summary>How fresh is the data?</summary>
+<p class="lede">The database is rebuilt twice a day from registries, BGP, geofeeds and network measurements.</p></details>
+</section>
+{{template "also" "api"}}
 <svg width="0" height="0" class="sy" aria-hidden="true"><symbol id="i-cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></symbol><symbol id="i-ck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8.5 3.2 3.2L13 4.8"/></symbol></svg>
 {{template "bottom" .}}

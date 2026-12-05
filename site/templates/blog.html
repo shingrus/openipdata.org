@@ -7,7 +7,7 @@
 </div>
 </article>
 {{else}}<section class="panel">
-<div class="head"><h2>Blog</h2></div>
+<div class="head"><h1>Blog</h1></div>
 <ul class="bl">
 {{range .Posts}}<li><time datetime="{{.ISO}}">{{.DateText}}</time><div><a href="{{.Href}}">{{.Title}}</a><p>{{.Summary}}</p></div></li>
 {{end}}</ul>

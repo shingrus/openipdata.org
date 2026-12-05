@@ -1,18 +1,20 @@
-{{template "top" .}}<section class="panel">
-<div class="head"><h1>MCP server</h1></div>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.Endpoint}}</pre></div>
+{{define "mcpcode"}}<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.}}</pre></div>{{end}}{{template "top" .}}<section class="panel bx">
+<div class="head"><h1>IP geolocation MCP server</h1></div>
+<p class="lede">Gives Claude, ChatGPT, Cursor, VS Code and other AI assistants our IP geolocation, network and risk data.</p>
+{{template "mcpcode" .Endpoint}}
 <p class="lede">Free, no key, read-only. Streamable HTTP.</p>
 </section>
 <svg width="0" height="0" class="sy" aria-hidden="true"><symbol id="i-cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></symbol><symbol id="i-ck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8.5 3.2 3.2L13 4.8"/></symbol></svg>
-<section class="panel">
+<section class="panel bx">
 <div class="head"><h2>Connect</h2></div>
-<p class="lede">Claude (app and claude.ai): Settings → Connectors → Add custom connector, then paste the URL.</p>
-<p class="lede">Claude Code</p>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.ClaudeCode}}</pre></div>
-<p class="lede">Cursor, VS Code and others</p>
-<div class="code"><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button><pre>{{.JSON}}</pre></div>
+<div class="tabs">
+{{range $i, $c := .Clients}}<input type="radio" name="cl" id="cl-{{.ID}}"{{if eq $i 0}} checked{{end}}>{{end}}
+<div class="tl">{{range .Clients}}<label for="cl-{{.ID}}">{{.Name}}</label>{{end}}</div>
+<div class="tps">{{range .Clients}}<ol class="tp">{{range .Steps}}<li><p>{{.Text}}</p>{{with .Link}}<a class="ib" href="{{.Href}}">{{.Name}}</a>{{end}}{{with .Code}}{{template "mcpcode" .}}{{end}}</li>{{end}}</ol>
+{{end}}</div>
+</div>
 </section>
-<section class="panel">
+<section class="panel bx">
 <div class="head"><h2>Tools</h2></div>
 <table class="dl">
 <thead><tr><th>Tool</th><th>Returns</th><th class="c">Example</th></tr></thead>
@@ -21,5 +23,5 @@
 {{end}}</tbody>
 </table>
 </section>
-<p class="small">Prefer files? <a href="/download">Download the databases</a> · <a href="/llms.txt">llms.txt</a></p>
+{{template "also" "mcp"}}
 {{template "bottom" .}}

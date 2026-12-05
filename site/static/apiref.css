@@ -1,0 +1,20 @@
+/* The API reference /api (with style.css, download.css and tabs.css): only what no existing class gives. */
+.ar .lede p+p{margin-top:6px}
+.ar .lede a{color:var(--accent)}
+.ar .lede a:hover{text-decoration:underline}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line)}
+.cols>:only-child{grid-column:1/-1}
+.cols>*+*{border-left:1px solid var(--line)}
+.ar .tp pre{max-height:420px;overflow:auto}
+.ep{padding:16px 20px}
+.ep+.ep{border-top:1px solid var(--line)}
+.ep p+p{margin-top:2px;color:var(--muted)}
+.ar summary{display:flex;align-items:center;gap:10px;padding:14px 20px;font-weight:600;cursor:pointer;list-style:none}
+.ar summary::-webkit-details-marker{display:none}
+.ar summary::before{content:"";flex:none;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-45deg)}
+.ar details[open]>summary::before{transform:rotate(45deg)}
+.ar summary:hover{color:var(--accent)}
+.ar details>.lede{padding-top:0}
+.ar .lede+details,.ar details+details{border-top:1px solid var(--line)}
+@media (max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.cols>*+*{border-left:0;border-top:1px solid var(--line)}}
+@media (max-width:700px){.ep{padding-inline:16px}.ar summary{padding-inline:16px}.ar .dl{font-size:12px}.ar .dl th{font-size:10px;letter-spacing:.02em}.ar .dl th:not(:first-child):not(:last-child),.ar .dl td:not(:first-child):not(:last-child){padding-inline:3px}}

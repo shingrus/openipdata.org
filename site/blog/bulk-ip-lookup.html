@@ -6,7 +6,7 @@ summary: Look up to 1000 addresses at once on a web page or with curl, and get a
 <h2>Privacy</h2>
 <p>The form is a POST, so a pasted list never reaches a URL, a log or the browser history. Nothing you paste or get back is stored.</p>
 <h2>API</h2>
-<p>The same lookups work from the command line. Up to 100 addresses in the URL, separated by commas:</p>
+<p>The same lookups work from the command line, like the rest of the <a href="/api">IP geolocation API</a>. Up to 100 addresses in the URL, separated by commas:</p>
 <pre>curl https://openipdata.org/json/1.1.1.1,8.8.8.8</pre>
 <p>Up to 1000 addresses in the body, one per line (or a JSON array of strings, body up to 64 KB):</p>
 <pre>curl --data-binary @ips.txt https://openipdata.org/json</pre>

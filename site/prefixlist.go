@@ -229,6 +229,40 @@ type ldCrumbs struct {
 	Items   []ldCrumb `json:"itemListElement"`
 }
 
+// ldItemList is an ItemList block: the top rows of a ranking page.
+type ldItemList struct {
+	Context string   `json:"@context"`
+	Type    string   `json:"@type"`
+	Items   []ldItem `json:"itemListElement"`
+}
+
+type ldItem struct {
+	Type     string `json:"@type"`
+	Position int    `json:"position"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+}
+
+// maxLDItems is the most entries of an ItemList block (the page stays light).
+const maxLDItems = 10
+
+// itemList makes the ItemList block from (name, path) pairs, at most maxLDItems of
+// them; the paths become absolute URLs. An empty list gives no block.
+func (s *server) itemList(pairs ...string) template.JS {
+	l := ldItemList{Context: "https://schema.org", Type: "ItemList"}
+	for i := 0; i+1 < len(pairs) && len(l.Items) < maxLDItems; i += 2 {
+		l.Items = append(l.Items, ldItem{"ListItem", i/2 + 1, pairs[i], s.canon(pairs[i+1])})
+	}
+	if len(l.Items) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(l)
+	if err != nil {
+		return ""
+	}
+	return template.JS(b)
+}
+
 // crumbs makes the BreadcrumbList block from (name, path) pairs; the paths
 // become absolute URLs. encoding/json escapes < > &, so no "</script>" can end
 // the block, and a data block needs no CSP hash.

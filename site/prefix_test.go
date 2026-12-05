@@ -355,7 +355,7 @@ func TestPrefixPages(t *testing.T) {
 		want, not    []string
 	}{
 		{"exact, two networks", "/prefix/203.0.113.0/24", true, []string{
-			"<title>203.0.113.0/24 Example Net AS64500</title>", "<h2>Prefix</h2>", `<div class="w band"><div class="place s m"><h1>203.0.113.0/24</h1>`, `<div class="cells">`, `<p>Lisbon, <a href="/portugal-asn-list">Portugal</a></p>`,
+			"<title>203.0.113.0/24 Example Net AS64500</title>", `<span class="t">Prefix</span>`, `<div class="w band"><div class="place s m"><h1>203.0.113.0/24</h1>`, `<div class="cells">`, `<p>Lisbon, <a href="/portugal-asn-list">Portugal</a></p>`,
 			`<span>Organization</span><b><a href="/asn-example-net">Example Net</a><br><a href="/asn-example-two">Example Two</a></b>`,
 			`<span>Network</span><b><a href="/as64500">EXAMPLE-NET</a> <a href="/as64500">AS64500</a><br><a href="/as64501">EXAMPLE-TWO</a> <a href="/as64501">AS64501</a></b>`,
 			"<span>Addresses</span><b>256</b>",

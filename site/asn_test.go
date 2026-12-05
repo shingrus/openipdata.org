@@ -217,7 +217,7 @@ func TestASNRoutes(t *testing.T) {
 		{"json not json", "/as64504", 200, "", []string{">Broken Net</a>", "<span>IPv4 prefixes</span><b>—</b>", `<span>Short name</span><b><a href="/asn-broken-net">BROKEN-NET</a></b>`}, nil},
 		{"odd slug is not linked", "/as64505", 200, "", []string{"<span>Organization</span><b>Odd Net</b>"}, []string{"/asn-Odd_Net"}},
 		{"org", "/asn-example-net", 200, "", []string{
-			"<title>Example Net IP ranges and networks</title>", "<h2>Organization</h2>", "<h1>Example Net</h1>",
+			"<title>Example Net: AS numbers and IP ranges | openipdata.org</title>", `<span class="t">Organization</span>`, "<h1>Example Net</h1>",
 			"<span>IPv4 addresses</span><b>768</b>", "<span>Networks</span><b>2</b>", `<span>Largest network</span><b><a href="/as64500">EXAMPLE-NET</a></b>`, `<span>Country</span><b><a href="/portugal-asn-list">Portugal</a></b>`, "by IPv4 addresses</p>", "<span>IPv6 addresses</span>", `<div class="w band"><div class="place s"><h1>Example Net</h1>`, `<div class="cells">`, `<td class="h"><a href="/as64500">EXAMPLE-NET</a></td>`, `<a href="/as64500">AS64500</a>`, `<a href="/as64501">AS64501</a>`, `<td class="s">Portugal</td>`,
 		}, []string{"more networks", `<svg class="map"`, "mapped", "<dl>", "<dt>", `class="conn w"`}},
 		{"org unknown", "/asn-nope", 404, "", []string{"Organization not found", "<h1>Not found</h1>"}, nil},
@@ -226,10 +226,10 @@ func TestASNRoutes(t *testing.T) {
 		{"org empty", "/asn-", 404, "", []string{"Organization not found"}, nil},
 		{"org too long", "/asn-" + strings.Repeat("a", 300), 404, "", []string{"Organization not found"}, nil},
 		{"org percent", "/asn-example%2dnet", 200, "", []string{"<h1>Example Net</h1>"}, nil},
-		{"top v4", "/top-asn-by-ip-address", 200, "", []string{"<title>Top networks by IPv4 addresses · openipdata.org</title>", "<h1>Top networks by IPv4 addresses</h1>", "Top 100", `<a href="/as64719">AS64719</a>`}, nil},
-		{"top v6", "/top-asn-by-ipv6", 200, "", []string{"<h1>Top networks by IPv6 space</h1>", "<th class=\"n\">IPv6 /64 networks</th>", "65,536", `<a href="/as64500">AS64500</a>`}, nil},
+		{"top v4", "/top-asn-by-ip-address", 200, "", []string{"<title>Top ASN by IPv4 addresses: largest networks | openipdata.org</title>", "<h1>Top ASN by IPv4 addresses</h1>", "Top 100", `<a href="/as64719">AS64719</a>`}, nil},
+		{"top v6", "/top-asn-by-ipv6", 200, "", []string{"<h1>Top ASN by IPv6 space</h1>", "<th class=\"n\">IPv6 /64 networks</th>", "65,536", `<a href="/as64500">AS64500</a>`}, nil},
 		{"top orgs", "/top-organizations-by-ip-address", 200, "", []string{"<h1>Top organizations by IPv4 addresses</h1>", `<a href="/asn-huge-net">Huge Net</a>`, `<a href="/asn-many-net">Many Net</a>`}, nil},
-		{"countries", "/list-of-countries-by-ipv4-allocation", 200, "", []string{"<h1>Countries by IPv4 addresses</h1>", `<td><a href="/germany-asn-list">Germany</a></td>`, `<td><a href="/france-asn-list">France</a></td>`, `<td><a href="/portugal-asn-list">Portugal</a></td>`, `<td><a href="/spain-asn-list">Spain</a></td>`}, nil},
+		{"countries", "/list-of-countries-by-ipv4-allocation", 200, "", []string{"<h1>Countries by IPv4 allocation</h1>", `<td><a href="/germany-asn-list">Germany</a></td>`, `<td><a href="/france-asn-list">France</a></td>`, `<td><a href="/portugal-asn-list">Portugal</a></td>`, `<td><a href="/spain-asn-list">Spain</a></td>`}, nil},
 		{"top trailing slash", "/top-asn-by-ip-address/", 301, "/top-asn-by-ip-address", nil, nil},
 		{"top other", "/top-asn", 404, "", nil, nil},
 	} {

@@ -1,10 +1,12 @@
 package main
 
 // GET /api: the reference of the JSON IP API (/json): endpoints, the real
-// answer for one address, every field, limits and two code examples. Nothing
-// here holds visitor data.
+// answer for one address, every field, the questions and code examples, as
+// console panels (tabs and collapsed sections, no script). Nothing here holds
+// visitor data.
 
 import (
+	_ "embed"
 	"encoding/json"
 	"html/template"
 	"net/http"
@@ -13,7 +15,7 @@ import (
 
 const (
 	apiPath  = "/api"
-	apiTitle = "Free IP geolocation API: no key, no daily limit | openipdata.org"
+	apiTitle = "Free IP geolocation API, no key, no limit | openipdata.org"
 	apiDesc  = "Free IP geolocation API with no key and no daily limit: country, city, ASN and risk of any IPv4 or IPv6 address as JSON, over HTTPS with CORS."
 
 	// apiExampleIP is the address of the example answer.
@@ -70,18 +72,22 @@ var apiFieldText = map[string]string{
 	"risk_unknown_flags": "Lists the risk data could not check this time (unknown, not \"no\").",
 }
 
-// apiDocCSS is the post typography (headings, code blocks, tables) and the copy
-// buttons of the download page.
-var apiDocCSS = template.CSS(styleCSS + cssText(postSrc) + dlCSS)
+//go:embed static/apiref.css
+var apiRefSrc string
+
+// apiDocCSS is the style of the page: the download page's (panel table, copy
+// buttons), the tabs and boxed code, and the few rules of the reference.
+var apiDocCSS = template.CSS(styleCSS + dlCSS + tabsCSS + cssText(apiRefSrc))
 
 type apiField struct{ Name, Desc string }
 
 type apiView struct {
 	pageBase
-	Origin, Example, One, List, Post, JS, Py string
-	Answer                                   template.HTML
-	Fields                                   []apiField
-	CC0, GeoNames                            string
+	Origin, Own, One, List, Post, JS, Py string
+	Answer                               template.HTML
+	Fields                               []apiField
+	NFields                              int
+	CC0, GeoNames                        string
 	// Country, City and Probes are the accuracy of the loaded build (empty when
 	// the stamp lacks one of them).
 	Country, City, Probes string
@@ -150,7 +156,7 @@ func (s *server) apiPage() (*cachedPage, bool, error) {
 		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: apiDocCSS,
 		Title: apiTitle, Desc: apiDesc, Canon: s.canon(apiPath), LD: template.JS(b),
 		Pnl: true, PnlJS: template.JS(panelJS),
-	}, Origin: o, Answer: ans, Country: country, City: city, Probes: probes, CC0: cc0URL, GeoNames: geonamesURL,
+	}, Origin: o, Own: "curl " + o + "/json", Answer: ans, Country: country, City: city, Probes: probes, CC0: cc0URL, GeoNames: geonamesURL,
 		One:  "curl " + o + "/json/" + ex,
 		List: "curl " + o + "/json/1.1.1.1," + ex,
 		Post: "curl --data-binary @ips.txt " + o + "/json",
@@ -159,6 +165,7 @@ func (s *server) apiPage() (*cachedPage, bool, error) {
 	for _, f := range ipJSONFields {
 		v.Fields = append(v.Fields, apiField{f, apiFieldText[f]})
 	}
+	v.NFields = len(v.Fields)
 	body, err := render(s.tmpl, "api.html", v)
 	if err != nil {
 		return nil, false, err

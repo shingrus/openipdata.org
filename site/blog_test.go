@@ -145,7 +145,7 @@ func TestBlogPages(t *testing.T) {
 			t.Errorf("%s: h1 or noindex", p.Slug)
 		}
 		m := regexp.MustCompile(`<title>([^<]*)</title>`).FindStringSubmatch(pb)
-		if m == nil || utf8.RuneCountInString(m[1]) > 62 || !strings.Contains(m[1], "openipdata.org") {
+		if m == nil || utf8.RuneCountInString(m[1]) > titleLimit || m[1] != postTitle(p.Title) {
 			t.Errorf("%s: title %q", p.Slug, m)
 		}
 		ld := regexp.MustCompile(`(?s)<script type="application/ld\+json">(.*?)</script>`).FindStringSubmatch(pb)

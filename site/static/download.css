@@ -1,5 +1,4 @@
 /* The download page: with style.css it is the whole style of the page. */
-.head h1{font:inherit;color:var(--text);min-width:0}
 .lede{padding:14px 20px;color:var(--muted)}
 .dl{width:100%;border-collapse:collapse}
 .dl th{padding:10px 20px;text-align:left;font-size:11px;font-weight:500;line-height:1.3;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}

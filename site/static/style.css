@@ -76,7 +76,7 @@ a:hover{color:var(--accent)}
   padding:11px 20px;border-bottom:1px solid var(--line);
   font-size:11px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);
 }
-.head h2{font:inherit;color:var(--text);min-width:0}
+.head :is(h1,h2,.t){font:inherit;color:var(--text);min-width:0}
 .head .r{letter-spacing:0;text-transform:none;font-size:13px;white-space:nowrap}
 
 dt,.cells span{font-size:11px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}

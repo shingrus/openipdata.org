@@ -6,12 +6,16 @@ package main
 // is sent on to the endpoint.
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+
+	_ "embed"
 )
 
 const (
@@ -99,10 +103,120 @@ func (s *server) serveMCPHost(w http.ResponseWriter, r *http.Request) bool {
 
 type mcpTool struct{ Name, Returns, Example string }
 
+// mcpClient is one tab of the Connect panel: the steps to add the server in one app.
+type mcpClient struct {
+	ID, Name string
+	Steps    []mcpStep
+}
+
+// mcpStep is one numbered step: a line of text, then a link button or a block to copy.
+type mcpStep struct {
+	Text string
+	Link *mcpLink
+	Code string
+}
+
+// mcpLink is a one-click install link (an app's own URL scheme).
+type mcpLink struct {
+	Name string
+	Href template.URL
+}
+
 type mcpView struct {
 	pageBase
-	Endpoint, ClaudeCode, JSON string
-	Tools                      []mcpTool
+	Endpoint string
+	Clients  []mcpClient
+	Tools    []mcpTool
+}
+
+//go:embed static/mcp.css
+var mcpSrc string
+
+//go:embed static/tabs.css
+var tabsSrc string
+
+// tabsCSS is the boxed code blocks and the radio tabs (/mcp and /api).
+var tabsCSS = cssText(tabsSrc)
+
+// mcpCSS is the style of the page: the download page's, the tabs, plus the
+// install links and the numbered steps.
+var mcpCSS = template.CSS(styleCSS + dlCSS + tabsCSS + cssText(mcpSrc))
+
+// jsonOf is the compact JSON of v (the types below keep the key order).
+func jsonOf(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "" // cannot happen: strings and structs of strings
+	}
+	return string(b)
+}
+
+// jsonIndent is v as the 2-space JSON the config files show.
+func jsonIndent(v any) string {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+type (
+	mcpURLConf struct {
+		URL string `json:"url"`
+	}
+	mcpHTTPConf struct{ Name, Type, URL string }
+	mcpServers  struct {
+		MCPServers map[string]any `json:"mcpServers"`
+	}
+	mcpGemini struct {
+		HTTPURL string `json:"httpUrl"`
+	}
+)
+
+// MarshalJSON gives the VS Code form {"name","type","url"} in this order.
+func (c mcpHTTPConf) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}{c.Name, c.Type, c.URL})
+}
+
+// mcpSetup builds the tabs of the Connect panel from the endpoint. The install
+// links use schemes that html/template would turn into #ZgotmplZ, so they are
+// template.URL; they are made only from the endpoint, which MCP_URL checked at
+// start (an https URL without quotes, spaces or angle brackets), and from fixed
+// text, never from a request.
+func mcpSetup(endpoint string) []mcpClient {
+	cursor := base64.StdEncoding.EncodeToString([]byte(jsonOf(mcpURLConf{endpoint})))
+	vscode := jsonOf(mcpHTTPConf{"openipdata", "http", endpoint})
+	generic := jsonIndent(mcpServers{map[string]any{"openipdata": mcpURLConf{endpoint}}})
+	link := func(name, href string) *mcpLink { return &mcpLink{name, template.URL(href)} }
+	return []mcpClient{
+		{"claude", "Claude", []mcpStep{
+			{Text: "In the Claude app or on claude.ai, open Customize → Connectors → Add custom connector."},
+			{Text: "Paste the URL, choose no sign-in, and click Add.", Code: endpoint}}},
+		{"claude-code", "Claude Code", []mcpStep{
+			{Text: "Run in a terminal:", Code: "claude mcp add --transport http openipdata " + endpoint}}},
+		{"chatgpt", "ChatGPT", []mcpStep{
+			{Text: "Open Plugins → + → Add custom MCP server."},
+			{Text: "Paste the URL as the connection, then create and install it.", Code: endpoint}}},
+		{"cursor", "Cursor", []mcpStep{
+			{Text: "Install with one click:", Link: link("Add to Cursor", "cursor://anysphere.cursor-deeplink/mcp/install?name=openipdata&config="+url.QueryEscape(cursor))},
+			{Text: "Or add it to ~/.cursor/mcp.json:", Code: generic}}},
+		{"vscode", "VS Code", []mcpStep{
+			{Text: "Install with one click:", Link: link("Add to VS Code", "vscode:mcp/install?"+url.QueryEscape(vscode))},
+			{Text: "Or run in a terminal:", Code: "code --add-mcp '" + vscode + "'"}}},
+		{"codex", "Codex", []mcpStep{
+			{Text: "Run in a terminal:", Code: "codex mcp add openipdata --url " + endpoint}}},
+		{"gemini", "Gemini CLI", []mcpStep{
+			{Text: "Add it to ~/.gemini/settings.json:", Code: jsonIndent(mcpServers{map[string]any{"openipdata": mcpGemini{endpoint}}})}}},
+		{"lmstudio", "LM Studio", []mcpStep{
+			{Text: "Install with one click:", Link: link("Add to LM Studio", "lmstudio://add_mcp?name=openipdata&config="+url.QueryEscape(cursor))},
+			{Text: "Or add it to mcp.json (Program → Install → Edit mcp.json):", Code: generic}}},
+		{"other", "Other apps", []mcpStep{
+			{Text: "Windsurf and most other apps: add it to their mcp.json:", Code: generic}}},
+	}
 }
 
 // mcpCache holds the one rendered page (it holds no data, only the settings).
@@ -129,13 +243,17 @@ func (s *server) mcpPage() (*cachedPage, error) {
 	if c.pg != nil && c.org == s.origin && c.url == s.mcpURL {
 		return c.pg, nil
 	}
+	ld, err := json.Marshal(ldWebAPI{Context: "https://schema.org", Type: "WebAPI", Name: "openipdata.org MCP server",
+		Description: mcpDesc, URL: s.canon(mcpPath), Documentation: s.canon(mcpPath),
+		Provider: ldOrg{"Organization", "openipdata.org", s.canon("/")}, IsAccessibleForFree: true, Offers: ldOffer{"Offer", "0", "USD"}})
+	if err != nil {
+		return nil, err
+	}
 	v := &mcpView{pageBase: pageBase{
-		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: downloadCSS,
-		Title: mcpTitle, Desc: mcpDesc, Canon: s.canon(mcpPath),
+		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: mcpCSS,
+		Title: mcpTitle, Desc: mcpDesc, Canon: s.canon(mcpPath), LD: template.JS(ld),
 		Pnl: true, PnlJS: template.JS(panelJS),
-	}, Endpoint: s.mcpURL, ClaudeCode: "claude mcp add --transport http openipdata " + s.mcpURL,
-		JSON:  "{\n  \"mcpServers\": {\n    \"openipdata\": {\n      \"url\": \"" + s.mcpURL + "\"\n    }\n  }\n}",
-		Tools: mcpToolRows}
+	}, Endpoint: s.mcpURL, Clients: mcpSetup(s.mcpURL), Tools: mcpToolRows}
 	body, err := render(s.tmpl, "mcp.html", v)
 	if err != nil {
 		return nil, err

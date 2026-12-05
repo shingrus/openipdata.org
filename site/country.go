@@ -186,6 +186,12 @@ func (s *server) countryPage(d *asnData, cc string) *cachedPage {
 	}
 	title, desc := countryMeta(name, int64(len(ids)))
 	v := &asnView{pageBase: s.asnBase(title, false), Tables: []table{t}}
+	var top []string
+	for _, id := range ids[:min(len(ids), maxLDItems)] {
+		n := &d.nets[id]
+		top = append(top, strings.TrimSpace(asnText(n.asn)+" "+nameOf(n)), asnHref(n.asn))
+	}
+	v.LD = s.itemList(top...)
 	v.Desc, v.Canon = desc, s.canon(countryHrefOf(d.cslug[cc]))
 	body, err := s.renderASN(v)
 	if err != nil {
@@ -202,10 +208,7 @@ func (s *server) countryPage(d *asnData, cc string) *cachedPage {
 // countryMeta is the title and description of a country page. A long name keeps
 // the title shorter ("<Country> ASN list") rather than cut in the name.
 func countryMeta(name string, n int64) (title, desc string) {
-	title = name + " ASN list: networks by IPv4 addresses"
-	if len([]rune(title)) > titleLimit {
-		title = fitName("", name, " ASN list")
-	}
+	title = fitTitle("", name, " ASN list: networks by IPv4 addresses", " ASN list")
 	for _, limit := range []int{len([]rune(name)), 40, 25} { // never drop the facts, shrink the name
 		head := "All " + fmtInt(n) + " networks (autonomous systems) registered in " + cutWords(name, limit) + ", ranked by announced IPv4 addresses"
 		for _, tail := range []string{", with their organizations and IPv6 space.", "."} {

@@ -33,12 +33,16 @@ func TestDownloadPage(t *testing.T) {
 		"<title>" + downloadTitle + "</title>",
 		`<meta name="description" content="` + downloadDesc + `">`,
 		`<link rel="canonical" href="https://openipdata.org/download">`,
-		"<h1>Free IP geolocation database</h1>", "City level. CC0. No sign-up.",
+		"<h1>IP geolocation database download</h1>", "City level. CC0. No sign-up.",
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2geo.mmdb">openipdata-org-ip2geo.mmdb</a>`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2asn.mmdb">openipdata-org-ip2asn.mmdb</a>`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/asn-openipdata.sqlite3">asn-openipdata.sqlite3</a>`,
-		"<h2>Prompt for a coding agent</h2>", "<h2>Python</h2>", "<h2>Go</h2>",
-		`<a href="/">Accuracy</a>`, `<a href="https://www.geonames.org/">GeoNames (CC BY 4.0)</a>`, `<a href="https://creativecommons.org/publicdomain/zero/1.0/">Licence: CC0 1.0</a>`,
+		"<h2>Use it</h2>", "<h2>Fields and licence</h2>",
+		`<label for="ex-0">Prompt for a coding agent</label><label for="ex-1">Python</label><label for="ex-2">Go</label>`,
+		`<input type="radio" name="ex" id="ex-0" checked><input type="radio" name="ex" id="ex-1"><input type="radio" name="ex" id="ex-2">`,
+		`<tr><td class="mono">ip2geo</td><td>` + geoFields + `</td></tr>`, `<tr><td class="mono">ip2asn</td><td>` + asnFields + `</td></tr>`,
+		"Rebuilt twice a day. Sources: " + sourcesList + ".",
+		alsoLine("download"), `<a href="https://www.geonames.org/">GeoNames (CC BY 4.0)</a>`, `<a href="https://creativecommons.org/publicdomain/zero/1.0/">Licence: CC0 1.0</a>`,
 		"country.iso_code, country.names.en, city.names.en, location.latitude, location.longitude, city_source", "GeoLite2-City layout", `value=""`,
 		`<footer class="foot"><a href="/download">Download</a><a href="/api">API</a><a href="/bulk-ip-lookup">Bulk lookup</a><a href="/mcp">MCP</a><a href="/geolite2-alternative">vs GeoLite2</a><a href="/blog">Blog</a><a href="/top-asn-by-ip-address">`,
 	} {
@@ -52,6 +56,9 @@ func TestDownloadPage(t *testing.T) {
 	// Three copy buttons, hidden until panel.js runs; the script is on the page.
 	if n := strings.Count(body, `<button class="cp" type="button" hidden`); n != 3 {
 		t.Errorf("%d copy buttons", n)
+	}
+	if n := strings.Count(body, `<div class="tabs">`); n != 1 || strings.Count(body, `<div class="tp">`) != 3 {
+		t.Errorf("%d tab groups, %d panes", n, strings.Count(body, `<div class="tp">`))
 	}
 	if !strings.Contains(body, panelJS[:40]) {
 		t.Error("no panel.js")
@@ -109,9 +116,9 @@ func TestDownloadJSONLD(t *testing.T) {
 	if strings.Count(body, "<script type=\"application/ld+json\">") != 1 || strings.Contains(m[1], "<") {
 		t.Error("data block")
 	}
-	// Other pages have none.
-	if strings.Contains(get(s, "GET", "/").Body.String(), "ld+json") {
-		t.Error("JSON-LD on the home page")
+	// A page without data blocks has none.
+	if strings.Contains(get(s, "GET", "/status").Body.String(), "ld+json") {
+		t.Error("JSON-LD on the status page")
 	}
 }
 

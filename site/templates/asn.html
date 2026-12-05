@@ -4,7 +4,7 @@
 <p class="msg">{{.}}</p>
 </section>
 {{end}}{{with .Place}}<section class="panel">
-<div class="head">{{if .Ent}}<h2>{{.Title}}</h2>{{else}}<h1>{{.Title}}</h1>{{end}}{{if .JSON}}<a class="r" href="{{.JSON}}">JSON</a>{{end}}{{if .Txt}}<a class="r" href="{{.Txt}}">prefixes.txt</a>{{end}}</div>
+<div class="head">{{if .Ent}}<span class="t">{{.Title}}</span>{{else}}<h1>{{.Title}}</h1>{{end}}{{if .JSON}}<a class="r" href="{{.JSON}}">JSON</a>{{end}}{{if .Txt}}<a class="r" href="{{.Txt}}">prefixes.txt</a>{{end}}</div>
 <div class="w band"><div class="place s{{if .None}} none{{end}}{{if .Mono}} m{{end}}">{{if .Ent}}<h1>{{.Big}}</h1>{{else}}<h2>{{.Big}}</h2>{{end}}{{if .Sub}}<p{{if .SubNone}} class="none"{{end}}>{{.SubPre}}{{if .SubHref}}<a href="{{.SubHref}}">{{.Sub}}</a>{{else}}{{.Sub}}{{end}}</p>{{end}}</div></div>
 <div class="cells">
 {{range .Rows}}<div><span>{{.K}}</span><b{{if .Title}} title="{{.Title}}"{{end}}>{{template "val" .}}{{range .Extra}}<br>{{template "val" .}}{{end}}</b></div>
@@ -20,8 +20,8 @@
 </table>
 {{if .Note}}<p class="note">{{.Note}}{{if .NoteHref}} · <a href="{{.NoteHref}}">{{.NoteLink}}</a>{{end}}</p>
 {{end}}</section>
-{{end}}{{range .Facts}}<section class="panel fact">
-<div class="head"><h2>{{.Title}}</h2></div>
+{{end}}{{range $i, $f := .Facts}}<section class="panel fact">
+<div class="head">{{if eq $i 0}}<h1>{{.Title}}</h1>{{else}}<h2>{{.Title}}</h2>{{end}}</div>
 {{if .Chart}}{{.Chart}}{{else}}<dl>
 {{range .Rows}}<div><dt>{{.K}}</dt><dd{{if .None}} class="none"{{end}}>{{.V}}</dd></div>
 {{end}}</dl>{{end}}

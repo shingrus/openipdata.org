@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -396,13 +398,31 @@ func TestMcpPageOnTheMainHost(t *testing.T) {
 		`<link rel="canonical" href="https://openipdata.org/mcp">`, `<title>` + mcpTitle + `</title>`, `<meta name="description"`,
 		`<pre>https://mcp.openipdata.org/mcp</pre>`,
 		`claude mcp add --transport http openipdata https://mcp.openipdata.org/mcp`,
-		`&#34;mcpServers&#34;: {`, `Add custom connector`,
+		`&#34;mcpServers&#34;: {`, `Add custom connector`, `Add custom MCP server`,
+		`codex mcp add openipdata --url https://mcp.openipdata.org/mcp`,
+		`code --add-mcp &#39;{&#34;name&#34;:&#34;openipdata&#34;,&#34;type&#34;:&#34;http&#34;,&#34;url&#34;:&#34;https://mcp.openipdata.org/mcp&#34;}&#39;`,
+		`&#34;httpUrl&#34;: &#34;https://mcp.openipdata.org/mcp&#34;`,
+		`href="/openapi.json"`,
 		`<td class="f">lookup_ip</td>`, `<td class="f">lookup_text</td>`, `<td class="f">summarize_ips</td>`, `<td class="f">lookup_asn</td>`, `<td class="f">list_prefixes</td>`, `<td class="f">search_networks</td>`, `<td class="f">lookup_prefix</td>`,
-		`href="/download"`, `href="/llms.txt"`, `<a href="/mcp">MCP</a>`,
+		`href="/download"`, alsoLine("mcp"), `<a href="/mcp">MCP</a>`, "<h1>IP geolocation MCP server</h1>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	// The install links: exact hrefs, computed here from the literal JSON.
+	cfg := base64.StdEncoding.EncodeToString([]byte(`{"url":"https://mcp.openipdata.org/mcp"}`))
+	for _, want := range []string{
+		`<a class="ib" href="cursor://anysphere.cursor-deeplink/mcp/install?name=openipdata&amp;config=` + url.QueryEscape(cfg) + `">Add to Cursor</a>`,
+		`<a class="ib" href="vscode:mcp/install?` + url.QueryEscape(`{"name":"openipdata","type":"http","url":"https://mcp.openipdata.org/mcp"}`) + `">Add to VS Code</a>`,
+		`<a class="ib" href="lmstudio://add_mcp?name=openipdata&amp;config=` + url.QueryEscape(cfg) + `">Add to LM Studio</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "ZgotmplZ") {
+		t.Error("an install link was blocked")
 	}
 	if strings.Contains(body, `name="robots"`) || len(mcpTitle) > 62 || len(mcpDesc) >= 155 {
 		t.Errorf("indexable and short: %d %d", len(mcpTitle), len(mcpDesc))

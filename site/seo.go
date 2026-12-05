@@ -7,8 +7,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/xml"
+	"html/template"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,8 +21,9 @@ import (
 
 const (
 	seoCache   = "public, max-age=3600"
-	titleLimit = 60 // titles are cut by runes at a word boundary to about this
-	nameInDesc = 60 // longest organization name inside a description
+	titleLimit = 60                  // titles are cut by runes at a word boundary to about this
+	nameInDesc = 60                  // longest organization name inside a description
+	siteTail   = " | openipdata.org" // the end of a page title, where it fits
 )
 
 // sitemapChunk is the most URLs in one sitemap file (the protocol allows 50,000).
@@ -47,18 +51,90 @@ func cutWords(s string, max int) string {
 	return strings.TrimRight(string(r[:max]), " ,.;:-/(")
 }
 
+// titleStop are the words a cut title must not end on ("A free risk score" cut
+// after "A" reads as broken).
+var titleStop = map[string]bool{"a": true, "an": true, "the": true, "of": true, "in": true, "on": true, "at": true, "to": true,
+	"for": true, "and": true, "or": true, "vs": true, "by": true, "with": true, "from": true, "is": true, "are": true, "as": true, "not": true}
+
+// cutTitle shortens s to at most max runes for a title. It cuts at the last
+// clause boundary (":", "?", "," or " - ") that keeps at least 12 runes, else at a
+// word boundary; it never ends on a joining word such as "a" or "of".
+func cutTitle(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if max < 1 || len(r) <= max {
+		return s
+	}
+	for i := min(max, len(r)-1); i >= 12; i-- {
+		switch {
+		case r[i] == ':', r[i] == ',' && !(i+1 < len(r) && r[i+1] >= '0' && r[i+1] <= '9'):
+			return trimTitle(string(r[:i]))
+		case r[i] == '?' && i+1 <= max:
+			return string(r[:i+1])
+		case r[i] == ' ' && i+2 < len(r) && (r[i+1] == '-' || r[i+1] == '–' || r[i+1] == '—') && r[i+2] == ' ':
+			return trimTitle(string(r[:i]))
+		}
+	}
+	return trimTitle(cutWords(s, max))
+}
+
+// trimTitle drops trailing separators and joining words.
+func trimTitle(s string) string {
+	for {
+		s = strings.TrimRight(s, " ,.;:-/(")
+		i := strings.LastIndexByte(s, ' ')
+		if i < 0 || !titleStop[strings.ToLower(s[i+1:])] {
+			return s
+		}
+		s = s[:i]
+	}
+}
+
 // fitName cuts name so that head + name + tail stays within titleLimit runes.
 func fitName(head, name, tail string) string {
 	room := titleLimit - len([]rune(head)) - len([]rune(tail))
 	if room < 8 {
 		name = ""
 	} else {
-		name = cutWords(name, room)
+		name = cutTitle(name, room)
 	}
 	if name == "" {
 		return strings.TrimSpace(head) + tail
 	}
 	return head + name + tail
+}
+
+// fitTitle returns head + name + tail for the first of the tails (longest
+// first) that fits titleLimit; the name is cut only when even the last tail
+// does not fit with the whole name.
+func fitTitle(head, name string, tails ...string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	for _, tail := range tails {
+		if len([]rune(head+name+tail)) <= titleLimit {
+			return head + name + tail
+		}
+	}
+	return fitName(head, name, tails[len(tails)-1])
+}
+
+// postTitle is the page title of a blog post: the headline with the site name
+// when that fits, else the headline alone, else the headline cut at a clause
+// (with the site name again when the cut is short enough). Never cut inside a
+// phrase.
+func postTitle(headline string) string {
+	h := strings.Join(strings.Fields(headline), " ")
+	n, t := len([]rune(h)), len([]rune(siteTail))
+	switch {
+	case n+t <= titleLimit:
+		return h + siteTail
+	case n <= titleLimit:
+		return h
+	}
+	c := cutTitle(h, titleLimit)
+	if len([]rune(c))+t <= titleLimit {
+		return c + siteTail
+	}
+	return c
 }
 
 func plural(n int64, one, many string) string {
@@ -74,7 +150,7 @@ func networkMeta(n uint32, name, country string, v4, v6 int64, counts bool) (tit
 	if name == "" {
 		title = as + ": IP ranges and prefixes"
 	} else {
-		title = fitName(as+" ", name, ": IP ranges and prefixes")
+		title = fitTitle(as+" ", name, ": IP ranges and prefixes", ": IP ranges", "")
 	}
 	for _, limit := range []int{nameInDesc, 40, 25} { // a long name and country shrink the name, never the facts
 		desc = as
@@ -95,15 +171,23 @@ func networkMeta(n uint32, name, country string, v4, v6 int64, counts bool) (tit
 	return title, desc
 }
 
-// orgMeta is the title and description of an organization page.
+// orgMeta is the title and description of an organization page. The tail of
+// the title shortens before the name is cut.
 func orgMeta(name string, networks, v4 int64) (title, desc string) {
-	title = fitName("", name, " IP ranges and networks")
-	desc = cutWords(name, nameInDesc) + " operates " + plural(networks, "network", "networks")
-	if v4 > 0 {
-		desc += " with " + plural(v4, "IPv4 address", "IPv4 addresses")
+	title = fitTitle("", name, ": AS numbers and IP ranges"+siteTail, ": AS numbers and IP ranges", ": IP ranges", "")
+	for _, limit := range []int{nameInDesc, 40, 25} { // a long name shrinks, never the facts
+		desc = cutWords(name, limit) + " operates " + plural(networks, "network (ASN)", "networks (ASNs)")
+		if v4 > 0 {
+			desc += " with " + plural(v4, "IPv4 address", "IPv4 addresses")
+		}
+		if desc += "."; len([]rune(desc))+len(orgDescTail) <= 160 {
+			break
+		}
 	}
-	return title, desc + "."
+	return title, desc + orgDescTail
 }
+
+const orgDescTail = " List of AS numbers, IP ranges and prefixes by country."
 
 // prefixMeta is the title of a prefix page and, for one announced exactly,
 // its description (as is the AS number 0 = none).
@@ -135,6 +219,37 @@ type seoStatic struct {
 	robots  []byte
 	llms    []byte
 	openapi []byte
+	homeLD  template.JS // the WebSite and Organization block of the home page (no visitor data)
+}
+
+// repoURL is the GitHub repository linked in the header (templates/layout.html).
+const repoURL = "https://github.com/shingrus/openipdata.org"
+
+type ldWebSite struct {
+	Context string `json:"@context"`
+	Type    string `json:"@type"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+}
+
+type ldOrgSame struct {
+	Context string   `json:"@context"`
+	Type    string   `json:"@type"`
+	Name    string   `json:"name"`
+	URL     string   `json:"url"`
+	SameAs  []string `json:"sameAs"`
+}
+
+// homeBlock is the JSON-LD of the home page: the site and its organization.
+func homeBlock(origin string) template.JS {
+	b, err := json.Marshal([]any{
+		ldWebSite{"https://schema.org", "WebSite", "openipdata.org", origin + "/"},
+		ldOrgSame{"https://schema.org", "Organization", "openipdata.org", origin + "/", []string{repoURL}},
+	})
+	if err != nil {
+		return ""
+	}
+	return template.JS(b)
 }
 
 const xmlHead = `<?xml version="1.0" encoding="UTF-8"?>` + "\n"
@@ -165,6 +280,7 @@ func (s *server) static() *seoStatic {
 	p.robots = []byte("User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip\nDisallow: /json\nSitemap: " + s.canon("/sitemap.xml") + "\nSitemap: " + s.canon("/sitemap-index.xml") + "\n")
 	p.llms = []byte(s.llmsText())
 	p.openapi = openAPIText(s.origin)
+	p.homeLD = homeBlock(s.origin)
 	s.seo.Store(p)
 	return p
 }
@@ -291,6 +407,7 @@ func (s *server) sitemapIndex(d *asnData) *cachedPage {
 	m.idxOnce.Do(func() {
 		eo := xmlEscape(s.origin)
 		b := []byte(indexOpen)
+		b = appendLoc(b, "sitemap", eo, "/sitemap.xml") // the core pages first
 		for k := 1; k <= len(m.netF); k++ {
 			b = appendLoc(b, "sitemap", eo, "/sitemap-networks-"+strconv.Itoa(k)+".xml")
 		}
@@ -333,9 +450,27 @@ func appendURL(b []byte, eo, path, mod string) []byte {
 	return append(b, "</url>\n"...)
 }
 
+// buildTime is the commit time of the binary (Go's build information); zero
+// for a build without it (go test, a build outside git). The bulk, API and MCP
+// pages are static text with no data of their own, so their date is the build.
+var buildTime = vcsTime()
+
+func vcsTime() time.Time {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			if kv.Key == "vcs.time" {
+				t, _ := time.Parse(time.RFC3339, kv.Value)
+				return t
+			}
+		}
+	}
+	return time.Time{}
+}
+
 // mainSitemap returns /sitemap.xml: the main pages with the build time of the
-// data each one shows (no date when that file is not loaded; none for the
-// static bulk page). It is rendered again only when a date or the origin
+// data each one shows (no date when that file is not loaded). The bulk,
+// API and MCP pages are static text: their date is the build time of the binary
+// (none for a build without it). It is rendered again only when a date or the origin
 // changes, so a data reload is followed.
 func (s *server) mainSitemap() *cachedPage {
 	var home, dl, rank time.Time
@@ -353,8 +488,8 @@ func (s *server) mainSitemap() *cachedPage {
 			rank = asn.Built
 		}
 	}
-	mods := [3]string{lastmod(home), lastmod(dl), lastmod(rank)}
-	key := s.origin + "|" + mods[0] + "|" + mods[1] + "|" + mods[2]
+	mods := [4]string{lastmod(home), lastmod(dl), lastmod(rank), lastmod(buildTime)}
+	key := s.origin + "|" + mods[0] + "|" + mods[1] + "|" + mods[2] + "|" + mods[3]
 	c := &s.smMain
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -366,9 +501,9 @@ func (s *server) mainSitemap() *cachedPage {
 	b = appendURL(b, eo, "/", mods[0])
 	b = appendURL(b, eo, comparePath, mods[0])
 	b = appendURL(b, eo, downloadPath, mods[1])
-	b = appendURL(b, eo, bulkPath, "")
-	b = appendURL(b, eo, apiPath, "")
-	b = appendURL(b, eo, mcpPath, "")
+	b = appendURL(b, eo, bulkPath, mods[3])
+	b = appendURL(b, eo, apiPath, mods[3])
+	b = appendURL(b, eo, mcpPath, mods[3])
 	if len(blogPosts) > 0 { // static per binary, so the cache key needs nothing for it
 		b = appendURL(b, eo, blogPath, lastmod(blogNewest()))
 		for i := range blogPosts {

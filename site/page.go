@@ -221,6 +221,7 @@ type pageBase struct {
 	Canon           string      // absolute canonical URL of an indexable page; empty = no tag
 	Input           string      // lookup bar value
 	NoIndex         bool        // lookup, search and error pages: robots noindex
+	Article         bool        // a blog post: og:type article (any other indexable page is a website)
 	Home            bool        // the visitor's own page: the heading in the header and the Database panel
 }
 

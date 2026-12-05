@@ -1,0 +1,10 @@
+/* The MCP setup page (with download.css and tabs.css): the numbered steps of a tab and the install links. */
+ol.tp{padding:18px 20px 20px 42px}
+.tp li{padding-left:4px}
+.tp li+li{margin-top:18px}
+.tp li::marker{color:var(--muted);font-weight:600}
+.tp p{color:var(--text)}
+.dl td.f{overflow-wrap:normal}
+.ib{display:inline-block;margin-top:10px;padding:10px 16px;border-radius:7px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:14px;line-height:1}
+.ib:hover{color:var(--accent-ink);filter:brightness(1.08)}
+@media (max-width:700px){ol.tp{padding:16px 14px 18px 30px}}

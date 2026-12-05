@@ -41,13 +41,13 @@ func TestSEOHead(t *testing.T) {
 		{s, "/", homeTitle, homeDesc, "https://openipdata.org/", false, false},
 		{s, "/as64500", "AS64500 Example Net: IP ranges and prefixes",
 			"AS64500 Example Net is a network in Portugal announcing 2 IPv4 prefixes and 1 IPv6 prefix.", "https://openipdata.org/as64500", false, false},
-		{s, "/asn-example-net", "Example Net IP ranges and networks",
-			"Example Net operates 2 networks with 768 IPv4 addresses.", "https://openipdata.org/asn-example-net", false, false},
-		{s, "/top-asn-by-ip-address", "Top networks by IPv4 addresses · openipdata.org",
-			"The largest networks (autonomous systems) ranked by announced IPv4 addresses.", "https://openipdata.org/top-asn-by-ip-address", false, false},
-		{s, "/top-asn-by-ipv6", "Top networks by IPv6 space · openipdata.org", "", "https://openipdata.org/top-asn-by-ipv6", false, false},
-		{s, "/top-organizations-by-ip-address", "Top organizations by IPv4 addresses · openipdata.org", "", "https://openipdata.org/top-organizations-by-ip-address", false, false},
-		{s, "/list-of-countries-by-ipv4-allocation", "Countries by IPv4 addresses · openipdata.org", "", "https://openipdata.org/list-of-countries-by-ipv4-allocation", false, false},
+		{s, "/asn-example-net", "Example Net: AS numbers and IP ranges | openipdata.org",
+			"Example Net operates 2 networks (ASNs) with 768 IPv4 addresses. List of AS numbers, IP ranges and prefixes by country.", "https://openipdata.org/asn-example-net", false, false},
+		{s, "/top-asn-by-ip-address", "Top ASN by IPv4 addresses: largest networks | openipdata.org",
+			"The largest networks (ASNs) ranked by announced IPv4 addresses. Updated twice a day from BGP data, with the organization of each network.", "https://openipdata.org/top-asn-by-ip-address", false, false},
+		{s, "/top-asn-by-ipv6", "Top ASN by IPv6 space (/64 networks) | openipdata.org", "The largest ASNs ranked by announced IPv6 space, counted in /64 networks. Updated twice a day, with the organization of each network.", "https://openipdata.org/top-asn-by-ipv6", false, false},
+		{s, "/top-organizations-by-ip-address", "Top organizations by IPv4 addresses | openipdata.org", "The largest organizations ranked by IPv4 addresses announced across all their networks (ASNs). Updated twice a day.", "https://openipdata.org/top-organizations-by-ip-address", false, false},
+		{s, "/list-of-countries-by-ipv4-allocation", "Countries by IPv4 allocation | openipdata.org", "Countries ranked by the IPv4 addresses announced by their networks, with the number of networks (ASNs) per country. Updated twice a day.", "https://openipdata.org/list-of-countries-by-ipv4-allocation", false, false},
 		{ps, "/prefix/203.0.113.0/24", "203.0.113.0/24 Example Net AS64500",
 			"203.0.113.0/24 is announced by AS64500 Example Net and located in Lisbon, Portugal.", "https://openipdata.org/prefix/203.0.113.0/24", false, false},
 	} {
@@ -135,14 +135,14 @@ func TestCutWords(t *testing.T) {
 	}
 	long := strings.Repeat("Very Long Organization Name ", 5)
 	title, desc := orgMeta(long, 3, 10)
-	if n := len([]rune(title)); n > titleLimit || !strings.HasSuffix(title, " IP ranges and networks") {
+	if n := len([]rune(title)); n > titleLimit || !strings.HasPrefix(title, "Very Long Organization") { // the tail goes first, then the name is cut
 		t.Errorf("org title %q (%d)", title, n)
 	}
 	if len([]rune(desc)) > 155 {
 		t.Errorf("org description too long: %q", desc)
 	}
 	title, desc = networkMeta(4294967295, long, "United States of America", 1234567, 7654321, true)
-	if n := len([]rune(title)); n > titleLimit || !strings.HasSuffix(title, ": IP ranges and prefixes") {
+	if n := len([]rune(title)); n > titleLimit || !strings.HasPrefix(title, "AS4294967295 Very Long") {
 		t.Errorf("network title %q (%d)", title, n)
 	}
 	if len([]rune(desc)) > 155 {
@@ -228,7 +228,7 @@ func TestSitemaps(t *testing.T) {
 	w := get(s, "GET", "/sitemap-index.xml")
 	var idx sitemapIndex
 	parseXML(t, w.Body.String(), &idx)
-	want := []string{"https://openipdata.org/sitemap-networks-1.xml", "https://openipdata.org/sitemap-organizations-1.xml", "https://openipdata.org/sitemap-countries.xml"}
+	want := []string{"https://openipdata.org/sitemap.xml", "https://openipdata.org/sitemap-networks-1.xml", "https://openipdata.org/sitemap-organizations-1.xml", "https://openipdata.org/sitemap-countries.xml"}
 	if fmt.Sprint(idx.Sitemaps) != fmt.Sprint(want) || !strings.Contains(w.Body.String(), `xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"`) || w.Code != 200 {
 		t.Errorf("index %v", idx.Sitemaps)
 	}
@@ -302,7 +302,7 @@ func TestSitemapChunks(t *testing.T) {
 	var idx sitemapIndex
 	parseXML(t, get(s, "GET", "/sitemap-index.xml").Body.String(), &idx)
 	// 645 networks = 7 files; 5 organizations = 1 file.
-	if len(idx.Sitemaps) != 7+1+1 || idx.Sitemaps[6] != "https://openipdata.org/sitemap-networks-7.xml" || idx.Sitemaps[7] != "https://openipdata.org/sitemap-organizations-1.xml" {
+	if len(idx.Sitemaps) != 1+7+1+1 || idx.Sitemaps[0] != "https://openipdata.org/sitemap.xml" || idx.Sitemaps[7] != "https://openipdata.org/sitemap-networks-7.xml" || idx.Sitemaps[8] != "https://openipdata.org/sitemap-organizations-1.xml" {
 		t.Errorf("index %v", idx.Sitemaps)
 	}
 	seen := map[string]bool{}

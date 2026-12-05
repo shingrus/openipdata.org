@@ -4,8 +4,10 @@ package main
 
 import (
 	"encoding/json"
+	"html"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -30,11 +32,16 @@ func TestAPIPage(t *testing.T) {
 		"<title>" + apiTitle + "</title>",
 		`<meta name="description" content="` + apiDesc + `">`,
 		`<link rel="canonical" href="https://openipdata.org/api">`,
-		"<h1>IP geolocation API</h1>", "<h2>Endpoints</h2>", "<h2>Example answer</h2>", "<h2>Fields</h2>", "<h2>Limits</h2>", "<h2>Code</h2>", "<h2>Free IP APIs compared</h2>", "<h2>Questions</h2>", "<h3>JavaScript</h3>", `<td><code>GET /json</code></td>`,
+		"<h1>IP geolocation API</h1>", "<h2>Endpoints</h2>", "<h2>Fields</h2>", "<h2>Free IP APIs compared</h2>", "<h2>Questions</h2>",
+		`<label for="rq-curl">curl</label><label for="rq-js">JavaScript</label><label for="rq-py">Python</label>`,
+		`<p class="mono"><b>Example answer</b></p>`,
+		`<p class="mono"><b>GET /json</b></p>`, `<p class="mono"><b>GET /json/&lt;ip&gt;</b></p>`, `<p class="mono"><b>GET /json/&lt;ip&gt;,&lt;ip&gt;</b></p>`, `<p class="mono"><b>POST /json</b></p>`,
+		"curl https://openipdata.org/json</pre>",
+		`<details><summary>All ` + strconv.Itoa(len(ipJSONFields)) + ` fields</summary>`,
 		"curl https://openipdata.org/json/203.0.113.9</pre>", "curl https://openipdata.org/json/1.1.1.1,203.0.113.9</pre>",
 		"curl --data-binary @ips.txt https://openipdata.org/json</pre>",
-		`<i>"country_code"</i>:`, `<td><code>risk_level</code></td>`,
-		`For AI agents: <a href="/mcp">MCP server</a>. Offline: <a href="/download">download the databases</a>.`,
+		`<i>"country_code"</i>:`, `<td class="f">risk_level</td>`,
+		alsoLine("api"),
 		`<a href="/api">API</a>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -44,8 +51,53 @@ func TestAPIPage(t *testing.T) {
 	if strings.Count(body, "<h1") != 1 || strings.Contains(body, `content="noindex"`) {
 		t.Error("h1 count or noindex")
 	}
-	if n := strings.Count(body, `<button class="cp" type="button" hidden`); n != 6 {
+	// Three tabs and the answer, then one block for each of the four endpoints.
+	if n := strings.Count(body, `<button class="cp" type="button" hidden`); n != 8 {
 		t.Errorf("%d copy buttons", n)
+	}
+	// Tab groups: each its own radio name, ids that match its labels, the first tab checked.
+	for _, g := range []struct {
+		name string
+		ids  []string
+	}{{"rq", []string{"rq-curl", "rq-js", "rq-py"}}} {
+		if n := strings.Count(body, `<input type="radio" name="`+g.name+`" id="`); n != len(g.ids) {
+			t.Errorf("group %s: %d radios, want %d", g.name, n, len(g.ids))
+		}
+		for i, id := range g.ids {
+			in := `<input type="radio" name="` + g.name + `" id="` + id + `"`
+			if i == 0 {
+				in += " checked"
+			}
+			if !strings.Contains(body, in+`>`) || !strings.Contains(body, `<label for="`+id+`">`) {
+				t.Errorf("group %s: tab %s lacks its radio or label", g.name, id)
+			}
+		}
+	}
+	if n := strings.Count(body, `<div class="tabs">`); n != 1 || strings.Count(body, `<div class="tp">`) != 3 {
+		t.Errorf("%d tab groups, %d panes", n, strings.Count(body, `<div class="tp">`))
+	}
+	// The questions are collapsed sections, the first one open, each question text as before.
+	if n := strings.Count(body, "<details"); n != 6 || strings.Count(body, "<details open>") != 1 {
+		t.Errorf("%d details", n)
+	}
+	for _, q := range []string{"Is it free for commercial use?", "Is there a rate limit?", "Does it work over HTTPS, from a browser and for IPv6?", "How accurate is it?", "How fresh is the data?"} {
+		if !strings.Contains(body, "<summary>"+q+"</summary>") {
+			t.Errorf("no question %q", q)
+		}
+	}
+	if !strings.Contains(body, `<details open><summary>Is it free for commercial use?</summary>`) {
+		t.Error("the first question is not open")
+	}
+	// Each fact once: no Limits list, the error answers and the credit sit in the questions.
+	for _, gone := range []string{"<h2>Limits</h2>", "<h2>Code</h2>", "<h3>", "class=\"pb\""} {
+		if strings.Contains(body, gone) {
+			t.Errorf("page still has %q", gone)
+		}
+	}
+	for _, once := range []string{"429", "GeoNames (CC BY 4.0)", `{"input", "error"}`} {
+		if n := strings.Count(body, once); n != 1 {
+			t.Errorf("%q is on the page %d times", once, n)
+		}
 	}
 	if got, want := w.Header().Get("Content-Security-Policy"), s.pageCSP(false, false, true, false); got != want {
 		t.Errorf("CSP %q, want %q", got, want)
@@ -129,7 +181,7 @@ func TestAPIFieldDocs(t *testing.T) {
 	}
 	body := get(apiTestServer(t), "GET", "/api").Body.String()
 	for _, f := range ipJSONFields {
-		if !strings.Contains(body, `<td><code>`+f+`</code></td>`) {
+		if !strings.Contains(body, `<td class="f">`+f+`</td><td>`+html.EscapeString(apiFieldText[f])+`</td>`) {
 			t.Errorf("page lacks field %q", f)
 		}
 	}

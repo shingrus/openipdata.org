@@ -157,7 +157,7 @@ func TestPanelStates(t *testing.T) {
 		want, not    []string
 	}{
 		{"city", "/?203.0.113.9", 200,
-			[]string{"<h2>Lookup</h2>", "<h1>Lisbon</h1>", "<p>Portugal</p>", "<dt>Organization</dt><dd>Example Net</dd>", "<dt>Network</dt><dd>AS64500</dd>", `<dd class="c"><span class="w"><span class="v">203.0.113.9</span>`, "<dt>Prefix</dt><dd><a href=\"/prefix/203.0.113.0/24\">203.0.113.0/24</a></dd>", `value="203.0.113.9"`}, []string{"Your connection", "Location unknown", "<dt>Domain"}},
+			[]string{`<span class="t">Lookup</span>`, "<h1>Lisbon</h1>", "<p>Portugal</p>", "<dt>Organization</dt><dd>Example Net</dd>", "<dt>Network</dt><dd>AS64500</dd>", `<dd class="c"><span class="w"><span class="v">203.0.113.9</span>`, "<dt>Prefix</dt><dd><a href=\"/prefix/203.0.113.0/24\">203.0.113.0/24</a></dd>", `value="203.0.113.9"`}, []string{"Your connection", "Location unknown", "<dt>Domain"}},
 		{"city v6", "/?2001:db8::5", 200,
 			[]string{"<h1>Lisbon</h1>", "<dt>IPv6</dt><dd class=\"c\"><span class=\"w\"><span class=\"v\">2001:db8::5</span><button class=\"cp\"", "<dt>Organization</dt><dd>Example Net</dd>", "<dt>Network</dt><dd>AS64500</dd>", "<dt>Prefix</dt><dd><a href=\"/prefix/2001:db8::/32\">2001:db8::/32</a></dd>"}, nil},
 		{"IPv4", "/?203.0.113.9", 200, []string{"<dt>IPv4</dt><dd class=\"c\"><span class=\"w\"><span class=\"v\">203.0.113.9</span><button class=\"cp\"", `value="203.0.113.9"`}, []string{"::ffff"}},
@@ -168,7 +168,7 @@ func TestPanelStates(t *testing.T) {
 		{"not public", "/?10.1.2.3", 200,
 			[]string{"10.1.2.3", "Not a public address", `value="10.1.2.3"`}, []string{"<dt>", "Prefix"}},
 		{"not an IP", "/?1.2.3", 400,
-			[]string{"<h2>Lookup</h2>", "Not an IP address, AS number or name", `value="1.2.3"`}, []string{"<dt>", "Not a public"}},
+			[]string{"<h1>Lookup</h1>", "Not an IP address, AS number or name", `value="1.2.3"`}, []string{"<dt>", "Not a public"}},
 		{"escaped", "/?%3Cscript%3Ealert(1)%3C/script%3E:", 400,
 			[]string{"Not an IP address", "&lt;script&gt;"}, []string{"<script>alert"}},
 	} {

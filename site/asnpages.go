@@ -44,15 +44,15 @@ func pageCache(complete bool) string {
 }
 
 // The four ranking pages.
-var rankings = []struct{ path, title, desc string }{
-	{"/top-asn-by-ip-address", "Top networks by IPv4 addresses",
-		"The largest networks (autonomous systems) ranked by announced IPv4 addresses."},
-	{"/top-asn-by-ipv6", "Top networks by IPv6 space",
-		"The largest networks ranked by announced IPv6 space, counted in /64 networks."},
-	{"/top-organizations-by-ip-address", "Top organizations by IPv4 addresses",
-		"The largest organizations ranked by IPv4 addresses announced across all their networks."},
-	{"/list-of-countries-by-ipv4-allocation", "Countries by IPv4 addresses",
-		"Countries ranked by the IPv4 addresses announced by their networks."},
+var rankings = []struct{ path, h1, title, desc string }{
+	{"/top-asn-by-ip-address", "Top ASN by IPv4 addresses", "Top ASN by IPv4 addresses: largest networks" + siteTail,
+		"The largest networks (ASNs) ranked by announced IPv4 addresses. Updated twice a day from BGP data, with the organization of each network."},
+	{"/top-asn-by-ipv6", "Top ASN by IPv6 space", "Top ASN by IPv6 space (/64 networks)" + siteTail,
+		"The largest ASNs ranked by announced IPv6 space, counted in /64 networks. Updated twice a day, with the organization of each network."},
+	{"/top-organizations-by-ip-address", "Top organizations by IPv4 addresses", "Top organizations by IPv4 addresses" + siteTail,
+		"The largest organizations ranked by IPv4 addresses announced across all their networks (ASNs). Updated twice a day."},
+	{"/list-of-countries-by-ipv4-allocation", "Countries by IPv4 allocation", "Countries by IPv4 allocation" + siteTail,
+		"Countries ranked by the IPv4 addresses announced by their networks, with the number of networks (ASNs) per country. Updated twice a day."},
 }
 
 // kv is one row of a head panel. Href links V; A is a second text after V (an AS
@@ -246,17 +246,35 @@ func (s *server) renderASNPages(d *asnData) {
 	}
 	for i, r := range rankings {
 		var t table
+		var top []string // (name, path) of the entries the ItemList block holds
+		netTop := func(ids []int32) {
+			for _, id := range ids[:min(len(ids), maxLDItems)] {
+				n := &d.nets[id]
+				top = append(top, strings.TrimSpace(asnText(n.asn)+" "+nameOf(n)), asnHref(n.asn))
+			}
+		}
 		switch i {
 		case 0:
-			t = netTable(r.title, d.topV4, func(n *network) string { return fmtInt(n.v4) }, "IPv4 addresses")
+			t = netTable(r.h1, d.topV4, func(n *network) string { return fmtInt(n.v4) }, "IPv4 addresses")
+			netTop(d.topV4)
 		case 1:
-			t = netTable(r.title, d.topV6, func(n *network) string { return fmtV6(n.v6) }, "IPv6 /64 networks")
+			t = netTable(r.h1, d.topV6, func(n *network) string { return fmtV6(n.v6) }, "IPv6 /64 networks")
+			netTop(d.topV6)
 		case 2:
-			t = orgTable(r.title)
+			t = orgTable(r.h1)
+			for _, o := range d.topOrgs[:min(len(d.topOrgs), maxLDItems)] {
+				top = append(top, firstNonEmpty(o.name, o.slug), orgPathPrefix+o.slug)
+			}
 		default:
-			t = countryTable(r.title)
+			t = countryTable(r.h1)
+			for _, c := range d.countries {
+				if slug := d.cslug[c.cc]; slug != "" && len(top) < 2*maxLDItems {
+					top = append(top, c.name, countryHrefOf(slug))
+				}
+			}
 		}
-		v := &asnView{pageBase: s.asnBase(r.title+" · openipdata.org", false), Tables: []table{t}}
+		v := &asnView{pageBase: s.asnBase(r.title, false), Tables: []table{t}}
+		v.LD = s.itemList(top...)
 		v.Desc, v.Canon = r.desc, s.canon(r.path)
 		body, err := s.renderASN(v)
 		if err != nil {
@@ -555,6 +573,8 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 	pl := &place{Title: asnText(n), Big: big, Sub: sub, JSON: "/api/as" + strconv.FormatUint(uint64(n), 10)}
 	if big == "" {
 		pl.Big, pl.None = "Name unknown", true
+	} else {
+		pl.Title += " " + big // the h1 holds the name too (the big line below is its h2)
 	}
 	if r := d.rankV4(n); r > 0 {
 		pl.Sub = "#" + fmtInt(int64(r)) + " by IPv4 addresses" // the place in the ranking; the handle has its own row
