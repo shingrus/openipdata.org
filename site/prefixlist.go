@@ -125,6 +125,40 @@ func (x *pfxIndex) firstOf(asn uint32, skip netip.Prefix, limit int) (v4, v6 []s
 	return v4, v6
 }
 
+// listOf walks the index once for the networks in set: the first limit IPv4 and
+// the first limit IPv6 prefixes in address order (each prefix once, like
+// prefixList) and the totals of each family.
+func (x *pfxIndex) listOf(set *asnSet, limit int) (v4, v6 []string, n4, n6 int) {
+	v4, v6 = []string{}, []string{}
+	var last4 pfx4
+	for i := range x.v4 {
+		e := x.v4[i]
+		if !set.has(e.asn) || (n4 > 0 && e.addr == last4.addr && e.bits == last4.bits) {
+			continue
+		}
+		last4 = e
+		n4++
+		if len(v4) < limit {
+			var b [4]byte
+			binary.BigEndian.PutUint32(b[:], e.addr)
+			v4 = append(v4, netip.PrefixFrom(netip.AddrFrom4(b), int(e.bits)).String())
+		}
+	}
+	var last6 pfx6
+	for i := range x.v6 {
+		e := x.v6[i]
+		if !set.has(e.asn) || (n6 > 0 && e.hi == last6.hi && e.lo == last6.lo && e.bits == last6.bits) {
+			continue
+		}
+		last6 = e
+		n6++
+		if len(v6) < limit {
+			v6 = append(v6, netip.PrefixFrom(join6(e.hi, e.lo), int(e.bits)).String())
+		}
+	}
+	return v4, v6, n4, n6
+}
+
 // servePrefixList answers GET/HEAD <path>/prefixes.txt when path is a network or
 // organization page path. It reports whether the path was one of those (a
 // path of another kind goes on to the other routes).

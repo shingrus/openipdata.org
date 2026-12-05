@@ -114,7 +114,10 @@ type mcpCache struct {
 
 var mcpToolRows = []mcpTool{
 	{"lookup_ip", "Country, city, coordinates, network and risk of up to 100 addresses", "Where is 8.8.8.8?"},
+	{"lookup_text", "The addresses in pasted text, up to 100", "IPs in this log"},
+	{"summarize_ips", "Counts by country, network and risk, up to 1000", "Summarize this log"},
 	{"lookup_asn", "Organization, country, type, domain and address space of a network", "Who runs AS13335?"},
+	{"list_prefixes", "Prefixes of a network or organization", "Prefixes of AS13335"},
 	{"search_networks", "Organizations by name, biggest first", "Find Hetzner's networks"},
 	{"lookup_prefix", "Who announces a prefix and where its addresses are", "Who announces 1.1.1.0/24?"},
 }

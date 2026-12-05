@@ -1,7 +1,7 @@
 package main
 
 // The MCP server: POST /mcp, a public, read-only, stateless Streamable HTTP
-// endpoint with four tools over the same data as the JSON API and the pages.
+// endpoint with seven tools over the same data as the JSON API and the pages.
 // It speaks the legacy protocol (2025-03-26 to 2025-11-25) and the 2026-07-28
 // revision on the one URL; a request is modern when it names that version.
 // No sessions, no SSE, no visitor data (no tool uses the caller's address),
@@ -9,12 +9,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,7 +33,14 @@ const (
 	mcpPlacesMax  = 10
 	mcpCoverMax   = 5
 	mcpAnnouncedN = 5
+	mcpTextMax    = 60000 // most characters of the text argument
+	mcpTextIPs    = 100   // most addresses lookup_text looks up
+	mcpSummaryIPs = bulkMax
+	mcpSummaryTop = 20
 )
+
+// mcpPrefixLimit is the most prefixes per family list_prefixes returns (a variable for the tests).
+var mcpPrefixLimit = 500
 
 var (
 	mcpLegacy    = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
@@ -39,9 +48,11 @@ var (
 )
 
 const mcpInstructions = "openipdata.org is a free (CC0) IP geolocation, ASN and IP risk database, rebuilt twice a day (risk data hourly). " +
-	"Tools: lookup_ip (country, city, network and risk of up to 100 addresses), lookup_asn (one network by AS number), " +
-	"search_networks (organizations by name) and lookup_prefix (who announces a prefix and where it is). " +
-	"A value that is unknown is absent, never guessed. city_guess: true marks a city that is a statistical guess, not a record."
+	"Tools: lookup_ip (country, city, network and risk of up to 100 addresses), lookup_text (the addresses in pasted text), " +
+	"summarize_ips (counts by country, network and risk for up to 1000 addresses), lookup_asn (one network by AS number), " +
+	"list_prefixes (announced prefixes of a network or organization), search_networks (organizations by name) and lookup_prefix (who announces a prefix and where it is). " +
+	"A value that is unknown is absent, never guessed. " +
+	"risk_level unknown means the risk data was unavailable, not clean."
 
 type rpcReq struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -264,8 +275,14 @@ func (s *server) mcpCall(r *http.Request, p rpcParams) (map[string]any, bool) {
 	switch p.Name {
 	case "lookup_ip":
 		return s.toolLookupIP(args), true
+	case "lookup_text":
+		return s.toolLookupText(args), true
+	case "summarize_ips":
+		return s.toolSummarize(args), true
 	case "lookup_asn":
 		return s.toolLookupASN(r, args), true
+	case "list_prefixes":
+		return s.toolListPrefixes(args), true
 	case "search_networks":
 		return s.toolSearch(args), true
 	case "lookup_prefix":
@@ -292,9 +309,279 @@ func (s *server) toolLookupIP(raw json.RawMessage) map[string]any {
 	}
 	out := make([]any, len(a.IPs))
 	for i, it := range a.IPs {
-		out[i] = s.listEntry(it)
+		out[i] = s.mcpEntry(it)
 	}
 	return mcpOK(map[string]any{"results": out})
+}
+
+// mcpIP is an ip entry with the flags the risk file did not know (unknown stays unknown, never "no").
+type mcpIP struct {
+	ipJSON
+	RiskUnknownFlags []string `json:"risk_unknown_flags,omitempty"`
+}
+
+// mcpSkipped is the sorted list of the risk flags the loaded risk file could not read.
+func (s *server) mcpSkipped() []string {
+	var out []string
+	for f, on := range s.risk.skipped() {
+		if on {
+			out = append(out, f)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// mcpWrap shapes an ip answer for MCP: no city_guess; risk_level "unknown" when the
+// risk data was unavailable (so an agent can tell "no data" from "no risk"); the
+// flags the risk file skipped next to a known risk. The /json API is not changed.
+func (s *server) mcpWrap(j ipJSON) any {
+	j.CityGuess = nil
+	if j.RiskLevel == "" {
+		j.RiskLevel = "unknown"
+		return j
+	}
+	if sk := s.mcpSkipped(); len(sk) > 0 {
+		return mcpIP{j, sk}
+	}
+	return j
+}
+
+// mcpEntry is listEntry for MCP. Error entries are left as they are.
+func (s *server) mcpEntry(item string) any {
+	e := s.listEntry(item)
+	if j, ok := e.(ipJSON); ok {
+		return s.mcpWrap(j)
+	}
+	return e
+}
+
+type mcpTextOut struct {
+	Results   []any `json:"results"`
+	Found     int   `json:"found"`
+	More      bool  `json:"more,omitempty"`
+	NotPublic int   `json:"not_public,omitempty"`
+	Invalid   int   `json:"invalid,omitempty"`
+}
+
+func (s *server) toolLookupText(raw json.RawMessage) map[string]any {
+	var a struct {
+		Text string `json:"text"`
+	}
+	if !mcpArgs(raw, &a) || a.Text == "" || utf8.RuneCountInString(a.Text) > mcpTextMax {
+		return mcpError("Invalid arguments: text must be 1 to 60000 characters.")
+	}
+	addrs, np, inv, more := s.extractAddrs(a.Text, mcpTextIPs)
+	out := mcpTextOut{Results: make([]any, 0, len(addrs)), Found: len(addrs), More: more, NotPublic: np, Invalid: inv}
+	for _, ad := range addrs {
+		out.Results = append(out.Results, s.mcpWrap(s.ipJSONFor(ad)))
+	}
+	return mcpOK(out)
+}
+
+type mcpCountry struct {
+	Code    string `json:"country_code"`
+	Country string `json:"country,omitempty"`
+	Count   int    `json:"count"`
+}
+
+type mcpNetwork struct {
+	ASN    uint32 `json:"asn"`
+	ASName string `json:"as_name,omitempty"`
+	Org    string `json:"org,omitempty"`
+	Count  int    `json:"count"`
+}
+
+type mcpSummary struct {
+	Addresses      int            `json:"addresses"`
+	More           bool           `json:"more,omitempty"`
+	NotPublic      int            `json:"not_public,omitempty"`
+	Invalid        int            `json:"invalid,omitempty"`
+	Countries      []mcpCountry   `json:"countries"`
+	CountriesTotal int            `json:"countries_total"`
+	UnknownCountry int            `json:"unknown_country,omitempty"`
+	Networks       []mcpNetwork   `json:"networks"`
+	NetworksTotal  int            `json:"networks_total"`
+	UnknownNetwork int            `json:"unknown_network,omitempty"`
+	Connection     map[string]int `json:"connection,omitempty"`
+	RiskLevel      map[string]int `json:"risk_level,omitempty"`
+	Flags          map[string]int `json:"flags,omitempty"`
+	RiskUnknown    []string       `json:"risk_unknown_flags,omitempty"`
+}
+
+func (s *server) toolSummarize(raw json.RawMessage) map[string]any {
+	var a struct {
+		IPs  *[]string `json:"ips"`
+		Text *string   `json:"text"`
+	}
+	const bad = "Invalid arguments: give ips (1 to 1000 addresses) or text, not both."
+	if !mcpArgs(raw, &a) || (a.IPs == nil) == (a.Text == nil) {
+		return mcpError(bad)
+	}
+	var (
+		addrs   []netip.Addr
+		np, inv int
+		more    bool
+	)
+	if a.IPs != nil {
+		if len(*a.IPs) == 0 {
+			return mcpError(bad)
+		}
+		if len(*a.IPs) > mcpSummaryIPs {
+			return mcpError("At most 1000 addresses per call.")
+		}
+		seen := map[netip.Addr]struct{}{}
+		for _, it := range *a.IPs {
+			ad, ok := parseAddr(it)
+			if !ok {
+				inv++
+				continue
+			}
+			if _, dup := seen[ad]; dup {
+				continue
+			}
+			seen[ad] = struct{}{}
+			if !s.public(ad) {
+				np++
+				continue
+			}
+			addrs = append(addrs, ad)
+		}
+	} else {
+		if *a.Text == "" || utf8.RuneCountInString(*a.Text) > mcpTextMax {
+			return mcpError(bad)
+		}
+		addrs, np, inv, more = s.extractAddrs(*a.Text, mcpSummaryIPs)
+	}
+	out := mcpSummary{Addresses: len(addrs), More: more, NotPublic: np, Invalid: inv}
+	countries := map[string]*mcpCountry{}
+	networks := map[uint32]*mcpNetwork{}
+	conn, risk, flags := map[string]int{}, map[string]int{}, map[string]int{}
+	for _, ad := range addrs {
+		j := s.ipJSONFor(ad)
+		if j.CountryCode == "" {
+			out.UnknownCountry++
+		} else if c := countries[j.CountryCode]; c != nil {
+			c.Count++
+		} else {
+			countries[j.CountryCode] = &mcpCountry{j.CountryCode, clip(j.CountryName, 120), 1}
+		}
+		if j.ASN == 0 {
+			out.UnknownNetwork++
+		} else if n := networks[j.ASN]; n != nil {
+			n.Count++
+		} else {
+			networks[j.ASN] = &mcpNetwork{j.ASN, clip(j.ASName, 120), clip(j.Org, 255), 1}
+		}
+		if j.Connection != "" {
+			conn[j.Connection]++
+		}
+		lv := j.RiskLevel
+		if lv == "" {
+			lv = "unknown"
+		}
+		risk[lv]++
+		for name, on := range map[string]bool{"tor": j.Tor, "tor_exit": j.TorExit, "vpn": j.VPN, "relay": j.Relay, "botnet": j.Botnet,
+			"attacker": j.Attacker, "abuse": j.Abuse, "spam": j.Spam, "hosting": j.Hosting, "known_bot": j.KnownBot != ""} {
+			if on {
+				flags[name]++
+			}
+		}
+	}
+	out.Countries, out.CountriesTotal = []mcpCountry{}, len(countries)
+	for _, c := range countries {
+		out.Countries = append(out.Countries, *c)
+	}
+	slices.SortFunc(out.Countries, func(x, y mcpCountry) int {
+		if x.Count != y.Count {
+			return y.Count - x.Count
+		}
+		return strings.Compare(x.Code, y.Code)
+	})
+	out.Countries = out.Countries[:min(len(out.Countries), mcpSummaryTop)]
+	out.Networks, out.NetworksTotal = []mcpNetwork{}, len(networks)
+	for _, n := range networks {
+		out.Networks = append(out.Networks, *n)
+	}
+	slices.SortFunc(out.Networks, func(x, y mcpNetwork) int {
+		if x.Count != y.Count {
+			return y.Count - x.Count
+		}
+		return cmp.Compare(x.ASN, y.ASN)
+	})
+	out.Networks = out.Networks[:min(len(out.Networks), mcpSummaryTop)]
+	out.Connection, out.RiskLevel, out.Flags = conn, risk, flags
+	if s.risk.status().Loaded {
+		out.RiskUnknown = s.mcpSkipped()
+	}
+	return mcpOK(out)
+}
+
+type mcpPrefixList struct {
+	ASN          uint32   `json:"asn,omitempty"`
+	Organization string   `json:"organization,omitempty"`
+	Networks     int      `json:"networks,omitempty"`
+	IPv4Total    int      `json:"ipv4_total"`
+	IPv6Total    int      `json:"ipv6_total"`
+	IPv4         []string `json:"ipv4"`
+	IPv6         []string `json:"ipv6"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	URL          string   `json:"url"`
+}
+
+func (s *server) toolListPrefixes(raw json.RawMessage) map[string]any {
+	var a struct {
+		ASN          json.RawMessage `json:"asn"`
+		Organization json.RawMessage `json:"organization"`
+	}
+	const bad = "Invalid arguments: give asn (an AS number such as 15169 or AS15169) or organization (a slug such as example-net), not both."
+	if !mcpArgs(raw, &a) {
+		return mcpError(bad)
+	}
+	hasASN, hasOrg := len(a.ASN) > 0 && string(a.ASN) != "null", len(a.Organization) > 0 && string(a.Organization) != "null"
+	if hasASN == hasOrg {
+		return mcpError(bad)
+	}
+	var (
+		num  uint32
+		slug string
+	)
+	if hasASN {
+		var ok bool
+		if num, ok = mcpASNArg(a.ASN); !ok {
+			return mcpError(bad)
+		}
+	} else if json.Unmarshal(a.Organization, &slug) != nil || !validSlug(slug) {
+		return mcpError(bad)
+	}
+	d := s.asnf.data()
+	if d == nil {
+		return mcpError("ASN data is not loaded, try again later.")
+	}
+	var (
+		nums []uint32
+		out  mcpPrefixList
+		path string
+	)
+	if hasASN {
+		if nw, ok := d.find(num); !ok || nw == nil {
+			return mcpError("AS" + strconv.FormatUint(uint64(num), 10) + " is not in the data.")
+		}
+		nums, out.ASN, path = []uint32{num}, num, asnHref(num)
+	} else {
+		ids := d.org(slug)
+		if len(ids) == 0 {
+			return mcpError("Organization " + slug + " is not in the data.")
+		}
+		for _, id := range ids {
+			nums = append(nums, d.nets[id].asn)
+		}
+		out.Organization, out.Networks, path = slug, len(nums), orgPathPrefix+slug
+	}
+	out.IPv4, out.IPv6, out.IPv4Total, out.IPv6Total = d.idx.listOf(newASNSet(nums), mcpPrefixLimit)
+	out.Truncated = out.IPv4Total > len(out.IPv4) || out.IPv6Total > len(out.IPv6)
+	out.URL = s.origin + prefixesHref(path)
+	return mcpOK(out)
 }
 
 type mcpASN struct {
@@ -316,19 +603,13 @@ type mcpASN struct {
 	OrgURL       string  `json:"organization_url,omitempty"`
 }
 
-func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]any {
-	var a struct {
-		ASN json.RawMessage `json:"asn"`
-	}
-	const bad = "Invalid arguments: asn must be an AS number such as 15169 or AS15169 (1 to 4294967295)."
-	if !mcpArgs(raw, &a) || len(a.ASN) == 0 {
-		return mcpError(bad)
-	}
+// mcpASNArg reads an AS number given as 15169, "15169", "AS15169", "AS 15169" or "ASN15169".
+func mcpASNArg(raw json.RawMessage) (uint32, bool) {
 	var text string
-	if json.Unmarshal(a.ASN, &text) != nil {
+	if json.Unmarshal(raw, &text) != nil {
 		var n json.Number
-		if json.Unmarshal(a.ASN, &n) != nil {
-			return mcpError(bad)
+		if json.Unmarshal(raw, &n) != nil {
+			return 0, false
 		}
 		text = n.String()
 	}
@@ -340,7 +621,19 @@ func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]
 	}
 	text = strings.TrimSpace(text) // "AS 15169"
 	num, _, ok := asNumber(text)
-	if !ok || num == 0 {
+	return num, ok && num != 0
+}
+
+func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]any {
+	var a struct {
+		ASN json.RawMessage `json:"asn"`
+	}
+	const bad = "Invalid arguments: asn must be an AS number such as 15169 or AS15169 (1 to 4294967295)."
+	if !mcpArgs(raw, &a) || len(a.ASN) == 0 {
+		return mcpError(bad)
+	}
+	num, ok := mcpASNArg(a.ASN)
+	if !ok {
 		return mcpError(bad)
 	}
 	var (
@@ -504,22 +797,37 @@ var mcpTools = func() []map[string]any {
 		}
 		return m
 	}
-	tool := func(name, title, desc, field string, prop map[string]any) map[string]any {
-		return map[string]any{"name": name, "title": title, "description": desc, "annotations": ann,
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{field: prop}, "required": []string{field}, "additionalProperties": false}}
+	tool := func(name, title, desc string, props map[string]any, required ...string) map[string]any {
+		sch := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+		if len(required) > 0 {
+			sch["required"] = required
+		}
+		return map[string]any{"name": name, "title": title, "description": desc, "annotations": ann, "inputSchema": sch}
+	}
+	ips := func(max int) map[string]any {
+		return map[string]any{"type": "array", "minItems": 1, "maxItems": max, "items": map[string]any{"type": "string"}, "description": "IPv4 or IPv6 addresses, for example 8.8.8.8."}
 	}
 	return []map[string]any{
 		tool("lookup_ip", "Look up IP addresses",
-			"Country, city, coordinates, network (ASN) and risk of up to 100 IPv4 or IPv6 addresses in one call (send them together, not one call each). Returns one entry per input, in order; unknown fields are absent and city_guess true marks a guessed city.",
-			"ips", map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "string"}, "description": "IPv4 or IPv6 addresses, for example 8.8.8.8."}),
+			"Country, city, coordinates, network (ASN) and risk of up to 100 IPv4 or IPv6 addresses in one call (send them together, not one call each). Returns one entry per input, in order; unknown fields are absent, and risk_level unknown means the risk data was unavailable.",
+			map[string]any{"ips": ips(100)}, "ips"),
+		tool("lookup_text", "Look up the addresses in text",
+			"Paste raw text such as log lines; the distinct public IPv4 and IPv6 addresses in it are looked up like lookup_ip, in order of first appearance. At most 100 addresses are looked up (more: true says there were more); for more use summarize_ips.",
+			map[string]any{"text": str("Raw text that contains IP addresses, for example log lines.", 1, mcpTextMax)}, "text"),
+		tool("summarize_ips", "Summarize many IP addresses",
+			"Counts by country, network, connection type and risk for up to 1000 addresses, given as a list or found in raw log text. Use it instead of lookup_ip for many addresses: it costs far fewer tokens. Give ips or text, not both.",
+			map[string]any{"ips": ips(1000), "text": str("Raw text that contains IP addresses, for example log lines (up to 1000 addresses are counted).", 1, mcpTextMax)}),
 		tool("lookup_asn", "Look up an AS number",
 			"A short summary of one network (autonomous system): organization, country, type, domain and announced address space. Accepts 15169, AS15169, AS 15169 or ASN15169.",
-			"asn", str("AS number, for example AS15169.", 1, 20)),
+			map[string]any{"asn": str("AS number, for example AS15169.", 1, 20)}, "asn"),
+		tool("list_prefixes", "List announced prefixes",
+			"All announced IPv4 and IPv6 prefixes of one network (asn) or of all networks of one organization (organization), for firewall rules and allow-lists. Up to 500 per family are returned with the totals; url has the full list. Give asn or organization, not both.",
+			map[string]any{"asn": str("AS number, for example AS15169.", 1, 20), "organization": str("Organization slug as returned by search_networks or lookup_asn, for example google-llc.", 1, 100)}),
 		tool("search_networks", "Search networks by name",
 			"Finds organizations whose network name matches the text, biggest first (up to 20), with their number of networks and IPv4 addresses.",
-			"query", str("Part of an organization name, for example telecom.", 2, 100)),
+			map[string]any{"query": str("Part of an organization name, for example telecom.", 2, 100)}, "query"),
 		tool("lookup_prefix", "Look up a prefix",
 			"Which networks announce a CIDR prefix, the announced prefixes that contain it or lie inside it, and where its addresses are (country and city shares).",
-			"prefix", str("CIDR prefix, for example 8.8.8.0/24 (IPv4 /8 to /32, IPv6 /16 to /128).", 0, 0)),
+			map[string]any{"prefix": str("CIDR prefix, for example 8.8.8.0/24 (IPv4 /8 to /32, IPv6 /16 to /128).", 0, 0)}, "prefix"),
 	}
 }()

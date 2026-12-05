@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
@@ -131,15 +132,20 @@ func TestMcpToolsList(t *testing.T) {
 		var names []string
 		for _, x := range tools {
 			tl := x.(map[string]any)
-			names = append(names, tl["name"].(string))
+			name := tl["name"].(string)
+			names = append(names, name)
 			sch := tl["inputSchema"].(map[string]any)
 			an := tl["annotations"].(map[string]any)
-			if sch["type"] != "object" || sch["additionalProperties"] != false || len(sch["required"].([]any)) != 1 || tl["title"] == "" || tl["description"] == "" ||
+			req, _ := sch["required"].([]any)
+			if (name == "summarize_ips" || name == "list_prefixes") != (req == nil) || len(req) > 1 {
+				t.Errorf("tool %s: required %v", name, req)
+			}
+			if sch["type"] != "object" || sch["additionalProperties"] != false || tl["title"] == "" || tl["description"] == "" ||
 				an["readOnlyHint"] != true || an["destructiveHint"] != false || an["idempotentHint"] != true || an["openWorldHint"] != false {
 				t.Errorf("tool %v", tl)
 			}
 		}
-		if !reflect.DeepEqual(names, []string{"lookup_ip", "lookup_asn", "search_networks", "lookup_prefix"}) {
+		if !reflect.DeepEqual(names, []string{"lookup_ip", "lookup_text", "summarize_ips", "lookup_asn", "list_prefixes", "search_networks", "lookup_prefix"}) {
 			t.Errorf("tools %v", names)
 		}
 	}
@@ -225,7 +231,7 @@ func TestMcpLookupIP(t *testing.T) {
 	res := mcpCallTool(t, s, "lookup_ip", string(args))
 	want := make([]any, len(items))
 	for i, it := range items {
-		b, _ := json.Marshal(s.listEntry(it))
+		b, _ := json.Marshal(s.mcpEntry(it))
 		json.Unmarshal(b, &want[i])
 	}
 	sc := res["structuredContent"].(map[string]any)
@@ -235,6 +241,20 @@ func TestMcpLookupIP(t *testing.T) {
 	first := sc["results"].([]any)[0].(map[string]any)
 	if first["city_name"] != "Lisbon" || first["asn"] != float64(64500) {
 		t.Errorf("fixture data: %v", first)
+	}
+	// No city_guess in MCP (city_source stays); the /json API keeps it. No risk file: risk_level is "unknown".
+	if _, has := first["city_guess"]; has || first["city_source"] != "90-fixture" || first["risk_level"] != "unknown" {
+		t.Errorf("mcp entry: %v", first)
+	}
+	if _, has := first["risk_score"]; has {
+		t.Errorf("risk_score without a risk file: %v", first)
+	}
+	if m := jsonBody(t, get(s, "GET", "/json/203.0.113.9").Body.String()); m["city_guess"] != false || m["risk_level"] != nil {
+		t.Errorf("/json changed: %v", m)
+	}
+	// An error entry is left as it is.
+	if e := sc["results"].([]any)[1].(map[string]any); e["error"] != "not a public address" || e["risk_level"] != nil {
+		t.Errorf("error entry: %v", e)
 	}
 	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
 	var back map[string]any
@@ -377,7 +397,7 @@ func TestMcpPageOnTheMainHost(t *testing.T) {
 		`<pre>https://mcp.openipdata.org/mcp</pre>`,
 		`claude mcp add --transport http openipdata https://mcp.openipdata.org/mcp`,
 		`&#34;mcpServers&#34;: {`, `Add custom connector`,
-		`<td class="f">lookup_ip</td>`, `<td class="f">lookup_asn</td>`, `<td class="f">search_networks</td>`, `<td class="f">lookup_prefix</td>`,
+		`<td class="f">lookup_ip</td>`, `<td class="f">lookup_text</td>`, `<td class="f">summarize_ips</td>`, `<td class="f">lookup_asn</td>`, `<td class="f">list_prefixes</td>`, `<td class="f">search_networks</td>`, `<td class="f">lookup_prefix</td>`,
 		`href="/download"`, `href="/llms.txt"`, `<a href="/mcp">MCP</a>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -436,10 +456,333 @@ func TestMcpInRobotsLlmsSitemap(t *testing.T) {
 	if b := get(s, "GET", "/robots.txt").Body.String(); strings.Contains(b, "/mcp") {
 		t.Errorf("robots.txt names /mcp: %q", b)
 	}
-	if b := get(s, "GET", "/llms.txt").Body.String(); !strings.Contains(b, "## MCP server\n\nhttps://mcp.openipdata.org/mcp (Streamable HTTP, no key; setup: https://openipdata.org/mcp)") {
+	if b := get(s, "GET", "/llms.txt").Body.String(); !strings.Contains(b, "## MCP server\n\nhttps://mcp.openipdata.org/mcp (Streamable HTTP, no key; tools and setup: https://openipdata.org/mcp).\n") {
 		t.Errorf("llms.txt: %q", b)
 	}
 	if b := get(s, "GET", "/sitemap.xml").Body.String(); !strings.Contains(b, "<loc>https://openipdata.org/mcp</loc>") {
 		t.Errorf("sitemap: %q", b)
 	}
+}
+
+func mcpRiskServer(t *testing.T, file string) *server {
+	t.Helper()
+	s := mcpServer(t)
+	s.useRisk(file)
+	if !s.risk.status().Loaded {
+		t.Fatal("risk fixture not loaded")
+	}
+	return s
+}
+
+func mcpSC(t *testing.T, s http.Handler, tool, args string) map[string]any {
+	t.Helper()
+	res := mcpCallTool(t, s, tool, args)
+	if res["isError"] != nil {
+		t.Fatalf("%s %s: %v", tool, args, res)
+	}
+	return res["structuredContent"].(map[string]any)
+}
+
+func TestMcpRiskLevel(t *testing.T) {
+	s := mcpRiskServer(t, "testdata/lookup-risk.mmdb")
+	r := mcpSC(t, s, "lookup_ip", `{"ips":["203.0.113.9","198.51.100.200","10.1.2.3"]}`)["results"].([]any)
+	if e := r[0].(map[string]any); e["risk_level"] != "high" || e["risk_score"] != 75.0 || e["risk_unknown_flags"] != nil {
+		t.Errorf("found: %v", e)
+	}
+	if e := r[1].(map[string]any); e["risk_level"] != "none" {
+		t.Errorf("none: %v", e)
+	}
+	if e := r[2].(map[string]any); e["risk_level"] != nil || e["error"] == nil {
+		t.Errorf("error entry: %v", e)
+	}
+	// A file that skipped flags: they are listed, sorted, next to a known risk.
+	s = mcpRiskServer(t, "testdata/lookup-risk-skipped.mmdb")
+	r = mcpSC(t, s, "lookup_ip", `{"ips":["198.51.100.200"]}`)["results"].([]any)
+	if e := r[0].(map[string]any); e["risk_level"] != "none" || !reflect.DeepEqual(e["risk_unknown_flags"], []any{"botnet", "tor", "vpn"}) {
+		t.Errorf("skipped: %v", e)
+	}
+	// No risk file: no flags list.
+	if e := mcpSC(t, mcpServer(t), "lookup_ip", `{"ips":["203.0.113.9"]}`)["results"].([]any)[0].(map[string]any); e["risk_unknown_flags"] != nil {
+		t.Errorf("no file: %v", e)
+	}
+}
+
+func TestMcpLookupText(t *testing.T) {
+	s := mcpServer(t)
+	text := "203.0.113.9 - - [05/Dec/2026:10:00:00 +0000] \"GET / HTTP/1.1\" 200 10.1.2.3:443 203.0.113.9:5555\n" +
+		"from [2001:db8::5]:8080 and 198.51.100.1, garbage 999.1.1.1 words 1.2.3 version 1.2.3.4.5 203.0.113.9"
+	args, _ := json.Marshal(map[string]any{"text": text})
+	sc := mcpSC(t, s, "lookup_text", string(args))
+	res := sc["results"].([]any)
+	var ips []string
+	for _, e := range res {
+		ips = append(ips, e.(map[string]any)["ip"].(string))
+	}
+	if !reflect.DeepEqual(ips, []string{"203.0.113.9", "2001:db8::5", "198.51.100.1"}) || sc["found"] != 3.0 || sc["not_public"] != 1.0 || sc["more"] != nil {
+		t.Errorf("results %v %v", ips, sc)
+	}
+	if _, has := sc["invalid"]; !has {
+		t.Errorf("invalid not counted: %v", sc)
+	}
+	if e := res[0].(map[string]any); e["city_name"] != "Lisbon" || e["risk_level"] != "unknown" || e["city_guess"] != nil {
+		t.Errorf("entry %v", e)
+	}
+	// Nothing found is a normal result.
+	for _, in := range []string{"no addresses here", "10.0.0.1 only"} {
+		res := mcpCallTool(t, s, "lookup_text", `{"text":"`+in+`"}`)
+		sc := res["structuredContent"].(map[string]any)
+		if res["isError"] != nil || sc["found"] != 0.0 || !reflect.DeepEqual(sc["results"], []any{}) {
+			t.Errorf("%q: %v", in, res)
+		}
+	}
+	// The cap: 100 looked up, more is set.
+	var b strings.Builder
+	for i := 1; i <= 120; i++ {
+		fmt.Fprintf(&b, "198.51.100.%d 198.51.100.%d\n", i, i)
+	}
+	a, _ := json.Marshal(map[string]any{"text": b.String()})
+	sc = mcpSC(t, s, "lookup_text", string(a))
+	if sc["found"] != 100.0 || sc["more"] != true || len(sc["results"].([]any)) != 100 {
+		t.Errorf("cap: found %v more %v", sc["found"], sc["more"])
+	}
+	// Exactly 100 is not more.
+	b.Reset()
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&b, "198.51.100.%d\n", i)
+	}
+	a, _ = json.Marshal(map[string]any{"text": b.String()})
+	if sc = mcpSC(t, s, "lookup_text", string(a)); sc["found"] != 100.0 || sc["more"] != nil {
+		t.Errorf("100: %v %v", sc["found"], sc["more"])
+	}
+	for _, bad := range []string{`{}`, `{"text":""}`, `{"text":5}`, `{"text":"a","x":1}`, `{"text":"` + strings.Repeat("a", 60001) + `"}`} {
+		mcpIsError(t, mcpCallTool(t, s, "lookup_text", bad), "Invalid arguments")
+	}
+	mcpSC(t, s, "lookup_text", `{"text":"`+strings.Repeat("a", 60000)+`"}`)
+}
+
+func TestMcpSummarize(t *testing.T) {
+	s := mcpRiskServer(t, "testdata/lookup-risk.mmdb")
+	items := []string{"203.0.113.9", "203.0.113.10", "203.0.113.9", "2001:db8::5", "198.51.100.1", "192.0.2.1", "10.1.2.3", "nope", "198.51.100.200"}
+	args, _ := json.Marshal(map[string]any{"ips": items})
+	sc := mcpSC(t, s, "summarize_ips", string(args))
+	if sc["addresses"] != 6.0 || sc["not_public"] != 1.0 || sc["invalid"] != 1.0 || sc["more"] != nil {
+		t.Errorf("counts %v", sc)
+	}
+	// Countries: PT 4 (the two 203.0.113 addresses, the v6 one, and 198.51.100.200?) is computed from the same lookups.
+	want := map[string]int{}
+	wantASN := map[uint32]int{}
+	var unkC, unkN int
+	flags := map[string]int{}
+	risk := map[string]int{}
+	conn := map[string]int{}
+	for _, a := range []string{"203.0.113.9", "203.0.113.10", "2001:db8::5", "198.51.100.1", "192.0.2.1", "198.51.100.200"} {
+		j := s.ipJSONFor(netip.MustParseAddr(a))
+		if j.CountryCode == "" {
+			unkC++
+		} else {
+			want[j.CountryCode]++
+		}
+		if j.ASN == 0 {
+			unkN++
+		} else {
+			wantASN[j.ASN]++
+		}
+		risk[j.RiskLevel]++
+		if j.Connection != "" {
+			conn[j.Connection]++
+		}
+		if j.Tor {
+			flags["tor"]++
+		}
+		if j.Botnet {
+			flags["botnet"]++
+		}
+		if j.Hosting {
+			flags["hosting"]++
+		}
+		if j.TorExit {
+			flags["tor_exit"]++
+		}
+	}
+	cs := sc["countries"].([]any)
+	if sc["countries_total"] != float64(len(want)) || len(cs) != len(want) || (sc["unknown_country"] == nil) != (unkC == 0) {
+		t.Errorf("countries %v want %v unknown %d", sc, want, unkC)
+	}
+	prev := 1 << 30
+	for i, c := range cs {
+		m := c.(map[string]any)
+		n := int(m["count"].(float64))
+		if n != want[m["country_code"].(string)] || m["country"] == "" || n > prev {
+			t.Errorf("country %d %v", i, m)
+		}
+		prev = n
+	}
+	if first := cs[0].(map[string]any); first["country_code"] != "PT" || first["country"] != "Portugal" {
+		t.Errorf("first country %v", first)
+	}
+	ns := sc["networks"].([]any)
+	if sc["networks_total"] != float64(len(wantASN)) || len(ns) != len(wantASN) || (sc["unknown_network"] == nil) != (unkN == 0) {
+		t.Errorf("networks %v want %v", sc, wantASN)
+	}
+	if n := ns[0].(map[string]any); n["asn"] != 64500.0 || n["as_name"] != "EXAMPLE-NET" || n["org"] != "Example Net" || int(n["count"].(float64)) != wantASN[64500] {
+		t.Errorf("first network %v", n)
+	}
+	for _, c := range []struct {
+		key  string
+		want map[string]int
+	}{{"risk_level", risk}, {"flags", flags}, {"connection", conn}} {
+		got := map[string]int{}
+		if m, ok := sc[c.key].(map[string]any); ok {
+			for k, v := range m {
+				got[k] = int(v.(float64))
+			}
+		}
+		if !reflect.DeepEqual(got, c.want) && len(got)+len(c.want) > 0 {
+			t.Errorf("%s: got %v want %v", c.key, got, c.want)
+		}
+	}
+	if rl := sc["risk_level"].(map[string]any); rl["high"] != 2.0 || rl["none"] == nil || rl["unknown"] != nil {
+		t.Errorf("risk_level %v", rl)
+	}
+	if fl := sc["flags"].(map[string]any); fl["tor"] != 1.0 || fl["tor_exit"] != 1.0 || fl["botnet"] != 1.0 || fl["hosting"] != 2.0 {
+		t.Errorf("flags %v", fl)
+	}
+	if sc["risk_unknown_flags"] != nil {
+		t.Errorf("no skipped flags: %v", sc["risk_unknown_flags"])
+	}
+	// Skipped flags are listed; without a risk file the level is unknown for every address.
+	sk := mcpRiskServer(t, "testdata/lookup-risk-skipped.mmdb")
+	if u := mcpSC(t, sk, "summarize_ips", `{"ips":["198.51.100.200"]}`)["risk_unknown_flags"]; !reflect.DeepEqual(u, []any{"botnet", "tor", "vpn"}) {
+		t.Errorf("skipped %v", u)
+	}
+	plain := mcpSC(t, mcpServer(t), "summarize_ips", `{"ips":["203.0.113.9","198.51.100.1"]}`)
+	if rl := plain["risk_level"].(map[string]any); !reflect.DeepEqual(rl, map[string]any{"unknown": 2.0}) || plain["flags"] != nil || plain["risk_unknown_flags"] != nil {
+		t.Errorf("no risk file: %v", plain)
+	}
+	// Text: the same counts as the list, and the 1000 cap.
+	tx := mcpSC(t, s, "summarize_ips", `{"text":"a 203.0.113.9:80 b 203.0.113.9 c 198.51.100.1 d 10.1.2.3 e 999.9.9.9"}`)
+	if tx["addresses"] != 2.0 || tx["not_public"] != 1.0 || tx["invalid"] == nil || tx["countries_total"] != 2.0 {
+		t.Errorf("text %v", tx)
+	}
+	var b strings.Builder
+	for i := 0; i < 1100; i++ {
+		fmt.Fprintf(&b, "203.%d.%d.1\n", i/250, i%250)
+	}
+	a, _ := json.Marshal(map[string]any{"text": b.String()})
+	if big := mcpSC(t, s, "summarize_ips", string(a)); big["addresses"] != 1000.0 || big["more"] != true {
+		t.Errorf("cap %v %v", big["addresses"], big["more"])
+	}
+	// More than 20 countries/networks: top 20 only, with the distinct totals.
+	many := make([]string, 0, 30)
+	for i := 1; i <= 30; i++ {
+		many = append(many, fmt.Sprintf("198.51.100.%d", i))
+	}
+	a, _ = json.Marshal(map[string]any{"ips": many})
+	if m := mcpSC(t, s, "summarize_ips", string(a)); m["addresses"] != 30.0 || len(m["countries"].([]any)) > 20 || len(m["networks"].([]any)) > 20 {
+		t.Errorf("top lists %v", m)
+	}
+	// Errors.
+	const bad = "Invalid arguments: give ips (1 to 1000 addresses) or text, not both."
+	for _, in := range []string{`{}`, `{"ips":["1.1.1.1"],"text":"1.1.1.1"}`, `{"ips":[]}`, `{"ips":"1.1.1.1"}`, `{"text":""}`, `{"text":5}`, `{"ips":[1]}`, `{"text":"1.1.1.1","x":1}`, `{"text":"` + strings.Repeat("a", 60001) + `"}`} {
+		mcpIsError(t, mcpCallTool(t, s, "summarize_ips", in), bad)
+	}
+	over := make([]string, 1001)
+	for i := range over {
+		over[i] = "198.51.100.1"
+	}
+	a, _ = json.Marshal(map[string]any{"ips": over})
+	mcpIsError(t, mcpCallTool(t, s, "summarize_ips", string(a)), "At most 1000")
+	// Nothing public: a normal result with zero counts.
+	z := mcpSC(t, s, "summarize_ips", `{"ips":["10.0.0.1","x"]}`)
+	if z["addresses"] != 0.0 || z["not_public"] != 1.0 || z["invalid"] != 1.0 || len(z["countries"].([]any)) != 0 {
+		t.Errorf("zero %v", z)
+	}
+}
+
+func TestMcpSummarizeOrder(t *testing.T) {
+	// Ties are ordered by country code and AS number, whatever the lookup order.
+	s := mcpServer(t)
+	a := mcpSC(t, s, "summarize_ips", `{"ips":["198.51.100.1","203.0.113.9"]}`)
+	b := mcpSC(t, s, "summarize_ips", `{"ips":["203.0.113.9","198.51.100.1"]}`)
+	if !reflect.DeepEqual(a, b) {
+		t.Errorf("order depends on input:\n%v\n%v", a, b)
+	}
+	cs := a["countries"].([]any)
+	if len(cs) != 2 || cs[0].(map[string]any)["country_code"] != "ES" || cs[1].(map[string]any)["country_code"] != "PT" {
+		t.Errorf("tie order %v", cs)
+	}
+}
+
+func orgRows() []fixtureRow {
+	rows := []fixtureRow{
+		{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", slug: "example-net", cc: "PT", v4: 512, country: "Portugal",
+			v4Prefixes: []string{"203.0.113.0/24", "198.51.100.0/24"}, v6Prefixes: []string{"2001:db8::/32"}},
+		{asn: 64501, handle: "EXAMPLE-TWO", org: "Example Net", slug: "example-net", cc: "PT", v4: 256, country: "Portugal",
+			v4Prefixes: []string{"203.0.113.0/24", "198.18.0.0/22"}, v6Prefixes: []string{"2001:db8:1::/48"}},
+		{asn: 64502, handle: "EMPTY-NET", org: "Empty Net", slug: "empty-net", cc: "PT", v4: 0, country: "Portugal"},
+	}
+	var many []string
+	for i := 0; i < 700; i++ {
+		many = append(many, fmt.Sprintf("100.%d.%d.0/24", 64+i/256, i%256))
+	}
+	return append(rows, fixtureRow{asn: 64503, handle: "MANY-NET", org: "Many Net", slug: "many-net", cc: "ES", v4: 700, country: "Spain", v4Prefixes: many})
+}
+
+func TestMcpListPrefixes(t *testing.T) {
+	s := netServer(t, orgRows())
+	for _, in := range []string{`15169`, `64500`, `"64500"`, `"AS64500"`, `"as 64500"`, `"ASN64500"`} {
+		if in == `15169` {
+			mcpIsError(t, mcpCallTool(t, s, "list_prefixes", `{"asn":`+in+`}`), "AS15169 is not in the data.")
+			continue
+		}
+		sc := mcpSC(t, s, "list_prefixes", `{"asn":`+in+`}`)
+		want := map[string]any{"asn": 64500.0, "ipv4_total": 2.0, "ipv6_total": 1.0, "url": "https://openipdata.org/as64500/prefixes.txt",
+			"ipv4": []any{"198.51.100.0/24", "203.0.113.0/24"}, "ipv6": []any{"2001:db8::/32"}}
+		if !reflect.DeepEqual(sc, want) {
+			t.Errorf("%s: %v", in, sc)
+		}
+	}
+	// An organization with two networks: the shared prefix once, in address order, the same list as prefixes.txt.
+	sc := mcpSC(t, s, "list_prefixes", `{"organization":"example-net"}`)
+	want := map[string]any{"organization": "example-net", "networks": 2.0, "ipv4_total": 3.0, "ipv6_total": 2.0, "url": "https://openipdata.org/asn-example-net/prefixes.txt",
+		"ipv4": []any{"198.18.0.0/22", "198.51.100.0/24", "203.0.113.0/24"}, "ipv6": []any{"2001:db8::/32", "2001:db8:1::/48"}}
+	if !reflect.DeepEqual(sc, want) {
+		t.Errorf("org: %v", sc)
+	}
+	if txt := get(s, "GET", "/asn-example-net/prefixes.txt").Body.String(); txt != "198.18.0.0/22\n198.51.100.0/24\n203.0.113.0/24\n2001:db8::/32\n2001:db8:1::/48\n" {
+		t.Errorf("prefixes.txt differs: %q", txt)
+	}
+	// A network with no prefixes: empty arrays, not an error.
+	sc = mcpSC(t, s, "list_prefixes", `{"asn":64502}`)
+	if sc["ipv4_total"] != 0.0 || !reflect.DeepEqual(sc["ipv4"], []any{}) || !reflect.DeepEqual(sc["ipv6"], []any{}) || sc["truncated"] != nil {
+		t.Errorf("empty %v", sc)
+	}
+	// The cap.
+	sc = mcpSC(t, s, "list_prefixes", `{"asn":"AS64503"}`)
+	if sc["ipv4_total"] != 700.0 || len(sc["ipv4"].([]any)) != 500 || sc["truncated"] != true || sc["ipv4"].([]any)[0] != "100.64.0.0/24" || sc["ipv4"].([]any)[499] != "100.65.243.0/24" {
+		t.Errorf("cap: total %v n %d truncated %v", sc["ipv4_total"], len(sc["ipv4"].([]any)), sc["truncated"])
+	}
+	old := mcpPrefixLimit
+	mcpPrefixLimit = 1
+	defer func() { mcpPrefixLimit = old }()
+	sc = mcpSC(t, s, "list_prefixes", `{"organization":"example-net"}`)
+	if sc["truncated"] != true || len(sc["ipv4"].([]any)) != 1 || len(sc["ipv6"].([]any)) != 1 || sc["ipv4_total"] != 3.0 || sc["ipv6_total"] != 2.0 {
+		t.Errorf("small cap %v", sc)
+	}
+	// A family at exactly the limit is not truncated.
+	if sc = mcpSC(t, s, "list_prefixes", `{"asn":64500}`); sc["truncated"] != true {
+		t.Errorf("2 of 2 IPv4 with limit 1: %v", sc)
+	}
+	mcpPrefixLimit = 2
+	if sc = mcpSC(t, s, "list_prefixes", `{"asn":64500}`); sc["truncated"] != nil {
+		t.Errorf("at the limit: %v", sc)
+	}
+	// Errors.
+	mcpIsError(t, mcpCallTool(t, s, "list_prefixes", `{"asn":64999}`), "AS64999 is not in the data.")
+	mcpIsError(t, mcpCallTool(t, s, "list_prefixes", `{"organization":"nope-net"}`), "Organization nope-net is not in the data.")
+	for _, bad := range []string{`{}`, `{"asn":64500,"organization":"example-net"}`, `{"asn":"abc"}`, `{"asn":0}`, `{"organization":"Example Net"}`, `{"organization":""}`, `{"organization":5}`, `{"asn":null}`, `{"x":1}`} {
+		mcpIsError(t, mcpCallTool(t, s, "list_prefixes", bad), "Invalid arguments")
+	}
+	mcpIsError(t, mcpCallTool(t, fixtureServer(t), "list_prefixes", `{"asn":64500}`), "not loaded")
+	mcpIsError(t, mcpCallTool(t, fixtureServer(t), "list_prefixes", `{"organization":"example-net"}`), "not loaded")
 }
