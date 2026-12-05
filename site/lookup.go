@@ -459,6 +459,11 @@ type geoRecord struct {
 		Longitude *float64 `maxminddb:"longitude"`
 		TimeZone  string   `maxminddb:"time_zone"`
 	} `maxminddb:"location"`
+	// Written by the builder only as true (a /24 the hosting pings show to be
+	// anycast); absent means not known, never "not anycast". New layout only.
+	Traits struct {
+		IsAnycast bool `maxminddb:"is_anycast"`
+	} `maxminddb:"traits"`
 
 	// Set by norm(): the record had country.iso_code, so it is in the new layout
 	// and a missing is_in_european_union means "not in the EU".

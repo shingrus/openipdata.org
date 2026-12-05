@@ -36,6 +36,7 @@ type ipJSON struct {
 	Org           string   `json:"org,omitempty"`
 	Prefix        string   `json:"prefix,omitempty"`
 	Connection    string   `json:"connection,omitempty"`     // residential, mobile (per /24), isp, business, education, government or hosting (network category; information only, never in the score)
+	Anycast       bool     `json:"anycast,omitempty"`        // true only when the hosting pings measured the /24 as anycast; absent = not known, not "no"; information only, never in the score
 	CloudProvider string   `json:"cloud_provider,omitempty"` // from the risk file: aws, google, azure, ...; information only
 	CloudRegion   string   `json:"cloud_region,omitempty"`
 	KnownBot      string   `json:"known_bot,omitempty"`      // a verified crawler or fetcher's slug (googlebot, gptbot, ...); not a risk
@@ -85,7 +86,7 @@ func jsonNames(v any) []string {
 func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	g, n, info := s.addrData(a)
 	out := ipJSON{IP: a.String(), ContinentCode: g.Continent.Code, ContinentName: g.Continent.Names.EN, TimeZone: g.Location.TimeZone, CountryCode: g.CountryCode, CountryName: g.CountryName, CityName: g.CityName,
-		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix, Connection: info.Conn}
+		ASN: info.ASN, ASName: firstNonEmpty(info.Handle, strings.TrimSpace(n.Name)), Org: strings.TrimSpace(n.Org), Prefix: info.Prefix, Connection: info.Conn, Anycast: g.Traits.IsAnycast}
 	r, st := s.riskCheck(a)
 	if st != riskUnknown {
 		out.CloudProvider, out.CloudRegion = r.CloudProvider, r.CloudRegion
