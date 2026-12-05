@@ -34,3 +34,23 @@ func TestAnycastInJSONAndMCP(t *testing.T) {
 		t.Errorf("mcp record without the trait has anycast: %v", rs[1])
 	}
 }
+
+func TestSummarizeIPsAnycast(t *testing.T) {
+	s, err := newServer("testdata/lookup-geo-anycast.mmdb", "testdata/lookup-asn.mmdb", "X-Real-IP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.public = func(a netip.Addr) bool { return !a.IsLoopback() && !a.IsPrivate() }
+	flags := func(ips ...string) map[string]any {
+		args, _ := json.Marshal(map[string]any{"ips": ips})
+		res := mcpCallTool(t, s, "summarize_ips", string(args))
+		f, _ := res["structuredContent"].(map[string]any)["flags"].(map[string]any)
+		return f
+	}
+	if f := flags("198.18.9.7", "198.18.9.8", "203.0.113.9"); f["anycast"] != float64(2) {
+		t.Errorf("flags: %v", f)
+	}
+	if f := flags("203.0.113.9"); f["anycast"] != nil {
+		t.Errorf("flags without anycast: %v", f)
+	}
+}
