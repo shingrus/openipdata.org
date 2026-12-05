@@ -22,6 +22,7 @@
 .code{position:relative}
 .code pre{margin:0;padding:14px 56px 14px 20px;overflow-x:auto;font:400 13px/1.6 "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .code .cp{position:absolute;top:10px;right:14px}
+.code i{font-style:normal;color:var(--muted)}
 .small{margin-top:16px;padding-inline:2px;font-size:13px;line-height:1.7;color:var(--muted)}
 @media (max-width:700px){
   .lede{padding-inline:16px}

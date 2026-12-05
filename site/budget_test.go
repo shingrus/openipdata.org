@@ -18,6 +18,7 @@ package main
 import (
 	"io"
 	"log"
+	"net/netip"
 	"os"
 	"runtime"
 	"slices"
@@ -42,6 +43,7 @@ var pageBudgets = []pageBudget{
 	{"/", 13000, 4700, 110000, 2000 * time.Microsecond},                                    // 11634, 4239, 75278, 27µs (home heading and Database panel, 2026-11-20; 10185, 3888, 59609, 25µs before)
 	{"/download", 21000, 6900, 40000, 2000 * time.Microsecond},                             // 18649, 6240, 25772, 3µs
 	{"/bulk-ip-lookup", 16200, 5500, 30000, 2000 * time.Microsecond},                       // 14711, 5004, 22714, 2µs
+	{"/api", 27000, 8600, 42200, 2000 * time.Microsecond},                                  // new page (2026-12-05): measured 24508 raw, 7804 gz, 38357 alloc
 	{"/mcp", 16450, 5720, 26300, 2000 * time.Microsecond},                                  // 14951, 5200, 23898, 2µs (new page, 2026-12-05)
 	{"/geolite2-alternative", 24600, 7800, 56000, 2000 * time.Microsecond},                 // 24412, 7617, 51027, 7µs with the My IP link in the lookup bar (2026-12-05, +163 raw on every page but the visitor's); 24363, 7612, 51028, 6µs with "MaxMind GeoLite2" on the page (2026-12-02, owner; alloc limit 51000 -> 56000: it sat at the measured value); 24252, 7587, 50772, 7µs with chart.js, its data block and cursor CSS (2026-11-29, owner approved; gz limit was 7450, raw unchanged; 21874, 6798 before); 22158, 6796, 46516, 4µs with the score history chart of 3 points (2026-11-22, owner agreed; was 19300/6150/40000 for 18258, 5799, 28084 without a chart; a longer history draws a longer chart); 17505, 5597, 27380, 3µs 17505, 5597, 27380, 3µs (new page, 2026-11-21)
 	{"/blog", 12100, 4700, 22000, 2000 * time.Microsecond},                                 // MCP footer link (owner, 2026-12-05): limits 12000/4650 -> 12100/4700 for 12010, 4657; 11825, 4619, 19802, 2µs (eight posts, the cap of a list page since 2026-12-04); 10917, 4246, 18602, 2µs (new page, 2026-11-22; six posts)
@@ -71,9 +73,10 @@ func TestPageBudgets(t *testing.T) {
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	main, _ := asnServer(t)
-	pfx := prefixServer(t)                   // the fixture with prefix pages; documentation addresses count as public there
-	pfx.useRisk("testdata/lookup-risk.mmdb") // /?203.0.113.5 carries the Risk panel (hosting, low)
-	hist := historyServer(t)                 // /status with a score history
+	main.apiEx = netip.MustParseAddr("203.0.113.9") // /api shows the real answer for the example address; the fixtures hold documentation addresses
+	pfx := prefixServer(t)                          // the fixture with prefix pages; documentation addresses count as public there
+	pfx.useRisk("testdata/lookup-risk.mmdb")        // /?203.0.113.5 carries the Risk panel (hosting, low)
+	hist := historyServer(t)                        // /status with a score history
 	const runs = 40
 	for _, c := range pageBudgets {
 		s := main

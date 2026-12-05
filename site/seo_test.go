@@ -234,7 +234,7 @@ func TestSitemaps(t *testing.T) {
 	}
 
 	main, pages := check("/sitemap.xml")
-	if !strings.Contains(main, "<urlset") || fmt.Sprint(pages.URLs) != fmt.Sprint(slices.Concat([]string{"https://openipdata.org/", "https://openipdata.org/geolite2-alternative", "https://openipdata.org/download", "https://openipdata.org/bulk-ip-lookup", "https://openipdata.org/mcp"}, blogURLs(), []string{"https://openipdata.org/top-asn-by-ip-address", "https://openipdata.org/top-asn-by-ipv6",
+	if !strings.Contains(main, "<urlset") || fmt.Sprint(pages.URLs) != fmt.Sprint(slices.Concat([]string{"https://openipdata.org/", "https://openipdata.org/geolite2-alternative", "https://openipdata.org/download", "https://openipdata.org/bulk-ip-lookup", "https://openipdata.org/api", "https://openipdata.org/mcp"}, blogURLs(), []string{"https://openipdata.org/top-asn-by-ip-address", "https://openipdata.org/top-asn-by-ipv6",
 		"https://openipdata.org/top-organizations-by-ip-address", "https://openipdata.org/list-of-countries-by-ipv4-allocation"})) {
 		t.Errorf("pages %v", pages.URLs)
 	}

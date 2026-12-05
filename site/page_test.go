@@ -207,13 +207,13 @@ func TestHomeHeadingAndDatabasePanel(t *testing.T) {
 	if b := fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9").Body.String(); !strings.Contains(b, "<h2>Lisbon</h2>") {
 		t.Error("the place is not an h2 on the visitor page")
 	}
-	// The API panel head has no link (removed 2026-11-20); the Database head links /download.
+	// The API panel head links the docs and the MCP page (2026-12-05); the Database head links /download.
 	for name, b := range map[string]string{
 		"visitor": fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9").Body.String(),
 		"lookup":  get(s, "GET", "/?203.0.113.9").Body.String(),
 	} {
-		if !strings.Contains(b, `<div class="head"><h2>API</h2></div>`) {
-			t.Errorf("%s: API head is not only the heading", name)
+		if !strings.Contains(b, `<div class="head"><h2>API</h2><span class="r"><a href="/api">Docs</a> · <a href="/mcp">MCP &rarr;</a></span></div>`) {
+			t.Errorf("%s: API head lacks the docs and MCP links", name)
 		}
 	}
 	if b := fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9").Body.String(); !strings.Contains(b, `<div class="head"><h2>Database</h2><a class="r" href="/download">Download &rarr;</a></div>`) {

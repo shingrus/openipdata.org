@@ -122,6 +122,8 @@ type server struct {
 	dl         dlCache                   // the rendered /download page
 	bulk       bulkCache                 // the rendered GET /bulk-ip-lookup page
 	mcp        mcpCache                  // the rendered GET /mcp page
+	api        apiCache                  // the rendered GET /api page
+	apiEx      netip.Addr                // the address of the example answer on /api
 	mcpURL     string                    // MCP_URL: where the MCP endpoint is
 	mcpHost    string                    // host (and port) of MCP_URL: the only thing served there
 	mcpEP      string                    // path of MCP_URL
@@ -239,6 +241,7 @@ func newServer(geoPath, asnPath, realIP string) (*server, error) {
 		tmpl: tmpl, csp: csp(), fonts: map[string][]byte{},
 		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, risk: &mmdbFile{wantType: riskDBType, setting: "RISK_MMDB"}, asnf: &asnFile{},
 		realIP: realIP, public: isPublic, share: true, origin: defaultOrigin,
+		apiEx:   netip.MustParseAddr(apiExampleIP),
 		started: time.Now(), now: time.Now,
 	}
 	for _, name := range []string{"geist-latin.woff2", "geist-mono-latin.woff2"} {
@@ -372,6 +375,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveDownload(w, r)
 	case p == bulkPath:
 		s.serveBulk(w, r)
+	case p == apiPath:
+		s.serveAPIPage(w, r)
 	case p == comparePath:
 		s.serveCompare(w, r)
 	case p == blogPath || strings.HasPrefix(p, blogPath+"/"):

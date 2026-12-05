@@ -367,6 +367,7 @@ func (s *server) mainSitemap() *cachedPage {
 	b = appendURL(b, eo, comparePath, mods[0])
 	b = appendURL(b, eo, downloadPath, mods[1])
 	b = appendURL(b, eo, bulkPath, "")
+	b = appendURL(b, eo, apiPath, "")
 	b = appendURL(b, eo, mcpPath, "")
 	if len(blogPosts) > 0 { // static per binary, so the cache key needs nothing for it
 		b = appendURL(b, eo, blogPath, lastmod(blogNewest()))

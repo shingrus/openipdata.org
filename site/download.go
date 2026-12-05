@@ -277,6 +277,7 @@ func (s *server) llmsText() string {
 	b.WriteString("[CC0 1.0](" + cc0URL + "). " + sourcesText + "\n")
 	b.WriteString("\n## Pages\n\n")
 	b.WriteString("- [Download](" + o + downloadPath + ")\n")
+	b.WriteString("- [API reference](" + o + apiPath + "): endpoints, every JSON field, limits and examples\n")
 	b.WriteString("- [Bulk IP lookup](" + o + bulkPath + "): up to 1000 addresses at once, as a table or CSV\n")
 	if len(blogPosts) > 0 {
 		b.WriteString("- [Blog](" + o + blogPath + "): updates to the database, new sources and measurements\n")
