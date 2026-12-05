@@ -365,6 +365,25 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 		}
 		stats = append(stats, cityStats...)
 	}
+	if anycastFile != "" {
+		// Last: information only, it never changes a country or a city.
+		if index == nil {
+			return stats, errors.New("-anycast needs -geonames")
+		}
+		counts, err := applyAnycast(writer, anycastFile, index)
+		if err != nil {
+			return stats, fmt.Errorf("%s: %w", filepath.Base(anycastFile), err)
+		}
+		if counts.skippedFile {
+			// On stdout, so build-mmdb reports the mark as skipped (it parses this line).
+			fmt.Printf("anycast: skipped: fewer than %d site columns that GeoNames places\n", pingMinColumn)
+		} else {
+			fmt.Println(counts)
+			if counts.ignored > 0 {
+				fmt.Printf("anycast: %d site columns ignored\n", counts.ignored)
+			}
+		}
+	}
 	return stats, writeAtomic(writer, outPath)
 }
 

@@ -847,6 +847,9 @@ type BuildMMDBOutput struct {
 	// /24s of the ping file that gave at least one such time.
 	PingCity         string `json:"ping_city"`
 	PingCityNetworks int    `json:"ping_city_networks,omitempty"`
+	// AnycastNetworks counts the /24s the builder marked anycast (-anycast; the same file and the same
+	// conditions as PingCity; information only).
+	AnycastNetworks int `json:"anycast_networks,omitempty"`
 	// GeoNamesAll is "on" when the build passed the full GeoNames list (-geonames-all; it needs
 	// GeoNames), so a city the main list does not place is looked up in it, or "skipped: no
 	// GeoNames" / "skipped: no full list" / "skipped: full list unreadable".
@@ -884,6 +887,9 @@ var pingCountrySkipped = regexp.MustCompile(`(?m)^ping-country: skipped: `)
 
 // pingCitySummary matches mmdbbuilder's "ping-city: R times, S skipped, N /24s".
 var pingCitySummary = regexp.MustCompile(`(?m)^ping-city: \d+ times, \d+ skipped, (\d+) /24s$`)
+
+// anycastSummary matches mmdbbuilder's "anycast: R rows, A /24s anycast, M /24s marked, N without a record".
+var anycastSummary = regexp.MustCompile(`(?m)^anycast: \d+ rows, \d+ /24s anycast, (\d+) /24s marked, \d+ without a record$`)
 
 // pingCitySkipped matches mmdbbuilder's line for a ping file whose sites GeoNames does not place.
 var pingCitySkipped = regexp.MustCompile(`(?m)^ping-city: skipped: `)
@@ -1077,7 +1083,7 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 		}
 		pingArgs, pingStatus = p.pingCountryArgs(true)
 		if len(pingArgs) == 2 { // the city check takes the same file
-			pingArgs = append(pingArgs, pingCityFlag, pingArgs[1])
+			pingArgs = append(pingArgs, pingCityFlag, pingArgs[1], anycastFlag, pingArgs[1]) // the city check and the anycast mark take the same file
 		}
 		coordinates = "on"
 		if strings.HasPrefix(status, "stale: ") {
@@ -1089,7 +1095,7 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	guesses := slices.Concat(asnMainArgs, holderArgs, []string{fallbackFlag}) // the flags of the guesses; the retry without GeoNames passes the same ones
 	extra = append(extra, guesses...)
 	extra = append(extra, rttArgs...)  // -rtt-country and -rtt-city; not in guesses: the retry without GeoNames must not pass them
-	extra = append(extra, pingArgs...) // -ping-country and -ping-city, the same
+	extra = append(extra, pingArgs...) // -ping-country, -ping-city and -anycast, the same
 	// the city check runs: it may move a country to a clearly fitting neighbour city
 	if slices.Contains(rttArgs, rttCityFlag) || slices.Contains(pingArgs, pingCityFlag) {
 		extra = append(extra, rttCityMoveFlag, strconv.Itoa(rttCityMoveKm))
@@ -1141,6 +1147,9 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	}
 	if pingCountrySkipped.MatchString(stdout) {
 		out.PingCountry = "skipped: sites not placed"
+	}
+	if m := anycastSummary.FindStringSubmatch(stdout); m != nil {
+		out.AnycastNetworks, _ = strconv.Atoi(m[1])
 	}
 	if m := pingCitySummary.FindStringSubmatch(stdout); m != nil {
 		out.PingCityNetworks, _ = strconv.Atoi(m[1])

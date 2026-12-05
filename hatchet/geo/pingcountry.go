@@ -36,6 +36,10 @@ const (
 	// its times of at most 30 ms are more disks next to the M-Lab reply times.
 	pingCityFlag = "-ping-city"
 
+	// anycastFlag gives the builder the same file to mark anycast /24s (anycast.go in mmdbbuilder);
+	// passed exactly when pingCityFlag is.
+	anycastFlag = "-anycast"
+
 	pingCountryFile = ping.RTTFile
 
 	// pingMaxAge: sync-hosting-ping runs monthly.

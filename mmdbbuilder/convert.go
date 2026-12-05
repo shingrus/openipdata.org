@@ -95,6 +95,7 @@ type flatRecord struct {
 	CityRegion  string   `maxminddb:"city_region"` // the GeoNames admin1 code that placed the city, when a row's region did
 	Latitude    *float64 `maxminddb:"latitude"`
 	Longitude   *float64 `maxminddb:"longitude"`
+	Anycast     bool     `maxminddb:"anycast"` // the /24 answered the ping sites too fast for one place (anycast.go)
 }
 
 // convertStats are the counts printed at the end (networks, never addresses).
@@ -108,6 +109,7 @@ type convertKey struct {
 	code, name, city, source, region string
 	lat, lon                         float64
 	hasLoc                           bool
+	anycast                          bool
 }
 
 // converter makes the new records; the same flat record gives the same map.
@@ -124,7 +126,7 @@ func enNames(en string) mmdbtype.Map {
 
 // record converts one flat record; it returns nil for a record with nothing to write.
 func (c *converter) record(r flatRecord) mmdbtype.Map {
-	key := convertKey{r.CountryCode, r.CountryName, r.CityName, r.CitySource, r.CityRegion, 0, 0, false}
+	key := convertKey{r.CountryCode, r.CountryName, r.CityName, r.CitySource, r.CityRegion, 0, 0, false, r.Anycast}
 	if r.Latitude != nil && r.Longitude != nil {
 		key.lat, key.lon, key.hasLoc = *r.Latitude, *r.Longitude, true
 	}
@@ -199,6 +201,10 @@ func (c *converter) build(k convertKey) mmdbtype.Map {
 	}
 	if k.source != "" {
 		rec["city_source"] = mmdbtype.String(k.source)
+	}
+	if k.anycast {
+		// The GeoIP2 City field name; written only when true.
+		rec["traits"] = mmdbtype.Map{"is_anycast": mmdbtype.Bool(true)}
 	}
 	if len(rec) == 0 {
 		return nil

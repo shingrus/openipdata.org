@@ -2,7 +2,7 @@
 //
 //	mmdbbuilder version
 //	mmdbbuilder asn -in <asn-ip/as> -out <ip2asn.mmdb> [-debug]
-//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...
+//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...
 //	mmdbbuilder risk -in <risk-input.csv.gz> -out <risk.mmdb>
 //	mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]
 //	mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]
@@ -35,6 +35,9 @@
 // every ping-time disk takes the country that holds at least half of the possible weight. See pingcountry.go.
 // -ping-city (the same file; needs -geonames) gives the city check of -rtt-city its ping times of at most
 // 30 ms as more disks; the check runs with either flag, last. See rttcity.go.
+// -anycast (the same file; needs -geonames) runs last: a /24 that two sites answered faster than one place can be near
+// both (distance - 100 km per ms of the two times >= 1000 km) gets anycast = true in its record; information
+// only. See anycast.go.
 // -rtt-city-move <km> (needs one of them): the city check may also move a /24 to a clearly fitting city of another country. See rttcity.go.
 // A layer named in -same-country applies only where the country so
 // far is the same or unknown. A layer named in -within-first is used only for
@@ -111,7 +114,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mmdbbuilder version")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder asn -in <asn-ip/as> -out <file.mmdb> [-debug]")
-	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...")
+	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-debug] <layer.csv.gz>...")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder risk -in <risk-input.csv.gz> -out <file.mmdb>")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]")
@@ -138,6 +141,7 @@ func runGeo(args []string) {
 	rttCity := flags.String("rtt-city", "", "speedtest-rtt.csv.gz (the file of -rtt-country; needs -geonames): after the guesses, a city outside a reply-time disk of its /24 (not from 70-geofeeds) is replaced by a network city that fits (87-rtt-network) or the most populous city of the country that fits (87-rtt-country)")
 	pingCountry := flags.String("ping-country", "", "hosting-rtt.csv.gz (prefix, then one column <CC>/<City> per measuring site with the ping time in ms; needs -geonames): right after -rtt-country and before the guesses, a /24 whose country has no place inside every ping-time disk takes the country that holds at least half of the possible places")
 	pingCity := flags.String("ping-city", "", "hosting-rtt.csv.gz (the file of -ping-country; needs -geonames): its times of at most 30 ms are more disks for the city check of -rtt-city, which then runs with either file")
+	anycast := flags.String("anycast", "", "hosting-rtt.csv.gz (the file of -ping-country; needs -geonames): last, a /24 that two sites answered too fast for one place (distance - 100 km per ms of the two times >= 1000 km) gets anycast=true in its record; information only")
 	kosovo := flags.Bool("kosovo", false, "relabel AL rows inside the prefixes of Kosovo holders (a fixed table, kosovo.go) as XK; the operator-statement layers 70-geofeeds, 39-github-geofeeds, 38-asn-geofeed and 68-cloud-regions keep their country")
 	rttCityMove := flags.Float64("rtt-city-move", 0, "km, needs -rtt-city or -ping-city (0 = off): at step C of the city check, when a /24 has an own-country city that fits and its smallest disk has a radius of at most this many km, the most populous city of any country inside every disk replaces it, with its country, if it is in another country and at least as populous (87-rtt-country)")
 	firstCountry := flags.String("first-country", "", "layer file names (comma-separated) whose rows apply only to the addresses where the first layer gives the row's country")
@@ -162,6 +166,10 @@ func runGeo(args []string) {
 		fmt.Fprintln(os.Stderr, "error: -ping-country needs -geonames")
 		os.Exit(2)
 	}
+	if *anycast != "" && *geonames == "" {
+		fmt.Fprintln(os.Stderr, "error: -anycast needs -geonames")
+		os.Exit(2)
+	}
 	if *pingCity != "" && *geonames == "" {
 		fmt.Fprintln(os.Stderr, "error: -ping-city needs -geonames")
 		os.Exit(2)
@@ -180,6 +188,7 @@ func runGeo(args []string) {
 	}
 	rttMoveKm = *rttCityMove
 	kosovoOn = *kosovo
+	anycastFile = *anycast
 	var index geoNames
 	var folded foldedNames
 	if *geonames != "" {
