@@ -240,8 +240,8 @@ func TestHomeVersusLookupHeaders(t *testing.T) {
 		{"home", "/", "127.0.0.1:1", "private, no-store", 200},
 		{"home unknown visitor", "/", "[::1]:1", "private, no-store", 200},
 		{"home empty query", "/?", "127.0.0.1:1", "private, no-store", 200},
-		{"lookup", "/?203.0.113.9", "127.0.0.1:1", "public, max-age=300", 200},
-		{"lookup not public", "/?10.0.0.1", "127.0.0.1:1", "public, max-age=300", 200},
+		{"lookup", "/?203.0.113.9", "127.0.0.1:1", lookupCache, 200},
+		{"lookup not public", "/?10.0.0.1", "127.0.0.1:1", lookupCache, 200},
 		{"bad", "/?1.2.3", "127.0.0.1:1", "no-store", 400},
 		{"redirect", "/?q=203.0.113.9", "127.0.0.1:1", "public, max-age=300", 302},
 	} {

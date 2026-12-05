@@ -414,6 +414,12 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// lookupCache is the cache of a lookup page (/?<ip>): a browser keeps it 5
+// minutes, a shared cache an hour (the risk data is rebuilt hourly). The same
+// URL answers JSON to a command-line client (isCLI, no-store), and Cloudflare
+// ignores Vary, so its cache rule for these pages must leave those clients out.
+const lookupCache = "public, max-age=300, s-maxage=3600"
+
 // serveHome answers "/": the visitor's own connection (no query), a lookup
 // (the raw query is one address), the redirect of the lookup form (q=<address>)
 // an AS number, a prefix (CIDR), or a name search, or the "bad" answer. Only a lookup page holds no visitor data, so only it
@@ -461,6 +467,7 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 		code, input, cache = http.StatusBadRequest, q.input, "no-store"
 		p = panel{Title: "Lookup", Msg: badMsg}
 	case "lookup":
+		cache = lookupCache
 		input = q.addr.String()
 		title = input + " · openipdata.org"
 		p = s.panelFor("Lookup", q.addr)

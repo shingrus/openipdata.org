@@ -66,10 +66,9 @@ a:hover{color:var(--accent)}
   font:500 20px "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.01em;outline:0;
 }
 .lookup input::placeholder{color:var(--faint)}
-.lookup button{
-  height:42px;padding:0 20px;border:0;border-radius:7px;cursor:pointer;
-  background:var(--accent);color:var(--accent-ink);font:600 14px/1 Geist,system-ui,sans-serif;white-space:nowrap;
-}
+.lookup button,.lookup a{height:42px;padding:0 20px;border-radius:7px;font:600 14px/1 Geist,system-ui,sans-serif;white-space:nowrap}
+.lookup button{border:0;cursor:pointer;background:var(--accent);color:var(--accent-ink)}
+.lookup a{display:grid;place-items:center;padding:0 14px;border:1px solid var(--line-2);color:var(--muted)}
 
 .panel{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .head{
@@ -91,7 +90,7 @@ dd,.cells b{min-width:0;font:500 16px "Geist Mono",ui-monospace,SFMono-Regular,M
 @media (max-width:700px){
   .lookup{margin-top:18px;height:54px;padding-left:14px;gap:8px}
   .lookup input,.lookup b{font-size:17px}
-  .lookup button{height:38px;padding:0 14px}
+  .lookup button,.lookup a{height:38px;padding:0 10px}
   dd{font-size:15px}
   .msg{padding:16px}
   .head,.note{padding-inline:16px}
