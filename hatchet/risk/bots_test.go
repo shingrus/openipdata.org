@@ -116,7 +116,7 @@ func TestBotSources(t *testing.T) {
 		}
 		seen[s.url] = true
 	}
-	want := "googlebot:crawler google-special:crawler google-fetcher:user bingbot:crawler gptbot:crawler oai-searchbot:crawler oai-adsbot:crawler chatgpt-user:user applebot:crawler perplexitybot:crawler perplexity-user:user duckduckbot:crawler claudebot:crawler ccbot:crawler ahrefsbot:crawler mojeekbot:crawler"
+	want := "googlebot:crawler google-special:crawler google-fetcher:user bingbot:crawler gptbot:crawler oai-searchbot:crawler oai-adsbot:crawler chatgpt-user:user applebot:crawler perplexitybot:crawler perplexity-user:user duckduckbot:crawler claudebot:crawler ccbot:crawler ahrefsbot:crawler mojeekbot:crawler seznambot:crawler yahoo-crawler:crawler mistralai-index:crawler mistralai-user:user amazonbot:crawler amzn-user:user amzn-searchbot:crawler"
 	if strings.Join(parts, " ") != want {
 		t.Errorf("sources %v", parts)
 	}
@@ -329,5 +329,73 @@ func TestReadBotsShrinkAfterOldCopy(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p.botPath("googlebot")); !strings.Contains(string(b), "10.0.0.0/8") {
 		t.Error("copy not replaced")
+	}
+}
+
+func parsePage(t *testing.T, body string) *botSet {
+	t.Helper()
+	s, err := parseBotPage(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return s
+}
+
+// Amazon's pages: the JSON sits once as text inside <code class="container">, with bare
+// addresses (Amazonbot, user fetcher) or ip_prefix keys (SearchBot).
+func TestParseBotPage(t *testing.T) {
+	bare := `<html><body><pre><code class="container">{ &quot;creationTime&quot;: &quot;2026-12-01&quot;, &quot;prefixes&quot;: [ { &quot;ipv4Prefix&quot;: &quot;3.81.245.78&quot; }, { &quot;ipv4Prefix&quot;: &quot;3.81.245.79&quot; }, { &quot;ipv6Prefix&quot;: &quot;2600:1f28:365::1&quot; } ] }</code></pre></body></html>`
+	if got := listOf(parsePage(t, bare)); !slices.Equal(got, []string{"3.81.245.78/32", "3.81.245.79/32", "2600:1f28:365::1/128"}) {
+		t.Errorf("bare %v", got)
+	}
+	raw := "<p>x</p><pre><code class=\"container\">{\"prefixes\":[{\"ip_prefix\":\"3.81.245.78/32\"},{\"ip_prefix\":\"3.81.0.0/16\"}]}</code></pre>"
+	if got := listOf(parsePage(t, raw)); !slices.Equal(got, []string{"3.81.245.78/32", "3.81.0.0/16"}) {
+		t.Errorf("ip_prefix %v", got)
+	}
+	// the first marker wins
+	two := `<code class="container">{"prefixes":[{"ipv4Prefix":"3.81.245.78"}]}</code><code class="container">{"prefixes":[{"ipv4Prefix":"3.81.245.79"}]}</code>`
+	if got := listOf(parsePage(t, two)); !slices.Equal(got, []string{"3.81.245.78/32"}) {
+		t.Errorf("two %v", got)
+	}
+	for name, body := range map[string]string{
+		"no marker":    `<html><pre>{"prefixes":[{"ipv4Prefix":"3.81.245.78"}]}</pre></html>`,
+		"unterminated": `<code class="container">{"prefixes":[{"ipv4Prefix":"3.81.245.78"}]}`,
+		"bad json":     `<code class="container">not json</code>`,
+		"no prefix":    `<code class="container">{"prefixes":[]}</code>`,
+		"empty":        ``,
+	} {
+		if s, err := parseBotPage(strings.NewReader(body)); err == nil {
+			t.Errorf("%s accepted: %v", name, s.list)
+		}
+	}
+}
+
+// A page source reads its saved copy as a page too.
+func TestReadBotsPage(t *testing.T) {
+	page := `<code class="container">{"prefixes":[{"ipv4Prefix":"66.249.64.1"},{"ipv4Prefix":"66.249.64.2"}]}</code>`
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, page)
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	p := botPipe(t, &now, map[string]string{"amazonbot": srv.URL})
+	res, err := p.readBots(context.Background())
+	if err != nil || res.BySlug["amazonbot"] != 2 {
+		t.Fatalf("%v %v", res.BySlug, err)
+	}
+	// within 12 hours the saved page is parsed, not fetched
+	now = now.Add(time.Hour)
+	res, err = p.readBots(context.Background())
+	if err != nil || res.BySlug["amazonbot"] != 2 || hits.Load() != 1 {
+		t.Fatalf("saved: %v %v hits %d", res.BySlug, err, hits.Load())
+	}
+	// a page that lost its marker falls back to the saved copy
+	page = `<html>moved</html>`
+	now = now.Add(24 * time.Hour)
+	res, err = p.readBots(context.Background())
+	if err != nil || res.BySlug["amazonbot"] != 2 {
+		t.Fatalf("fallback: %v %v", res.BySlug, err)
 	}
 }

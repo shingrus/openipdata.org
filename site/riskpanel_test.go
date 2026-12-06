@@ -731,17 +731,17 @@ func TestAttackerPair(t *testing.T) {
 // TestBotNames pins the slugs and kinds: they are copies of mmdbbuilder riskBotOrder and riskBots.
 func TestBotNames(t *testing.T) {
 	var got []string
-	for _, slug := range strings.Fields("googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot") {
+	for _, slug := range strings.Fields("googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot seznambot yahoo-crawler mistralai-index mistralai-user amazonbot amzn-user amzn-searchbot") {
 		b, ok := botNames[slug]
 		if !ok || b.name == "" {
 			t.Errorf("%s missing", slug)
 		}
 		got = append(got, slug+":"+b.kind)
 	}
-	if len(botNames) != 16 {
+	if len(botNames) != 23 {
 		t.Errorf("%d bots", len(botNames))
 	}
-	want := "googlebot:crawler google-special:crawler google-fetcher:user bingbot:crawler gptbot:crawler oai-searchbot:crawler oai-adsbot:crawler chatgpt-user:user applebot:crawler perplexitybot:crawler perplexity-user:user duckduckbot:crawler claudebot:crawler ccbot:crawler ahrefsbot:crawler mojeekbot:crawler"
+	want := "googlebot:crawler google-special:crawler google-fetcher:user bingbot:crawler gptbot:crawler oai-searchbot:crawler oai-adsbot:crawler chatgpt-user:user applebot:crawler perplexitybot:crawler perplexity-user:user duckduckbot:crawler claudebot:crawler ccbot:crawler ahrefsbot:crawler mojeekbot:crawler seznambot:crawler yahoo-crawler:crawler mistralai-index:crawler mistralai-user:user amazonbot:crawler amzn-user:user amzn-searchbot:crawler"
 	if strings.Join(got, " ") != want {
 		t.Errorf("bots %v", got)
 	}

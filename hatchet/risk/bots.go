@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"openipdata.org/hatchet/download"
@@ -32,27 +34,35 @@ const (
 // botSource is one published range file. kind is crawler or user (a fetch a person triggered).
 type botSource struct {
 	slug, kind, url string
+	html            bool // the JSON is embedded in a page (see parseBotPage)
 }
 
 // botSources is the fixed list; the builder keeps a copy of the slugs and kinds
 // (mmdbbuilder riskBots) and the site of the slugs, kinds and display names; tests pin them.
 var botSources = []botSource{
-	{"googlebot", "crawler", "https://developers.google.com/search/apis/ipranges/googlebot.json"},
-	{"google-special", "crawler", "https://developers.google.com/search/apis/ipranges/special-crawlers.json"},
-	{"google-fetcher", "user", "https://developers.google.com/search/apis/ipranges/user-triggered-fetchers-google.json"},
-	{"bingbot", "crawler", "https://www.bing.com/toolbox/bingbot.json"},
-	{"gptbot", "crawler", "https://openai.com/gptbot.json"},
-	{"oai-searchbot", "crawler", "https://openai.com/searchbot.json"},
-	{"oai-adsbot", "crawler", "https://openai.com/adsbot.json"},
-	{"chatgpt-user", "user", "https://openai.com/chatgpt-user.json"},
-	{"applebot", "crawler", "https://search.developer.apple.com/applebot.json"},
-	{"perplexitybot", "crawler", "https://www.perplexity.ai/perplexitybot.json"},
-	{"perplexity-user", "user", "https://www.perplexity.ai/perplexity-user.json"},
-	{"duckduckbot", "crawler", "https://duckduckgo.com/duckduckbot.json"},
-	{"claudebot", "crawler", "https://claude.com/crawling/bots.json"},
-	{"ccbot", "crawler", "https://index.commoncrawl.org/ccbot.json"},
-	{"ahrefsbot", "crawler", "https://api.ahrefs.com/v3/public/crawler-ip-ranges"},
-	{"mojeekbot", "crawler", "https://www.mojeek.com/mojeekbot.json"},
+	{"googlebot", "crawler", "https://developers.google.com/search/apis/ipranges/googlebot.json", false},
+	{"google-special", "crawler", "https://developers.google.com/search/apis/ipranges/special-crawlers.json", false},
+	{"google-fetcher", "user", "https://developers.google.com/search/apis/ipranges/user-triggered-fetchers-google.json", false},
+	{"bingbot", "crawler", "https://www.bing.com/toolbox/bingbot.json", false},
+	{"gptbot", "crawler", "https://openai.com/gptbot.json", false},
+	{"oai-searchbot", "crawler", "https://openai.com/searchbot.json", false},
+	{"oai-adsbot", "crawler", "https://openai.com/adsbot.json", false},
+	{"chatgpt-user", "user", "https://openai.com/chatgpt-user.json", false},
+	{"applebot", "crawler", "https://search.developer.apple.com/applebot.json", false},
+	{"perplexitybot", "crawler", "https://www.perplexity.ai/perplexitybot.json", false},
+	{"perplexity-user", "user", "https://www.perplexity.ai/perplexity-user.json", false},
+	{"duckduckbot", "crawler", "https://duckduckgo.com/duckduckbot.json", false},
+	{"claudebot", "crawler", "https://claude.com/crawling/bots.json", false},
+	{"ccbot", "crawler", "https://index.commoncrawl.org/ccbot.json", false},
+	{"ahrefsbot", "crawler", "https://api.ahrefs.com/v3/public/crawler-ip-ranges", false},
+	{"mojeekbot", "crawler", "https://www.mojeek.com/mojeekbot.json", false},
+	{"seznambot", "crawler", "https://search.seznam.cz/ipranges/seznambot.json", false},
+	{"yahoo-crawler", "crawler", "https://s.yimg.com/bo/crawling/ipranges/common-crawlers.json", false},
+	{"mistralai-index", "crawler", "https://mistral.ai/mistralai-index-ips.json", false},
+	{"mistralai-user", "user", "https://mistral.ai/mistralai-user-ips.json", false},
+	{"amazonbot", "crawler", "https://developer.amazon.com/amazonbot/ip-addresses/", true},
+	{"amzn-user", "user", "https://developer.amazon.com/amazonbot/live-ip-addresses/", true},
+	{"amzn-searchbot", "crawler", "https://developer.amazon.com/amazonbot/searchbot-ip-addresses/", true},
 }
 
 var errNotBotFile = errors.New("not the bot's file")
@@ -104,6 +114,7 @@ func parseBotFile(r io.Reader) (*botSet, error) {
 		Prefixes []struct {
 			V4 string `json:"ipv4Prefix"`
 			V6 string `json:"ipv6Prefix"`
+			IP string `json:"ip_prefix"`
 		} `json:"prefixes"`
 		IPs []struct {
 			IP string `json:"ip_address"`
@@ -117,11 +128,10 @@ func parseBotFile(r io.Reader) (*botSet, error) {
 	}
 	s := &botSet{seen: map[netip.Prefix]bool{}}
 	for _, e := range d.Prefixes {
-		if e.V4 != "" {
-			s.add(e.V4, false)
-		}
-		if e.V6 != "" {
-			s.add(e.V6, false)
+		for _, v := range []string{e.V4, e.V6, e.IP} {
+			if v != "" {
+				s.add(v, !strings.Contains(v, "/")) // Amazon's pages give a bare address
+			}
 		}
 	}
 	for _, e := range d.IPs {
@@ -131,6 +141,28 @@ func parseBotFile(r io.Reader) (*botSet, error) {
 		return nil, errNotBotFile
 	}
 	return s, nil
+}
+
+const botPageMarker = `<code class="container">`
+
+// parseBotPage reads a page that holds the JSON once as text inside <code class="container">
+// (Amazon's): the text up to the next </code>, HTML-unescaped, goes to parseBotFile. No marker,
+// no closing tag or a bad JSON is errNotBotFile or the decoder's error.
+func parseBotPage(r io.Reader) (*botSet, error) {
+	b, err := io.ReadAll(io.LimitReader(r, maxBotFile+1))
+	if err != nil {
+		return nil, err
+	}
+	text := string(b)
+	_, rest, ok := strings.Cut(text, botPageMarker)
+	if !ok {
+		return nil, errNotBotFile
+	}
+	body, _, ok := strings.Cut(rest, "</code>")
+	if !ok {
+		return nil, errNotBotFile
+	}
+	return parseBotFile(strings.NewReader(html.UnescapeString(body)))
 }
 
 // botResult is what the sources gave.
@@ -175,7 +207,7 @@ func (p *Pipeline) readBots(ctx context.Context) (botResult, error) {
 				continue
 			}
 		}
-		set, reason, err := p.readBot(ctx, bctx, client, src.slug, url)
+		set, reason, err := p.readBot(ctx, bctx, client, src, url)
 		if err != nil {
 			return res, err
 		}
@@ -194,10 +226,11 @@ func (p *Pipeline) readBots(ctx context.Context) (botResult, error) {
 }
 
 // readBot returns the prefixes of one source, or nil and a fixed reason.
-func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, slug, url string) (*botSet, string, error) {
+func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, src botSource, url string) (*botSet, string, error) {
+	slug := src.slug
 	path := p.botPath(slug)
 	if p.fresh(path, botCheckEvery) {
-		return p.parseSaved(path)
+		return p.parseSaved(path, src.html)
 	}
 	// What the saved copy was, to put it back when the new file is not usable.
 	old, _ := os.ReadFile(path)
@@ -211,12 +244,12 @@ func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, slug,
 	}
 	var oldN int
 	if len(old) > 0 {
-		if s, err := parseBotFile(bytes.NewReader(old)); err == nil {
+		if s, err := parseBotAs(bytes.NewReader(old), src.html); err == nil {
 			oldN = len(s.list)
 		}
 	}
 	if bctx.Err() != nil {
-		return p.botSavedOrOut(ctx, slug, path, "time budget")
+		return p.botSavedOrOut(ctx, src, path, "time budget")
 	}
 	status, err := fetchWithin(bctx, client, url, path, p.now(), botMaxAge, "bot "+slug, p.log)
 	if err != nil {
@@ -224,11 +257,11 @@ func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, slug,
 			return nil, "", err
 		}
 		if bctx.Err() != nil {
-			return p.botSavedOrOut(ctx, slug, path, "time budget")
+			return p.botSavedOrOut(ctx, src, path, "time budget")
 		}
 		return nil, "fetch failed", nil
 	}
-	set, perr := p.readSet(path)
+	set, perr := p.readSet(path, src.html)
 	if perr != nil && !errors.Is(perr, errNotBotFile) && !isDecode(perr) {
 		return nil, "", perr // our own file could not be opened
 	}
@@ -248,7 +281,7 @@ func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, slug,
 		}
 		if p.now().Sub(oldStamp) < botMaxAge {
 			p.log("collect: bots: %s: the new file is not usable, the saved copy stands in", slug)
-			return p.parseSaved(path)
+			return p.parseSaved(path, src.html)
 		}
 		return nil, "not the file", nil
 	}
@@ -257,20 +290,20 @@ func (p *Pipeline) readBot(ctx, bctx context.Context, client *http.Client, slug,
 }
 
 // botSavedOrOut uses the saved copy while it was confirmed within botMaxAge, else leaves the source out.
-func (p *Pipeline) botSavedOrOut(ctx context.Context, slug, path, reason string) (*botSet, string, error) {
+func (p *Pipeline) botSavedOrOut(ctx context.Context, src botSource, path, reason string) (*botSet, string, error) {
 	if ctx.Err() != nil {
 		return nil, "", ctx.Err()
 	}
 	if p.fresh(path, botMaxAge) {
-		p.log("collect: bots: %s: the time budget is spent, a saved copy stands in", slug)
-		return p.parseSaved(path)
+		p.log("collect: bots: %s: the time budget is spent, a saved copy stands in", src.slug)
+		return p.parseSaved(path, src.html)
 	}
 	return nil, reason, nil
 }
 
 // parseSaved parses a copy already on disk.
-func (p *Pipeline) parseSaved(path string) (*botSet, string, error) {
-	set, err := p.readSet(path)
+func (p *Pipeline) parseSaved(path string, page bool) (*botSet, string, error) {
+	set, err := p.readSet(path, page)
 	switch {
 	case err == nil:
 		return set, "", nil
@@ -281,13 +314,21 @@ func (p *Pipeline) parseSaved(path string) (*botSet, string, error) {
 	return nil, "", err
 }
 
-func (p *Pipeline) readSet(path string) (*botSet, error) {
+// parseBotAs parses a file as JSON or, with page set, as a page that embeds it.
+func parseBotAs(r io.Reader, page bool) (*botSet, error) {
+	if page {
+		return parseBotPage(r)
+	}
+	return parseBotFile(r)
+}
+
+func (p *Pipeline) readSet(path string, page bool) (*botSet, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return parseBotFile(f)
+	return parseBotAs(f, page)
 }
 
 // isDecode reports a JSON syntax or type error (a bad body, not a local failure).

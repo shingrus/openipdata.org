@@ -32,6 +32,7 @@ var botNames = map[string]struct{ name, kind string }{
 	"bingbot": {"Bingbot", "crawler"}, "gptbot": {"GPTBot", "crawler"}, "oai-searchbot": {"OAI-SearchBot", "crawler"}, "oai-adsbot": {"OAI-AdsBot", "crawler"},
 	"chatgpt-user": {"ChatGPT-User", "user"}, "applebot": {"Applebot", "crawler"}, "perplexitybot": {"PerplexityBot", "crawler"}, "perplexity-user": {"Perplexity-User", "user"},
 	"duckduckbot": {"DuckDuckBot", "crawler"}, "claudebot": {"ClaudeBot", "crawler"}, "ccbot": {"CCBot", "crawler"}, "ahrefsbot": {"AhrefsBot", "crawler"}, "mojeekbot": {"MojeekBot", "crawler"},
+	"seznambot": {"SeznamBot", "crawler"}, "yahoo-crawler": {"Yahoo crawler", "crawler"}, "mistralai-index": {"MistralAI-Index", "crawler"}, "mistralai-user": {"MistralAI-User", "user"}, "amazonbot": {"Amazonbot", "crawler"}, "amzn-user": {"Amazon user fetcher", "user"}, "amzn-searchbot": {"Amazon SearchBot", "crawler"},
 }
 
 var vpnSlugRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)

@@ -1279,7 +1279,7 @@ func TestRiskSpamSummaryLine(t *testing.T) {
 }
 
 func TestRiskBotTable(t *testing.T) {
-	if strings.Join(riskBotOrder, " ") != "googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot" {
+	if strings.Join(riskBotOrder, " ") != "googlebot google-special google-fetcher bingbot gptbot oai-searchbot oai-adsbot chatgpt-user applebot perplexitybot perplexity-user duckduckbot claudebot ccbot ahrefsbot mojeekbot seznambot yahoo-crawler mistralai-index mistralai-user amazonbot amzn-user amzn-searchbot" {
 		t.Errorf("order %v", riskBotOrder)
 	}
 	if len(riskBots) != len(riskBotOrder) {
@@ -1295,7 +1295,7 @@ func TestRiskBotTable(t *testing.T) {
 			t.Errorf("%s: kind %q", slug, riskBots[slug])
 		}
 	}
-	if users != 3 || riskBots["google-fetcher"] != "user" || riskBots["chatgpt-user"] != "user" || riskBots["perplexity-user"] != "user" {
+	if users != 5 || riskBots["google-fetcher"] != "user" || riskBots["chatgpt-user"] != "user" || riskBots["perplexity-user"] != "user" {
 		t.Errorf("user kinds %d", users)
 	}
 }

@@ -82,11 +82,11 @@ var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connectio
 
 // riskBotOrder is the list of known bots (verified crawlers and fetchers that publish their
 // ranges), in the order of hatchet/risk (a copy, pinned by a test there).
-var riskBotOrder = []string{"googlebot", "google-special", "google-fetcher", "bingbot", "gptbot", "oai-searchbot", "oai-adsbot", "chatgpt-user", "applebot", "perplexitybot", "perplexity-user", "duckduckbot", "claudebot", "ccbot", "ahrefsbot", "mojeekbot"}
+var riskBotOrder = []string{"googlebot", "google-special", "google-fetcher", "bingbot", "gptbot", "oai-searchbot", "oai-adsbot", "chatgpt-user", "applebot", "perplexitybot", "perplexity-user", "duckduckbot", "claudebot", "ccbot", "ahrefsbot", "mojeekbot", "seznambot", "yahoo-crawler", "mistralai-index", "mistralai-user", "amazonbot", "amzn-user", "amzn-searchbot"}
 
 // riskBots maps each slug to its kind, `crawler` or `user` (a fetch a person triggered); a slug
 // that is not here is a bad row.
-var riskBots = map[string]string{"googlebot": "crawler", "google-special": "crawler", "google-fetcher": "user", "bingbot": "crawler", "gptbot": "crawler", "oai-searchbot": "crawler", "oai-adsbot": "crawler", "chatgpt-user": "user", "applebot": "crawler", "perplexitybot": "crawler", "perplexity-user": "user", "duckduckbot": "crawler", "claudebot": "crawler", "ccbot": "crawler", "ahrefsbot": "crawler", "mojeekbot": "crawler"}
+var riskBots = map[string]string{"googlebot": "crawler", "google-special": "crawler", "google-fetcher": "user", "bingbot": "crawler", "gptbot": "crawler", "oai-searchbot": "crawler", "oai-adsbot": "crawler", "chatgpt-user": "user", "applebot": "crawler", "perplexitybot": "crawler", "perplexity-user": "user", "duckduckbot": "crawler", "claudebot": "crawler", "ccbot": "crawler", "ahrefsbot": "crawler", "mojeekbot": "crawler", "seznambot": "crawler", "yahoo-crawler": "crawler", "mistralai-index": "crawler", "mistralai-user": "user", "amazonbot": "crawler", "amzn-user": "user", "amzn-searchbot": "crawler"}
 
 // betterBot reports whether slug a beats slug b on one address: a crawler beats a user fetcher,
 // then the smaller slug; any slug beats none.
