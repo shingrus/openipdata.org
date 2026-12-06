@@ -68,7 +68,7 @@ func TestSEOHead(t *testing.T) {
 		srv    *server
 		target string
 	}{
-		{s, "/?2001:db8::1"}, {s, "/?1.2.3"}, {s, "/as64999"}, {s, "/asn-nope"}, {s, "/status"},
+		{s, "/?2001:db8::1"}, {s, "/?1.2.3"}, {s, "/as64999"}, {s, "/asn-nope"}, {s, "/ss"},
 		{ps, "/prefix/203.0.113.0/25"}, {ps, "/prefix/203.0.113.0/8"},
 	} {
 		w := get(c.srv, "GET", c.target)
@@ -76,14 +76,14 @@ func TestSEOHead(t *testing.T) {
 		if strings.Contains(body, `rel="canonical"`) || strings.Contains(body, `name="description"`) {
 			t.Errorf("%s (%d): canonical or description on a page that is not indexed", c.target, w.Code)
 		}
-		if w.Code != 200 || c.target == "/status" || strings.Contains(c.target, "/25") {
+		if w.Code != 200 || c.target == "/ss" || strings.Contains(c.target, "/25") {
 			if !strings.Contains(body, `<meta name="robots" content="noindex">`) && w.Code != 301 {
 				t.Errorf("%s (%d): no noindex", c.target, w.Code)
 			}
 		}
 	}
 	// A canonical link is never on a noindex page.
-	for _, target := range []string{"/", "/as64500", "/asn-example-net", "/top-asn-by-ip-address", "/prefix/203.0.113.0/25", "/?2001:db8::1", "/status"} {
+	for _, target := range []string{"/", "/as64500", "/asn-example-net", "/top-asn-by-ip-address", "/prefix/203.0.113.0/25", "/?2001:db8::1", "/ss"} {
 		body := get(ps, "GET", target).Body.String()
 		if strings.Contains(body, `content="noindex"`) && strings.Contains(body, `rel="canonical"`) {
 			t.Errorf("%s: noindex page with a canonical link", target)
@@ -172,9 +172,9 @@ func TestRobotsTxt(t *testing.T) {
 	if w := get(s, "POST", "/robots.txt"); w.Code != 405 {
 		t.Errorf("POST: %d", w.Code)
 	}
-	// /status and /report/ pages stay open to crawlers but carry noindex.
-	if body := get(s, "GET", "/status").Body.String(); !strings.Contains(body, `<meta name="robots" content="noindex">`) {
-		t.Error("/status has no noindex")
+	// /ss and /report/ pages stay open to crawlers but carry noindex.
+	if body := get(s, "GET", "/ss").Body.String(); !strings.Contains(body, `<meta name="robots" content="noindex">`) {
+		t.Error("/ss has no noindex")
 	}
 }
 
@@ -228,7 +228,7 @@ func TestSitemaps(t *testing.T) {
 	w := get(s, "GET", "/sitemap-index.xml")
 	var idx sitemapIndex
 	parseXML(t, w.Body.String(), &idx)
-	want := []string{"https://openipdata.org/sitemap.xml", "https://openipdata.org/sitemap-networks-1.xml", "https://openipdata.org/sitemap-organizations-1.xml", "https://openipdata.org/sitemap-countries.xml"}
+	want := []string{"https://openipdata.org/sitemap.xml", "https://openipdata.org/sitemap-networks-1.xml", "https://openipdata.org/sitemap-organizations-1.xml", "https://openipdata.org/sitemap-countries.xml", "https://openipdata.org/sitemap-ip-ranges.xml"}
 	if fmt.Sprint(idx.Sitemaps) != fmt.Sprint(want) || !strings.Contains(w.Body.String(), `xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"`) || w.Code != 200 {
 		t.Errorf("index %v", idx.Sitemaps)
 	}
@@ -302,7 +302,7 @@ func TestSitemapChunks(t *testing.T) {
 	var idx sitemapIndex
 	parseXML(t, get(s, "GET", "/sitemap-index.xml").Body.String(), &idx)
 	// 645 networks = 7 files; 5 organizations = 1 file.
-	if len(idx.Sitemaps) != 1+7+1+1 || idx.Sitemaps[0] != "https://openipdata.org/sitemap.xml" || idx.Sitemaps[7] != "https://openipdata.org/sitemap-networks-7.xml" || idx.Sitemaps[8] != "https://openipdata.org/sitemap-organizations-1.xml" {
+	if len(idx.Sitemaps) != 1+7+1+1+1 || idx.Sitemaps[0] != "https://openipdata.org/sitemap.xml" || idx.Sitemaps[7] != "https://openipdata.org/sitemap-networks-7.xml" || idx.Sitemaps[8] != "https://openipdata.org/sitemap-organizations-1.xml" {
 		t.Errorf("index %v", idx.Sitemaps)
 	}
 	seen := map[string]bool{}

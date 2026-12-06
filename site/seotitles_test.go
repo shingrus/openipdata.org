@@ -202,7 +202,7 @@ func TestOpenGraphOnIndexablePagesOnly(t *testing.T) {
 		}
 	}
 	// A page without a canonical link has none: lookups, status, search, errors, a report.
-	for _, target := range []string{"/?203.0.113.9", "/?nothing-here", "/status", "/as1", "/blog/page/2", "/asn-nothing"} {
+	for _, target := range []string{"/?203.0.113.9", "/?nothing-here", "/ss", "/as1", "/blog/page/2", "/asn-nothing"} {
 		body := get(s, "GET", target).Body.String()
 		if strings.Contains(body, `property="og:`) || strings.Contains(body, `name="twitter:`) {
 			t.Errorf("%s: Open Graph tags on a page that is not indexed", target)
@@ -311,7 +311,7 @@ func TestH1IsTheFirstHeading(t *testing.T) {
 	}{
 		{s, "/blog", "<h1>Blog</h1>"}, {s, "/blog/" + blogPosts[0].Slug, "<h1>" + blogPosts[0].Title + "</h1>"},
 		{s, "/as64500", "<h1>AS64500 Example Net</h1>"}, {s, "/asn-example-net", "<h1>Example Net</h1>"},
-		{ps, "/prefix/203.0.113.0/24", "<h1>203.0.113.0/24</h1>"}, {s, "/status", "<h1>Server</h1>"},
+		{ps, "/prefix/203.0.113.0/24", "<h1>203.0.113.0/24</h1>"}, {s, "/ss", "<h1>Server</h1>"},
 		{s, "/?203.0.113.9", "<h1>"}, {s, "/?1.2.3", "<h1>Lookup</h1>"}, {s, "/", "<h1 class=\"tag\">Free IP geolocation database</h1>"},
 		{s, "/api", "<h1>IP geolocation API</h1>"}, {s, "/mcp", "<h1>IP geolocation MCP server</h1>"},
 		{s, "/download", "<h1>IP geolocation database download</h1>"}, {s, "/top-asn-by-ip-address", "<h1>Top ASN by IPv4 addresses</h1>"},

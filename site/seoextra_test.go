@@ -177,7 +177,7 @@ func TestBreadcrumbs(t *testing.T) {
 		}
 	}
 	// None on noindex pages, errors, searches, lookup pages and the other pages.
-	for _, p := range []string{"/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/status", "/", "/top-asn-by-ip-address"} {
+	for _, p := range []string{"/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/ss", "/", "/top-asn-by-ip-address"} {
 		w := get(s, "GET", p)
 		if strings.Contains(w.Body.String(), "BreadcrumbList") {
 			t.Errorf("%s: breadcrumb (status %d)", p, w.Code)

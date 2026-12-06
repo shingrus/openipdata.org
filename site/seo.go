@@ -415,6 +415,7 @@ func (s *server) sitemapIndex(d *asnData) *cachedPage {
 			b = appendLoc(b, "sitemap", eo, "/sitemap-organizations-"+strconv.Itoa(k)+".xml")
 		}
 		b = appendLoc(b, "sitemap", eo, "/sitemap-countries.xml")
+		b = appendLoc(b, "sitemap", eo, rangesMap) // served from the ranges index alone; 503 until it is built
 		m.idx = newPage(append(b, "</sitemapindex>\n"...))
 	})
 	return m.idx
@@ -488,8 +489,12 @@ func (s *server) mainSitemap() *cachedPage {
 			rank = asn.Built
 		}
 	}
+	rng := ""
+	if idx := s.ranges.Load(); idx != nil {
+		rng = "x" + lastmod(idx.built) // the ranges page is listed only once the index is built
+	}
 	mods := [4]string{lastmod(home), lastmod(dl), lastmod(rank), lastmod(buildTime)}
-	key := s.origin + "|" + mods[0] + "|" + mods[1] + "|" + mods[2] + "|" + mods[3]
+	key := s.origin + "|" + mods[0] + "|" + mods[1] + "|" + mods[2] + "|" + mods[3] + "|" + rng
 	c := &s.smMain
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -504,6 +509,9 @@ func (s *server) mainSitemap() *cachedPage {
 	b = appendURL(b, eo, bulkPath, mods[3])
 	b = appendURL(b, eo, apiPath, mods[3])
 	b = appendURL(b, eo, mcpPath, mods[3])
+	if rng != "" {
+		b = appendURL(b, eo, rangesIndex, rng[1:])
+	}
 	if len(blogPosts) > 0 { // static per binary, so the cache key needs nothing for it
 		b = appendURL(b, eo, blogPath, lastmod(blogNewest()))
 		for i := range blogPosts {
@@ -538,6 +546,16 @@ func (s *server) serveSitemap(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		servePage(w, r, s.sitemapIndex(d), xmlType, seoCache)
+		return true
+	case rangesMap:
+		idx := s.ranges.Load()
+		if idx == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "60")
+			plain(w, http.StatusServiceUnavailable, "IP ranges are not loaded\n")
+			return true
+		}
+		servePage(w, r, s.rangesSitemap(idx), xmlType, seoCache)
 		return true
 	case "/sitemap-countries.xml":
 		d := s.asnf.data()

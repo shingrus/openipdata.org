@@ -1,0 +1,49 @@
+{{template "top" .}}{{if .Index}}<section class="panel">
+<div class="head"><h1>{{.Table.Title}}</h1><span class="r">{{.Table.Right}}</span></div>
+<table class="tbl">
+<thead><tr>{{range .Table.Cols}}<th{{if .Class}} class="{{.Class}}"{{end}}>{{.Name}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Table.Rows}}<tr>{{template "cells" .}}</tr>
+{{end}}</tbody>
+</table>
+<p class="note">Where the addresses are used, from the free <a href="/download">openipdata.org database</a>, not where a registry handed the block out. Rebuilt twice a day.</p>
+</section>
+{{else}}<section class="panel ar">
+<div class="head"><h1>{{.H1}}</h1><span class="r"><a href="{{.IdxHref}}">All countries</a>{{with .ASNHref}} · <a href="{{.}}">ASN list</a>{{end}}</span></div>
+<div class="cells">
+{{range .Cells}}<div><span>{{.K}}</span><b>{{.V}}</b></div>
+{{end}}</div>
+<div class="lede"><p>These ranges are geolocated: they list where the addresses are used, as our free <a href="/download">geolocation database</a> places them, not the country that registered the block. Merged into the fewest CIDR blocks.</p></div>
+</section>
+{{if .Files}}<section class="panel bx ar">
+<div class="head"><h2>Download</h2></div>
+<div class="cols">{{range .Files}}<div><div class="ep"><p class="mono"><b>{{.Label}}</b></p><p><a href="{{.Href}}">{{.Name}}</a> · {{.Lines}}</p>{{template "apicode" .Curl}}</div></div>
+{{end}}</div>
+</section>
+{{end}}{{if .IPSet}}<section class="panel bx ar">
+<div class="head"><h2>Block or allow {{.Name}}</h2></div>
+<div class="tabs">
+<input type="radio" name="bk" id="bk-ip" checked><input type="radio" name="bk" id="bk-ng"><input type="radio" name="bk" id="bk-al">
+<div class="tl"><label for="bk-ip">iptables</label><label for="bk-ng">nginx deny</label><label for="bk-al">nginx allow only</label></div>
+<div class="tps"><div class="tp">{{template "apicode" .IPSet}}</div><div class="tp">{{template "apicode" .Nginx}}</div><div class="tp">{{template "apicode" .NginxAllow}}</div></div>
+</div>
+</section>
+{{end}}{{if .Table.Rows}}{{with .Table}}<section class="panel">
+<div class="head"><h2>{{.Title}}</h2>{{if .Right}}<span class="r">{{.Right}}</span>{{end}}</div>
+<table class="tbl">
+<thead><tr>{{range .Cols}}<th{{if .Class}} class="{{.Class}}"{{end}}>{{.Name}}</th>{{end}}</tr></thead>
+<tbody>
+{{range .Rows}}<tr>{{template "cells" .}}</tr>
+{{end}}</tbody>
+</table>
+{{if .Note}}<p class="note">{{.Note}}</p>
+{{end}}</section>
+{{end}}{{end}}<section class="panel ar">
+<div class="head"><h2>Questions</h2></div>
+<details open><summary>Registered or located?</summary>
+<p class="lede">Located. These ranges are where the addresses are used, per our geolocation database. Registry lists show the country that a block was handed out to; they differ for cloud, VPN and mobile networks, which often use addresses far from the registered country.</p></details>
+<details><summary>How often is it updated?</summary>
+<p class="lede">Twice a day, from the same data as the free <a href="/download">MMDB database</a>. The lists are CC0 (<a href="{{.CC0}}">public domain</a>); coordinates and time zones elsewhere on the site come from <a href="{{.GeoNames}}">GeoNames (CC BY 4.0)</a>.</p></details>
+</section>
+<svg width="0" height="0" class="sy" aria-hidden="true"><symbol id="i-cp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/></symbol><symbol id="i-ck" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8.5 3.2 3.2L13 4.8"/></symbol></svg>
+{{end}}{{template "bottom" .}}

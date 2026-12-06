@@ -44,7 +44,7 @@ func TestDownloadPage(t *testing.T) {
 		"Rebuilt twice a day. Sources: " + sourcesList + ".",
 		alsoLine("download"), `<a href="https://www.geonames.org/">GeoNames (CC BY 4.0)</a>`, `<a href="https://creativecommons.org/publicdomain/zero/1.0/">Licence: CC0 1.0</a>`,
 		"country.iso_code, country.names.en, city.names.en, location.latitude, location.longitude, city_source", "GeoLite2-City layout", `value=""`,
-		`<footer class="foot"><a href="/download">Download</a><a href="/api">API</a><a href="/bulk-ip-lookup">Bulk lookup</a><a href="/mcp">MCP</a><a href="/geolite2-alternative">vs GeoLite2</a><a href="/blog">Blog</a><a href="/top-asn-by-ip-address">`,
+		`<footer class="foot"><div><b>Data</b><a href="/download">Download</a><a href="/api">API</a><a href="/mcp">MCP</a><a href="/bulk-ip-lookup">Bulk lookup</a></div><div><b>Lists</b><a href="/ip-ranges-by-country">IP ranges</a><a href="/top-asn-by-ip-address">Networks</a><a href="/top-organizations-by-ip-address">Organizations</a><a href="/list-of-countries-by-ipv4-allocation">Countries</a></div><div><b>About</b><a href="/geolite2-alternative">vs GeoLite2</a><a href="/blog">Blog</a></div></footer>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
@@ -117,7 +117,7 @@ func TestDownloadJSONLD(t *testing.T) {
 		t.Error("data block")
 	}
 	// A page without data blocks has none.
-	if strings.Contains(get(s, "GET", "/status").Body.String(), "ld+json") {
+	if strings.Contains(get(s, "GET", "/ss").Body.String(), "ld+json") {
 		t.Error("JSON-LD on the status page")
 	}
 }

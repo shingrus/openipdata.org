@@ -147,7 +147,7 @@ func TestBrowserRowPage(t *testing.T) {
 func TestBrowserRowOnlyOnTheVisitorPage(t *testing.T) {
 	s, m := shareServer(t)
 	hdr := []string{"X-Real-IP", "203.0.113.9", "User-Agent", macUA}
-	for _, target := range []string{"/?203.0.113.9", "/?1.2.3", "/?10.1.2.3", "/as64500", "/download", "/status"} {
+	for _, target := range []string{"/?203.0.113.9", "/?1.2.3", "/?10.1.2.3", "/as64500", "/download", "/ss"} {
 		b := fromPeer(s, target, "127.0.0.1:5000", hdr...).Body.String()
 		if strings.Contains(b, "<dt>Browser</dt>") || strings.Contains(b, `class="ic"`) || strings.Contains(b, "b-") && strings.Contains(b, `id="b-`) {
 			t.Errorf("%s has the Browser row or icons", target)

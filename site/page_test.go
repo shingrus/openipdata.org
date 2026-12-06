@@ -130,7 +130,10 @@ func TestStylePartsFollowThePage(t *testing.T) {
 	rs.useRisk("testdata/lookup-risk.mmdb")
 	as, _ := asnServer(t) // the network, organization and prefix pages are real pages only with ASN data
 	as.public = func(a netip.Addr) bool { return true }
+	as.buildRanges()
 	pages := map[string]string{
+		"ranges":        get(as, "GET", "/portugal-ip-ranges").Body.String(),
+		"ranges index":  get(as, "GET", "/ip-ranges-by-country").Body.String(),
 		"visitor":       fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", "203.0.113.9").Body.String(),
 		"unknown":       get(s, "GET", "/").Body.String(),
 		"lookup":        get(s, "GET", "/?203.0.113.9").Body.String(),
@@ -144,8 +147,8 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		"api":           get(s, "GET", "/api").Body.String(),
 		"mcp":           get(s, "GET", "/mcp").Body.String(),
 		"ranking":       get(as, "GET", "/top-asn-by-ip-address").Body.String(),
-		"status":        get(as, "GET", "/status").Body.String(),
-		"status, hist":  get(historyServer(t), "GET", "/status").Body.String(),
+		"status":        get(as, "GET", "/ss").Body.String(),
+		"status, hist":  get(historyServer(t), "GET", "/ss").Body.String(),
 		"bulk":          get(s, "GET", "/bulk-ip-lookup").Body.String(),
 		"compare":       get(s, "GET", "/geolite2-alternative").Body.String(),
 		"compare, hist": get(historyServer(t), "GET", "/geolite2-alternative").Body.String(),
@@ -241,7 +244,7 @@ func TestHomeHeadingAndDatabasePanel(t *testing.T) {
 		"network":  get(as, "GET", "/as64500").Body.String(),
 		"bulk":     get(s, "GET", "/bulk-ip-lookup").Body.String(),
 		"download": get(s, "GET", "/download").Body.String(),
-		"status":   get(s, "GET", "/status").Body.String(),
+		"status":   get(s, "GET", "/ss").Body.String(),
 	} {
 		for _, p := range []string{`class="tag"`, "<h2>Database</h2>", "Free for any use", "<span>Licence</span>"} {
 			if strings.Contains(b, p) {

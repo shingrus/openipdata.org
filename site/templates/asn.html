@@ -11,7 +11,7 @@
 {{end}}</div>
 </section>
 {{end}}{{range .Tables}}<section class="panel">
-<div class="head">{{if .H1}}<h1>{{.Title}}</h1>{{else}}<h2>{{.Title}}</h2>{{end}}{{if .Right}}<span class="r">{{.Right}}</span>{{end}}</div>
+<div class="head">{{if .H1}}<h1>{{.Title}}</h1>{{else}}<h2>{{.Title}}</h2>{{end}}{{if .Right}}<span class="r">{{.Right}}{{if .RightHref}} · <a href="{{.RightHref}}">{{.RightLink}}</a>{{end}}</span>{{end}}</div>
 <table class="tbl">
 <thead><tr>{{range .Cols}}<th{{if .Class}} class="{{.Class}}"{{end}}>{{.Name}}</th>{{end}}</tr></thead>
 <tbody>

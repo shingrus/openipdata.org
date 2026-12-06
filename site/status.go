@@ -1,6 +1,6 @@
 package main
 
-// GET /status: a page for the owner with the state of this process and of the
+// GET /ss: a page for the owner with the state of this process and of the
 // data it uses. No visitor statistics exist or are collected; nothing from the
 // request is used, no address, token or secret is shown.
 

@@ -196,7 +196,7 @@ func TestASNRoutes(t *testing.T) {
 			"<span>IPv4 prefixes</span><b>2</b>", "<span>IPv6 prefixes</span><b>1</b>", "<span>IPv4 addresses</span><b>512</b>",
 			`href="/api/as64500"`, "Same organization", `<a href="/as64501">AS64501</a>`, `<td class="h"><a href="/as64501">EXAMPLE-TWO</a></td>`, `<div class="w band"><div class="place s"><h2>Example Net</h2><p>#138 by IPv4 addresses</p></div></div>` + "\n" + `<div class="cells">`,
 			`<li><a href="/prefix/203.0.113.0/24">203.0.113.0/24</a>`, `<li><a href="/prefix/2001:db8::/32">2001:db8::/32</a>`, `value=""`,
-			`href="/top-asn-by-ip-address"`, `href="/top-asn-by-ipv6"`, `href="/top-organizations-by-ip-address"`, `href="/list-of-countries-by-ipv4-allocation"`,
+			`href="/top-asn-by-ip-address"`, `href="/top-organizations-by-ip-address"`, `href="/list-of-countries-by-ipv4-allocation"`,
 		}, []string{"AS64500</a>", "more networks", "Showing the first", `<svg class="map"`, "mapped", "<dl>", "<dt>", `class="conn w"`}},
 		{"upper case", "/AS64500", 301, "/as64500", nil, nil},
 		{"lower mixed", "/As64500", 301, "/as64500", nil, nil},
@@ -495,7 +495,7 @@ func TestASNNotLoaded(t *testing.T) {
 	os.WriteFile(garbage, []byte("this is not a database"), 0o644)
 	for name, path := range map[string]string{"missing": filepath.Join(dir, "none.sqlite3"), "not a database": garbage, "directory": dir, "unset": ""} {
 		s.useASN(path)
-		for _, target := range []string{"/as64500", "/AS64500", "/asn-example-net", "/top-asn-by-ip-address", "/top-asn-by-ipv6", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
+		for _, target := range []string{"/as64500", "/AS64500", "/asn-example-net", "/top-asn-by-ip-address", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
 			w := get(s, "GET", target)
 			want := 503
 			if target == "/AS64500" {
@@ -621,7 +621,7 @@ func TestASNStartWithoutThenFile(t *testing.T) {
 
 func TestASNCacheHeaders(t *testing.T) {
 	s, _ := asnServer(t)
-	for _, target := range []string{"/top-asn-by-ip-address", "/top-asn-by-ipv6", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
+	for _, target := range []string{"/top-asn-by-ip-address", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
 		w := get(s, "GET", target)
 		etag := w.Header().Get("ETag")
 		if !regexp.MustCompile(`^"[0-9a-f]{24}"$`).MatchString(etag) {
@@ -682,7 +682,7 @@ func TestASNCacheHeaders(t *testing.T) {
 
 func TestASNPagesHoldNoVisitorData(t *testing.T) {
 	s, _ := asnServer(t)
-	for _, target := range []string{"/as64500", "/as64999", "/asn-example-net", "/asn-nope", "/top-asn-by-ip-address", "/top-asn-by-ipv6", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation", "/api/as64500"} {
+	for _, target := range []string{"/as64500", "/as64999", "/asn-example-net", "/asn-nope", "/top-asn-by-ip-address", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation", "/api/as64500"} {
 		w := get(s, "GET", target, "X-Real-IP", "203.0.113.77")
 		if strings.Contains(w.Body.String(), "203.0.113.77") {
 			t.Errorf("%s: has the visitor address", target)
@@ -810,9 +810,9 @@ func TestASNNoCountryDash(t *testing.T) {
 // network pages no longer have a second copy.
 func TestFooterLinks(t *testing.T) {
 	s, _ := asnServer(t)
-	for _, target := range []string{"/", "/?2001:db8::1", "/as64500", "/as64999", "/asn-example-net", "/top-asn-by-ipv6", "/?q=zzzzqqq"} {
+	for _, target := range []string{"/", "/?2001:db8::1", "/as64500", "/as64999", "/asn-example-net", "/?q=zzzzqqq"} {
 		body := get(s, "GET", target).Body.String()
-		for _, l := range []string{"/top-asn-by-ip-address", "/top-asn-by-ipv6", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
+		for _, l := range []string{"/top-asn-by-ip-address", "/top-organizations-by-ip-address", "/list-of-countries-by-ipv4-allocation"} {
 			if n := strings.Count(body, `href="`+l+`"`); n != 1 {
 				t.Errorf("%s: %d links to %s, want 1", target, n, l)
 			}

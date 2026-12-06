@@ -1,6 +1,6 @@
 package main
 
-// The geo score history on /status: the worker writes one row per published
+// The geo score history on /ss: the worker writes one row per published
 // geo build into the table geo_scores of the ASN SQLite file; it is read while
 // the data loads and drawn once per load as one inline SVG plus a JSON data
 // block for static/chart.js (the hover cursor, only on pages with the chart;
@@ -38,7 +38,7 @@ var scoreSeries = []struct {
 
 const nSeries = 7
 
-// holdoutSeries is the internal holdout score: on /status only, not on the public chart.
+// holdoutSeries is the internal holdout score: on /ss only, not on the public chart.
 const holdoutSeries = 4
 
 // scorePoint is one published build; an unknown value is NaN.

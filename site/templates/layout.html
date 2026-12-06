@@ -55,7 +55,7 @@
 {{end}}{{end}}</section>
 {{end}}{{define "parts"}}{{range $i, $p := .}}{{if $i}}{{if $p.Sp}} {{else}} · {{end}}{{end}}{{if $p.Href}}<a href="{{$p.Href}}"{{if $p.Ext}} rel="nofollow noopener"{{end}}>{{$p.Text}}</a>{{else}}{{$p.Text}}{{end}}{{end}}{{end}}{{define "also"}}<p class="small">{{if ne . "api"}}<a href="/api">JSON API</a> · {{end}}{{if ne . "mcp"}}<a href="/mcp">MCP server</a> · {{end}}{{if ne . "download"}}<a href="/download">Download</a> · {{end}}<a href="/openapi.json">OpenAPI</a> · <a href="/geolite2-alternative">Compare with GeoLite2</a></p>
 {{end}}{{define "bottom"}}</main>
-<footer class="foot"><a href="/download">Download</a><a href="/api">API</a><a href="/bulk-ip-lookup">Bulk lookup</a><a href="/mcp">MCP</a><a href="/geolite2-alternative">vs GeoLite2</a><a href="/blog">Blog</a><a href="/top-asn-by-ip-address">Networks</a><a href="/top-asn-by-ipv6">IPv6</a><a href="/top-organizations-by-ip-address">Organizations</a><a href="/list-of-countries-by-ipv4-allocation">Countries</a><a href="/status">Status</a></footer>
+<footer class="foot"><div><b>Data</b><a href="/download">Download</a><a href="/api">API</a><a href="/mcp">MCP</a><a href="/bulk-ip-lookup">Bulk lookup</a></div><div><b>Lists</b><a href="/ip-ranges-by-country">IP ranges</a><a href="/top-asn-by-ip-address">Networks</a><a href="/top-organizations-by-ip-address">Organizations</a><a href="/list-of-countries-by-ipv4-allocation">Countries</a></div><div><b>About</b><a href="/geolite2-alternative">vs GeoLite2</a><a href="/blog">Blog</a></div></footer>
 </div>
 <script>{{.ThemeJS}}</script>
 {{if .Fill}}<script>{{.FillJS}}</script>

@@ -282,6 +282,7 @@ func (s *server) llmsText() string {
 	if len(blogPosts) > 0 {
 		b.WriteString("- [Blog](" + o + blogPath + "): updates to the database, new sources and measurements\n")
 	}
+	b.WriteString("- [IP ranges by country](" + o + rangesIndex + "): free CIDR lists of the IPv4 and IPv6 addresses located in each country, as pages and plain text\n")
 	b.WriteString("- [Free GeoLite2 alternative](" + o + comparePath + "): same MMDB layout, accuracy compared with GeoLite2 and DB-IP\n")
 	for _, rk := range rankings {
 		b.WriteString("- [" + rk.h1 + "](" + o + rk.path + ")\n")
@@ -294,6 +295,8 @@ func (s *server) llmsText() string {
 	b.WriteString("- " + o + "/prefix/<cidr>: one announced prefix\n")
 	b.WriteString("- " + o + "/api/as<number>: one network as JSON\n")
 	b.WriteString("- " + o + "/<country>-asn-list: the networks of one country (for example /united-kingdom-asn-list)\n")
+	b.WriteString("- " + o + "/<country>-ip-ranges: the IP ranges located in one country (for example /united-kingdom-ip-ranges)\n")
+	b.WriteString("- " + o + "/<country>-ipv4.txt and /<country>-ipv6.txt: the same ranges as plain text, one CIDR per line\n")
 	return b.String()
 }
 

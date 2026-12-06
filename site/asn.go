@@ -104,6 +104,7 @@ type asnData struct {
 	cbySlug   map[string]string // slug -> country code
 	cpMu      sync.Mutex
 	cpg       map[string]*cachedPage // country pages, rendered on the first request of each
+	cpr       map[string]*rangeIndex // the range index each cpg page was rendered with (its IP ranges link)
 	sm        sitemapSet             // sitemap files, built on demand (see seo.go)
 	idx       pfxIndex               // every announced prefix (see pfxindex.go)
 	scores    []scorePoint           // geo score history, oldest first (see scorechart.go)

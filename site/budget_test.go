@@ -61,11 +61,13 @@ var pageBudgets = []pageBudget{
 	{"/list-of-countries-by-ipv4-allocation", 14500, 4900, 30000, 2000 * time.Microsecond}, // 12884, 4377, 19946, 2µs
 	{"/as64500/prefixes.txt", 100, 100, 30000, 2000 * time.Microsecond},                    // 45, 60, 16020, 7µs
 	{"/asn-huge-net/prefixes.txt", 100, 70, 60000, 2000 * time.Microsecond},                // 13, 34, 35956, 24µs
-	{"/sitemap.xml", 2300, 480, 20000, 2000 * time.Microsecond},                            // 2063, 433, 8784, 2µs (ten posts, 2026-12-04: every post is listed, one line each); 1635, 371, 8208, 1µs (the blog list and six posts, 2026-11-22; was 990/320 for 896, 288); 896, 288, 8233, 12µs (main pages with lastmod, 2026-11-21; was the index: 550, 250)
+	{"/sitemap.xml", 2550, 510, 20000, 2000 * time.Microsecond},                            // limit 2300/480 -> 2550/510 (2026-12-05, owner): /ip-ranges-by-country is listed once the ranges index loads, +103 raw (2366 in production; the test loads no index); 2063, 433, 8784, 2µs (ten posts, 2026-12-04: every post is listed, one line each); 1635, 371, 8208, 1µs (the blog list and six posts, 2026-11-22; was 990/320 for 896, 288); 896, 288, 8233, 12µs (main pages with lastmod, 2026-11-21; was the index: 550, 250)
 	{"/sitemap-networks-1.xml", 38000, 2000, 80000, 2000 * time.Microsecond},               // 34295, 1812, 47277, 3µs
 	{"/llms.txt", 30000, 12000, 20000, 2000 * time.Microsecond},                            // owner 2026-12-05: llms.txt need not be tiny, limits 8050/3300 -> 30000/12000 (8087, 3222 with the seven MCP tool names); MCP server section (the endpoint line and the four tool names, owner brief 2026-12-05): limits 7800/3150 -> 8050/3300 for 7895, 3156; known_bot keys, the score rule and the crawler credit line, owner-agreed 2026-11-29: limits 7050/2860 -> 7800/3150 for 7077, 2857 (the sixteen slugs and the rule are the content asked for); attacker and botnet-feed keys, weight and the source credits (ipsum, C2IntelFeeds, ViriBack; the VPN lists), owner-approved 2026-11-29: limits 6200/2500 -> 7050/2860 for 6409, 2600; abuse row and key, owner-approved 2026-11-29: limits 5390/2195 -> 6200/2500 for 5639, 2270; risk key descriptions, owner asked 2026-11-29: limits 4050/1590 -> 5390/2195 for 4901, 1995 (was 3686, 1441); the nine risk field names of /json, Risk data, owner-approved 2026-11-28: limits 3600/1420 -> 4050/1590 for 3686, 1441; 3078, 1190, 9392, 1µs; raised 2026-11-18 for the agent Quick start (owner); 3483, 1359 with the GeoLite2 page line, 2026-11-21
 	{"/openapi.json", 11400, 2980, 19000, 2000 * time.Microsecond},                         // OpenAPI spec (owner 2026-12-05): 10369, 2707, 17178, 1µs
-	{"/status", 20200, 6600, 125000, 2000 * time.Microsecond},                              // 19575, 6286, 113380 to 114040, 47µs with chart.js (alloc limit 114000 -> 125000: the measured value sat at the limit), its data block and cursor CSS (2026-11-29, owner approved; limits were 18800/5920; 17197, 5423 before); 17170, 5412, 103938, 43µs (with a score history chart of 3 points, 2026-11-22; new line)
+	{"/ss", 20200, 6600, 125000, 2000 * time.Microsecond},                                  // 19575, 6286, 113380 to 114040, 47µs with chart.js (alloc limit 114000 -> 125000: the measured value sat at the limit), its data block and cursor CSS (2026-11-29, owner approved; limits were 18800/5920; 17197, 5423 before); 17170, 5412, 103938, 43µs (with a score history chart of 3 points, 2026-11-22; new line)
+	{"/ip-ranges-by-country", 14200, 4990, 86000, 2000 * time.Microsecond},                 // new page (2026-12-05): measured 12927, 4538, 77968, 51µs
+	{"/portugal-ip-ranges", 28200, 8070, 136500, 2000 * time.Microsecond},                  // new page (2026-12-05): measured 25610, 7333, 124109, 83µs (the country page: cells, two download blocks, three tabs, 3-row table, questions; fixture country has 3 ranges)
 	{"/robots.txt", 200, 150, 10000, 2000 * time.Microsecond},                              // 124, 107, 6319, 1µs
 }
 
@@ -73,15 +75,20 @@ func TestPageBudgets(t *testing.T) {
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	main, _ := asnServer(t)
+	rng, _ := asnServer(t) // the range pages need the built index; a server of their own keeps /sitemap.xml (which then lists the index page, +103 bytes) as it was
+	rng.buildRanges()
 	main.apiEx = netip.MustParseAddr("203.0.113.9") // /api shows the real answer for the example address; the fixtures hold documentation addresses
 	pfx := prefixServer(t)                          // the fixture with prefix pages; documentation addresses count as public there
 	pfx.useRisk("testdata/lookup-risk.mmdb")        // /?203.0.113.5 carries the Risk panel (hosting, low)
-	hist := historyServer(t)                        // /status with a score history
+	hist := historyServer(t)                        // /ss with a score history
 	const runs = 40
 	for _, c := range pageBudgets {
 		s := main
-		if c.target == "/status" || c.target == "/geolite2-alternative" {
+		if c.target == "/ss" || c.target == "/geolite2-alternative" {
 			s = hist
+		}
+		if c.target == "/ip-ranges-by-country" || c.target == "/portugal-ip-ranges" {
+			s = rng
 		}
 		if strings.HasPrefix(c.target, "/prefix/") || strings.HasPrefix(c.target, "/?") {
 			s = pfx

@@ -71,14 +71,15 @@ type cell struct{ Text, Href, Class string }
 type column struct{ Name, Class string }
 
 type table struct {
-	Title    string
-	H1       bool
-	Right    string
-	Cols     []column
-	Rows     [][]cell
-	Note     string // "3,995 more networks"
-	NoteHref string
-	NoteLink string
+	Title                string
+	H1                   bool
+	Right                string
+	RightHref, RightLink string // a link after Right in the head
+	Cols                 []column
+	Rows                 [][]cell
+	Note                 string // "3,995 more networks"
+	NoteHref             string
+	NoteLink             string
 }
 
 type place struct {
@@ -205,8 +206,8 @@ func (n *network) countText(c uint32) string {
 // visitor data, so each is served from memory with an ETag.
 func (s *server) renderASNPages(d *asnData) {
 	d.pages = map[string]*cachedPage{}
-	netTable := func(title string, ids []int32, amount func(*network) string, head string) table {
-		t := table{Title: title, H1: true, Right: "Top " + strconv.Itoa(len(ids)),
+	netTable := func(title string, ids []int32, amount func(*network) string, head, other, otherLink string) table {
+		t := table{Title: title, H1: true, Right: "Top " + strconv.Itoa(len(ids)), RightHref: other, RightLink: otherLink,
 			Cols: []column{{"#", "r"}, {"AS", ""}, {"Organization", ""}, {head, "n"}}}
 		for i, id := range ids {
 			n := &d.nets[id]
@@ -233,7 +234,7 @@ func (s *server) renderASNPages(d *asnData) {
 		return t
 	}
 	countryTable := func(title string) table {
-		t := table{Title: title, H1: true, Right: fmtInt(int64(len(d.countries))) + " countries",
+		t := table{Title: title, H1: true, Right: fmtInt(int64(len(d.countries))) + " countries", RightHref: rangesIndex, RightLink: "IP ranges →",
 			Cols: []column{{"#", "r"}, {"Country", ""}, {"IPv4 addresses", "n"}, {"Networks", "n"}}}
 		for i, c := range d.countries {
 			name := cell{Text: c.name}
@@ -255,10 +256,10 @@ func (s *server) renderASNPages(d *asnData) {
 		}
 		switch i {
 		case 0:
-			t = netTable(r.h1, d.topV4, func(n *network) string { return fmtInt(n.v4) }, "IPv4 addresses")
+			t = netTable(r.h1, d.topV4, func(n *network) string { return fmtInt(n.v4) }, "IPv4 addresses", "/top-asn-by-ipv6", "IPv6 →")
 			netTop(d.topV4)
 		case 1:
-			t = netTable(r.h1, d.topV6, func(n *network) string { return fmtV6(n.v6) }, "IPv6 /64 networks")
+			t = netTable(r.h1, d.topV6, func(n *network) string { return fmtV6(n.v6) }, "IPv6 /64 networks", "/top-asn-by-ip-address", "← IPv4")
 			netTop(d.topV6)
 		case 2:
 			t = orgTable(r.h1)

@@ -17,7 +17,7 @@ func TestThemeColorTags(t *testing.T) {
 	}
 	dark, light := bg[0][1], bg[1][1]
 	s := fixtureServer(t)
-	for _, target := range []string{"/", "/?203.0.113.9", "/download", "/status", "/as64500"} {
+	for _, target := range []string{"/", "/?203.0.113.9", "/download", "/ss", "/as64500"} {
 		b := get(s, "GET", target).Body.String()
 		for _, x := range []string{
 			`<meta name="theme-color" content="` + dark + `" media="(prefers-color-scheme: dark)">`,
@@ -148,7 +148,7 @@ func TestSlashKeyScript(t *testing.T) {
 	}
 	// Every page that has the theme script has the lookup box the key goes to.
 	s := fixtureServer(t)
-	for _, target := range []string{"/", "/download", "/status", "/as64500"} {
+	for _, target := range []string{"/", "/download", "/ss", "/as64500"} {
 		if b := get(s, "GET", target).Body.String(); !strings.Contains(b, "<script>"+themeJS+"</script>") || !strings.Contains(b, `<form class="lookup"`) {
 			t.Errorf("%s lacks the theme script or the lookup form", target)
 		}

@@ -115,23 +115,27 @@ type server struct {
 	origins    []string  // origins of V4_URL and V6_URL
 	zone       string    // names of the DNS row are <token>.<zone>; empty = no DNS row
 	redis      *redisClient
-	hp         *honeypot                 // the trap paths; nil = off (HONEYPOT_TOKEN)
-	share      bool                      // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
-	origin     string                    // SITE_ORIGIN: the origin of the share links
-	seo        atomic.Pointer[seoStatic] // robots.txt, llms.txt, openapi.json and the fixed sitemaps for s.origin
-	dl         dlCache                   // the rendered /download page
-	bulk       bulkCache                 // the rendered GET /bulk-ip-lookup page
-	mcp        mcpCache                  // the rendered GET /mcp page
-	api        apiCache                  // the rendered GET /api page
-	apiEx      netip.Addr                // the address of the example answer on /api
-	mcpURL     string                    // MCP_URL: where the MCP endpoint is
-	mcpHost    string                    // host (and port) of MCP_URL: the only thing served there
-	mcpEP      string                    // path of MCP_URL
-	smMain     smMainCache               // the rendered /sitemap.xml
-	cmp        cmpCache                  // the rendered /geolite2-alternative page
-	blog       blogCache                 // the rendered /blog pages
-	shareMu    [64]sync.Mutex            // updates of one report run one after another (see updateReport)
-	cspPnl     [8]string                 // csp of a page that has panel.js, by fill (1), res (2) and the Share button (4)
+	hp         *honeypot                  // the trap paths; nil = off (HONEYPOT_TOKEN)
+	share      bool                       // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
+	origin     string                     // SITE_ORIGIN: the origin of the share links
+	seo        atomic.Pointer[seoStatic]  // robots.txt, llms.txt, openapi.json and the fixed sitemaps for s.origin
+	dl         dlCache                    // the rendered /download page
+	bulk       bulkCache                  // the rendered GET /bulk-ip-lookup page
+	mcp        mcpCache                   // the rendered GET /mcp page
+	api        apiCache                   // the rendered GET /api page
+	apiEx      netip.Addr                 // the address of the example answer on /api
+	mcpURL     string                     // MCP_URL: where the MCP endpoint is
+	mcpHost    string                     // host (and port) of MCP_URL: the only thing served there
+	mcpEP      string                     // path of MCP_URL
+	smMain     smMainCache                // the rendered /sitemap.xml
+	ranges     atomic.Pointer[rangeIndex] // the IP ranges of every country (ranges.go); nil until built
+	rangeMu    sync.Mutex                 // guards rangeRun and rangeAgain
+	rangeRun   bool                       // a background build is running
+	rangeAgain bool                       // the file changed during that build: build once more
+	cmp        cmpCache                   // the rendered /geolite2-alternative page
+	blog       blogCache                  // the rendered /blog pages
+	shareMu    [64]sync.Mutex             // updates of one report run one after another (see updateReport)
+	cspPnl     [8]string                  // csp of a page that has panel.js, by fill (1), res (2) and the Share button (4)
 	public     func(netip.Addr) bool
 	world      *world           // country outlines for the map, decoded once at start
 	placeLimit int              // most MMDB records read for the places of a prefix page
@@ -287,6 +291,7 @@ func (s *server) check() {
 	if s.geo.reload() {
 		sc := s.geo.stamp()
 		s.scores.Store(&sc)
+		s.startRanges() // in the background: the old ranges serve until the new ones are ready
 	}
 	s.asn.reload()
 	s.risk.reload()
@@ -361,12 +366,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveIP(w, r)
 	case p == "/json" || strings.HasPrefix(p, "/json/"):
 		s.serveIPJSON(w, r)
-	case p == "/status":
-		s.serveStatus(w, r)
 	case p == "/ss":
-		w.Header().Set("Cache-Control", asnCache)
-		w.Header().Set("Location", "/status")
-		w.WriteHeader(http.StatusMovedPermanently)
+		s.serveStatus(w, r)
 	case p == "/resolver":
 		s.serveResolver(w, r)
 	case strings.HasPrefix(p, "/report/"):
@@ -397,6 +398,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveRobots(w, r)
 	case strings.HasPrefix(p, "/sitemap") && s.serveSitemap(w, r):
 	case p == "/api/honeypot" && s.serveHoneypot(w, r):
+	case s.serveRanges(w, r):
 	case s.serveASN(w, r):
 	case p == "/healthz":
 		w.Header().Set("Cache-Control", "no-store")
@@ -734,6 +736,7 @@ func main() {
 	s.useBeacon(zone, redisAddr)
 	s.useASN(asnSQLite)
 	s.useRisk(riskDB)
+	s.startRanges() // not in newServer, so a test builds the ranges itself and no goroutine races it
 	s.useHoneypot(os.Getenv("HONEYPOT_TOKEN"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

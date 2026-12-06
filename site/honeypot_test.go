@@ -266,7 +266,7 @@ func TestTrapRules(t *testing.T) {
 
 // TestTrapRulesMissEveryRoute walks every real route of the site: none may be a trap.
 func TestTrapRulesMissEveryRoute(t *testing.T) {
-	routes := []string{"/", "/ip", "/json", "/json/", "/json/8.8.8.8", "/json/2001:db8::1", "/json/8.8.8.8,1.1.1.1", "/status", "/ss", "/resolver",
+	routes := []string{"/", "/ip", "/json", "/json/", "/json/8.8.8.8", "/json/2001:db8::1", "/json/8.8.8.8,1.1.1.1", "/ss", "/resolver",
 		"/report/0123456789abcdef0123456789abcdef", "/download", "/bulk-ip-lookup", "/geolite2-alternative", "/maxmind-alternative",
 		"/blog", "/blog/", "/llms.txt", "/openapi.json", "/robots.txt", "/healthz", "/favicon.ico", "/share", "/api/honeypot",
 		"/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/fonts/geist-latin.woff2", "/fonts/geist-mono-latin.woff2",

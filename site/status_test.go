@@ -46,7 +46,7 @@ func statusServer(t *testing.T) *server {
 
 func TestStatusPage(t *testing.T) {
 	s := statusServer(t)
-	w := get(s, "GET", "/status?q=1.2.3.4")
+	w := get(s, "GET", "/ss?q=1.2.3.4")
 	body := w.Body.String()
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") != s.csp {
 		t.Fatalf("code %d headers %v", w.Code, w.Header())
@@ -62,7 +62,6 @@ func TestStatusPage(t *testing.T) {
 		"<dt>Loaded</dt><dd>15 Nov 2026 12:00 UTC · 1 hour ago</dd>",
 		"<dt>Networks</dt>", "<dt>Organizations</dt>", "<dt>Prefixes</dt>", "<dt>Load time</dt>", "<dt>Size</dt><dd>",
 		"<h2>Accuracy</h2>", "<dt>Right country</dt>", "<h2>DNS beacon</h2>", `<dd class="none">off</dd>`,
-		`<a href="/status">Status</a></footer>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
@@ -73,7 +72,7 @@ func TestStatusPage(t *testing.T) {
 	}
 	t.Logf("page size %d bytes", len(body))
 
-	h := get(s, "HEAD", "/status")
+	h := get(s, "HEAD", "/ss")
 	if h.Code != 200 || h.Body.Len() != 0 || h.Header().Get("Content-Length") == "" {
 		t.Errorf("HEAD: %d, %d bytes", h.Code, h.Body.Len())
 	}
@@ -86,7 +85,7 @@ func TestStatusNothingLoaded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.useASN(filepath.Join(dir, "x.sqlite3"))
-	w := get(s, "GET", "/status")
+	w := get(s, "GET", "/ss")
 	body := w.Body.String()
 	if w.Code != 200 || strings.Count(body, `<dd class="none">not loaded</dd>`) != 4 {
 		t.Fatalf("code %d, body %s", w.Code, body)
@@ -98,14 +97,13 @@ func TestStatusNothingLoaded(t *testing.T) {
 
 func TestStatusRedirectAndFooter(t *testing.T) {
 	s := statusServer(t)
-	w := get(s, "GET", "/ss")
-	if w.Code != 301 || w.Header().Get("Location") != "/status" {
-		t.Errorf("/ss: %d %q", w.Code, w.Header().Get("Location"))
+	if w := get(s, "GET", "/status"); w.Code != 404 {
+		t.Errorf("/status: %d, want 404", w.Code)
 	}
-	for _, target := range []string{"/", "/status"} {
+	for _, target := range []string{"/", "/ss"} {
 		body := get(s, "GET", target).Body.String()
-		if !strings.Contains(body, `<a href="/list-of-countries-by-ipv4-allocation">Countries</a><a href="/status">Status</a></footer>`) {
-			t.Errorf("%s: Status is not the last footer link", target)
+		if strings.Contains(body, `href="/ss"`) || strings.Contains(body, `href="/top-asn-by-ipv6"`) {
+			t.Errorf("%s: the footer links Status or IPv6", target)
 		}
 	}
 }
@@ -114,7 +112,7 @@ func TestStatusBeacon(t *testing.T) {
 	s := statusServer(t)
 	addr, _ := fakeRedis(t, "$-1\r\n", nil)
 	s.useBeacon("r.example.org", addr)
-	body := get(s, "GET", "/status").Body.String()
+	body := get(s, "GET", "/ss").Body.String()
 	for _, want := range []string{"<dt>Row</dt><dd>on</dd>", "<dt>Zone</dt><dd>r.example.org</dd>", "<dt>Redis</dt><dd>ok</dd>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ok: missing %q", want)
@@ -127,11 +125,11 @@ func TestStatusBeacon(t *testing.T) {
 	dead := ln.Addr().String()
 	ln.Close()
 	s.useBeacon("r.example.org", dead)
-	if body := get(s, "GET", "/status").Body.String(); !strings.Contains(body, `<dt>Redis</dt><dd class="none">unreachable</dd>`) {
+	if body := get(s, "GET", "/ss").Body.String(); !strings.Contains(body, `<dt>Redis</dt><dd class="none">unreachable</dd>`) {
 		t.Error("unreachable not shown")
 	}
 	s.useBeacon("", dead)
-	body = get(s, "GET", "/status").Body.String()
+	body = get(s, "GET", "/ss").Body.String()
 	if strings.Contains(body, "Redis") || strings.Contains(body, "Zone") {
 		t.Error("beacon off shows more than one row")
 	}

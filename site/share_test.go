@@ -290,7 +290,7 @@ func TestShareButtonPresence(t *testing.T) {
 	if !strings.Contains(b, btn) {
 		t.Error("no hidden Share button on the visitor page")
 	}
-	for name, target := range map[string]string{"lookup": "/?203.0.113.9", "bad": "/?1.2.3", "asn": "/as64500", "top": "/top-asn-by-ip-address", "status": "/status"} {
+	for name, target := range map[string]string{"lookup": "/?203.0.113.9", "bad": "/?1.2.3", "asn": "/as64500", "top": "/top-asn-by-ip-address", "status": "/ss"} {
 		if strings.Contains(get(s, "GET", target).Body.String(), `class="sh"`) {
 			t.Errorf("%s: Share button", name)
 		}
@@ -315,7 +315,7 @@ func TestShareCSP(t *testing.T) {
 	if c := cspOf("/", "203.0.113.9"); !strings.Contains(c, "connect-src 'self' "+"https://v4.openipdata.org") || !strings.Contains(c, "https://*.r.openipdata.org") {
 		t.Errorf("visitor page CSP: %s", c)
 	}
-	for _, c := range []string{cspOf("/?203.0.113.9", "203.0.113.9"), cspOf("/status", "203.0.113.9"), cspOf("/", "10.0.0.1"),
+	for _, c := range []string{cspOf("/?203.0.113.9", "203.0.113.9"), cspOf("/ss", "203.0.113.9"), cspOf("/", "10.0.0.1"),
 		get(s, "GET", "/download").Header().Get("Content-Security-Policy")} {
 		if strings.Contains(c, "'self'") && strings.Contains(c, "connect-src") {
 			t.Errorf("'self' in connect-src of a page without the button: %s", c)
@@ -722,11 +722,11 @@ func TestShareOriginSetting(t *testing.T) {
 
 func TestStatusShareRow(t *testing.T) {
 	s, _ := shareServer(t)
-	if b := get(s, "GET", "/status").Body.String(); !strings.Contains(b, "<h2>Share</h2>") || !strings.Contains(b, "<dt>Share</dt><dd>on</dd>") {
+	if b := get(s, "GET", "/ss").Body.String(); !strings.Contains(b, "<h2>Share</h2>") || !strings.Contains(b, "<dt>Share</dt><dd>on</dd>") {
 		t.Error("status: share on")
 	}
 	s.useShare(false, "")
-	if b := get(s, "GET", "/status").Body.String(); !strings.Contains(b, `<dt>Share</dt><dd class="none">off</dd>`) {
+	if b := get(s, "GET", "/ss").Body.String(); !strings.Contains(b, `<dt>Share</dt><dd class="none">off</dd>`) {
 		t.Error("status: share off")
 	}
 }
@@ -811,7 +811,7 @@ func TestShareScriptOnlyOnVisitorPage(t *testing.T) {
 	if !strings.Contains(b, "<script>"+panelJS+"</script>\n<script>"+shareJS+"</script>\n</body>") || !strings.Contains(c, scriptHash(shareJS)) || !strings.Contains(c, scriptHash(panelJS)) {
 		t.Errorf("visitor page lacks share.js or its hash: %s", c)
 	}
-	for _, target := range []string{"/?203.0.113.9", "/download", "/status"} {
+	for _, target := range []string{"/?203.0.113.9", "/download", "/ss"} {
 		w := get(s, "GET", target)
 		if strings.Contains(w.Body.String(), shareJS[:60]) || strings.Contains(w.Header().Get("Content-Security-Policy"), scriptHash(shareJS)) {
 			t.Errorf("%s has share.js", target)

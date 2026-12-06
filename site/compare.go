@@ -54,7 +54,7 @@ type cmpView struct {
 	Why      []cmpRow // label in Name, the value in Cells[0]
 	Free     []cmpRow
 	Acc      []cmpRow
-	Chart    template.HTML // the Score history chart of /status, or empty (then the block is left out)
+	Chart    template.HTML // the Score history chart of /ss, or empty (then the block is left out)
 	Built    string        // "2 Jan 2006" or empty
 	Probes   string        // thousands separated, or empty
 	Download string        // the geo file URL

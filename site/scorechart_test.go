@@ -164,7 +164,7 @@ func TestDrawScoreChart(t *testing.T) {
 func TestStatusScoreHistory(t *testing.T) {
 	// With ASN data but no history.
 	s, _ := asnServer(t)
-	b := get(s, "GET", "/status").Body.String()
+	b := get(s, "GET", "/ss").Body.String()
 	if !strings.Contains(b, "<h2>Score history</h2>") || !strings.Contains(b, `<dd class="none">no data</dd>`) || strings.Contains(b, `class="chart"`) {
 		t.Error("status without history")
 	}
@@ -173,11 +173,11 @@ func TestStatusScoreHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := get(n, "GET", "/status").Body.String(); !strings.Contains(b, `<dd class="none">no data</dd>`) {
+	if b := get(n, "GET", "/ss").Body.String(); !strings.Contains(b, `<dd class="none">no data</dd>`) {
 		t.Error("status without ASN data")
 	}
 	// With history, right after the Accuracy panel.
-	b = get(historyServer(t), "GET", "/status").Body.String()
+	b = get(historyServer(t), "GET", "/ss").Body.String()
 	for _, want := range []string{`<div class="pw" role="img"`, "Right city (MaxMind)", "includes GeoLite data created by MaxMind"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("status with history lacks %q", want)
@@ -216,7 +216,7 @@ func TestScoreChartShortSpanLabels(t *testing.T) {
 // and only that page's policy has its hash.
 func TestChartScriptOnlyWithChart(t *testing.T) {
 	hs := historyServer(t)
-	for _, path := range []string{"/status", "/geolite2-alternative"} {
+	for _, path := range []string{"/ss", "/geolite2-alternative"} {
 		w := get(hs, "GET", path)
 		if !strings.Contains(w.Body.String(), "<script>"+chartJS+"</script>\n</body>") && !strings.Contains(w.Body.String(), "<script>"+chartJS+"</script>\n<script type=\"module\"") {
 			t.Errorf("%s: no chart script", path)
@@ -231,7 +231,7 @@ func TestChartScriptOnlyWithChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, s := range map[string]*server{"no history": plain, "no ASN data": nodata} {
-		for _, path := range []string{"/", "/download", "/geolite2-alternative", "/status"} {
+		for _, path := range []string{"/", "/download", "/geolite2-alternative", "/ss"} {
 			w := get(s, "GET", path)
 			if strings.Contains(w.Body.String(), `.querySelector(".chd")`) || strings.Contains(w.Body.String(), `class="chd"`) || strings.Contains(w.Header().Get("Content-Security-Policy"), scriptHash(chartJS)) {
 				t.Errorf("%s %s: chart script without a chart", name, path)

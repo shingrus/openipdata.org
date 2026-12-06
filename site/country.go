@@ -143,7 +143,8 @@ func (s *server) serveCountry(w http.ResponseWriter, r *http.Request) bool {
 func (s *server) countryPage(d *asnData, cc string) *cachedPage {
 	d.cpMu.Lock()
 	defer d.cpMu.Unlock()
-	if pg := d.cpg[cc]; pg != nil {
+	ridx := s.ranges.Load()
+	if pg := d.cpg[cc]; pg != nil && d.cpr[cc] == ridx { // a page cached under another range index is rendered again
 		return pg
 	}
 	var ids []int32
@@ -171,6 +172,9 @@ func (s *server) countryPage(d *asnData, cc string) *cachedPage {
 	name := d.countryName(cc)
 	t := table{Title: name + " ASN list", H1: true, Right: plural(int64(len(ids)), "network", "networks"),
 		Cols: []column{{"#", "r"}, {"AS", ""}, {"Organization", ""}, {"IPv4 addresses", "n"}, {"IPv6 /64 networks", "n s"}}}
+	if rc := ridx.country(cc); rc != nil { // only a country the ranges index has
+		t.RightHref, t.RightLink = rangesHref(rc), "IP ranges →"
+	}
 	for i, id := range ids[:min(len(ids), maxCountryNet)] {
 		n := &d.nets[id]
 		t.Rows = append(t.Rows, []cell{
@@ -200,8 +204,11 @@ func (s *server) countryPage(d *asnData, cc string) *cachedPage {
 	if d.cpg == nil {
 		d.cpg = map[string]*cachedPage{}
 	}
+	if d.cpr == nil {
+		d.cpr = map[string]*rangeIndex{}
+	}
 	pg := newPage(body)
-	d.cpg[cc] = pg
+	d.cpg[cc], d.cpr[cc] = pg, ridx
 	return pg
 }
 

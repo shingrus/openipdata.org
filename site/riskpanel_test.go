@@ -304,7 +304,7 @@ func TestNoRiskPanel(t *testing.T) {
 		"bad query":   get(s, "GET", "/?1.2.3").Body.String(),
 		"bulk":        post(s, "/bulk-ip-lookup", "ips=203.0.113.9+203.0.113.10").Body.String(),
 		"download":    get(s, "GET", "/download").Body.String(),
-		"status":      get(s, "GET", "/status").Body.String(),
+		"status":      get(s, "GET", "/ss").Body.String(),
 		"asn page":    get(s, "GET", "/as64500").Body.String(),
 		"prefix page": get(s, "GET", "/prefix/203.0.113.0/24").Body.String(),
 	} {
@@ -324,7 +324,7 @@ func TestNoRiskPanel(t *testing.T) {
 
 func TestRiskStatusPanel(t *testing.T) {
 	s := riskServer(t)
-	b := get(s, "GET", "/status").Body.String()
+	b := get(s, "GET", "/ss").Body.String()
 	if !strings.Contains(b, "<h2>lookup-risk.mmdb</h2>") {
 		t.Errorf("status has no risk file panel")
 	}
