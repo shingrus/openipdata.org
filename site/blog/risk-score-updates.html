@@ -1,0 +1,36 @@
+title: What changed in the free IP risk score since 28 November
+date: 2026-12-06
+summary: New flags, a connection type per /24, fading abuse points and an unknown level when the risk data is not loaded.
+---
+<p>The <a href="/blog/ip-risk-score">first post on the IP risk score</a> described the flags and weights. Since then the Risk panel and the <a href="/json">JSON API</a> have grown.</p>
+<h2>New and changed flags</h2>
+<table>
+<thead><tr><th>Key</th><th>Meaning</th><th>Points</th></tr></thead>
+<tbody>
+<tr><td><code>spam</code></td><td>reported for forum or blog spam in the last 30 days (StopForumSpam)</td><td>40, 60 with 10+ reports</td></tr>
+<tr><td><code>attacker</code></td><td>named by 3 or more public blocklists (ipsum)</td><td>60, 70 on 5+ lists</td></tr>
+<tr><td><code>vpn</code></td><td>in a public VPN address list</td><td>40</td></tr>
+<tr><td><code>abuse</code></td><td>probed trap pages on our sites</td><td>80, 40 when old, 60 when old with 1,000+ hits</td></tr>
+<tr><td><code>relay</code></td><td>Apple iCloud Private Relay</td><td>10, was 30</td></tr>
+</tbody>
+</table>
+<p>The botnet flag also reads C2IntelFeeds and ViriBack, next to ThreatFox. Addresses inside Cloudflare and Fastly ranges are dropped from it, because one shared CDN address would flag every site behind it. An Apple Private Relay address is <code>relay</code>, not <code>vpn</code>, unless a provider is named.</p>
+<h2>Abuse fades</h2>
+<p>Abuse means at least 3 trap hits or 2 trap kinds. It scores 80 while met within 30 days. Met only within 90 days, <code>abuse_old</code> is true and it scores 40, or 60 with 1,000 or more hits. The Risk panel lists each reason with its points.</p>
+<h2>Information, not score</h2>
+<table>
+<thead><tr><th>Key</th><th>What it says</th></tr></thead>
+<tbody>
+<tr><td><code>connection</code></td><td>residential, mobile, business or education, per /24, from customer names and the registries' network names</td></tr>
+<tr><td><code>known_bot</code></td><td>in the published ranges of 16 verified crawlers and fetchers</td></tr>
+<tr><td><code>network_flagged</code></td><td>how many addresses of the /24 are flagged, from 5</td></tr>
+<tr><td><code>cloud_provider</code></td><td>the cloud that publishes the range, and its region</td></tr>
+</tbody>
+</table>
+<p>None of these changes the score. A known bot alone scores 0.</p>
+<h2>Unknown is not zero</h2>
+<p>A flag exists only when true. Score 0 means the address is on none of the lists, not that it is safe. A flag the build could not read is shown as unknown, never as "no". When the risk data is not loaded, <code>risk_level</code> is <code>unknown</code> and there is no score, in JSON and in the <a href="/mcp">MCP server</a>.</p>
+<h2>Try it</h2>
+<pre>curl https://openipdata.org/json/&lt;ip&gt;</pre>
+<pre>{"ip": "...", ..., "connection": "...", "network_flagged": ..., "risk_score": ..., "risk_level": "...", "risk_reasons": [...]}</pre>
+<p>The risk data is rebuilt every hour. It is only on the site and the <a href="/api">IP geolocation API</a>, not a download. Fields: <a href="/llms.txt">llms.txt</a>.</p>

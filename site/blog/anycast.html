@@ -1,0 +1,23 @@
+title: Anycast marks in the free IP geolocation database
+date: 2026-12-06
+summary: IPv4 /24s that answer from more than one place are now marked anycast in the ip2geo MMDB, the JSON API, the MCP server and the lookup page.
+---
+<p>An anycast address is announced from many places at once, so one IP address has no single location. Since 2026-12-05 the published <code>openipdata-org-ip2geo.mmdb</code> (GeoLite2-City layout) sets <code>traits.is_anycast</code> to true on IPv4 /24s measured as anycast. The first build marked 13,036 /24s.</p>
+<h2>How it is measured</h2>
+<p>Once a month the worker pings the .1 address of every /24 of hosting networks from 27 Google Cloud regions. Light in fibre covers about 100 km per millisecond of round trip. Two regions that both get an answer so fast that one machine cannot be near both mean the /24 answers from more than one place. The test: the distance between the two regions, minus 100 km for each millisecond of the two round trips, is still at least 1,000 km.</p>
+<p>Example: 1.1.1.1 (Cloudflare) answers within about 1 to 11 ms from almost every region.</p>
+<h2>What absent means</h2>
+<p>Absent never means "not anycast". A /24 that was not pinged, or did not answer, is simply not known. The mark is information only: it never changes the country, the city or the risk score.</p>
+<h2>Where it shows</h2>
+<table>
+<tr><th>Where</th><th>What you see</th></tr>
+<tr><td><a href="/json">JSON</a> at <code>/json/&lt;ip&gt;</code></td><td><code>"anycast": true</code>, left out when not known</td></tr>
+<tr><td><a href="/mcp">MCP server</a></td><td>Tools <code>lookup_ip</code> and <code>summarize_ips</code>, counted with the other flags</td></tr>
+<tr><td>Lookup page and your own page</td><td>A row "Anycast · yes" in the Place panel</td></tr>
+</table>
+<h2>Try it</h2>
+<pre>curl https://openipdata.org/json/1.1.1.1</pre>
+<p>The answer is the same object as in the <a href="/api">IP geolocation API</a>, with the new field among the others:</p>
+<pre>{"ip": "1.1.1.1", ..., "anycast": true}</pre>
+<h2>Next</h2>
+<p>From the next monthly ping run (1 January 2027) the list also includes well-known anycast addresses whose .1 does not answer: public DNS resolvers such as 8.8.8.8 and 9.9.9.9, the 13 root servers, and every name server of a top-level domain from the public root zone, about 4,600 addresses.</p>

@@ -72,7 +72,7 @@ func TestAnycastRowOnPages(t *testing.T) {
 		if got := strings.Contains(b, row); got != want {
 			t.Errorf("visitor %s: row present %v, want %v", ip, got, want)
 		}
-		if !want && strings.Contains(b, "Anycast") {
+		if !want && strings.Contains(b, "<dt>Anycast</dt>") {
 			t.Errorf("visitor %s: Anycast without the trait", ip)
 		}
 	}
