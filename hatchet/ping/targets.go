@@ -182,7 +182,12 @@ type TargetsOutput struct {
 	Prefixes        int     `json:"prefixes"`
 	Blocks          int     `json:"blocks"` // public /24s before the opt-out list
 	Excluded        int     `json:"excluded"`
-	Targets         int     `json:"targets"`
+	Targets         int     `json:"targets"`        // the total: hosting /24s plus the extra targets
+	AnycastList     int     `json:"anycast_list"`   // addresses of the hand list in use
+	TLDServers      int     `json:"tld_servers"`    // addresses taken from the root zone
+	ExtraExcluded   int     `json:"extra_excluded"` // extra addresses inside the opt-out list
+	ExtraTargets    int     `json:"extra_targets"`  // extra addresses added after dedupe and opt-out
+	RootZone        string  `json:"root_zone,omitempty"`
 	Upload          string  `json:"upload,omitempty"`
 	Seconds         float64 `json:"duration_seconds"`
 }
@@ -235,9 +240,10 @@ func buildTargets(ctx context.Context, src hostingSource, exclude []span) (out T
 	return out, blocks, nil
 }
 
-// writeTargets writes the .1 of each /24, shuffled with a fixed seed, through a .tmp file.
-func writeTargets(path string, blocks []uint32) error {
-	order := append([]uint32(nil), blocks...)
+// writeTargets writes each address (a<<24|b<<16|c<<8|d), shuffled with a fixed seed, through a
+// .tmp file.
+func writeTargets(path string, addrs []uint32) error {
+	order := append([]uint32(nil), addrs...)
 	rand.New(rand.NewSource(shuffleSeed)).Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
@@ -249,7 +255,7 @@ func writeTargets(path string, blocks []uint32) error {
 	}
 	w := bufio.NewWriterSize(f, 1<<20)
 	for _, i := range order {
-		fmt.Fprintf(w, "%d.%d.%d.1\n", byte(i>>16), byte(i>>8), byte(i))
+		fmt.Fprintf(w, "%d.%d.%d.%d\n", byte(i>>24), byte(i>>16), byte(i>>8), byte(i))
 	}
 	if err := w.Flush(); err != nil {
 		f.Close()
@@ -301,6 +307,21 @@ func (p *Pipeline) Targets(ctx context.Context) (TargetsOutput, error) {
 	if err != nil {
 		return out, err
 	}
+	// Extra targets: the hand list of anycast addresses and the TLD name servers of the root zone.
+	// A problem with the root zone never fails the task.
+	xs := p.extraSource()
+	extra := make([]uint32, 0, len(xs.anycast)+5000)
+	for _, a := range xs.anycast {
+		if ipdata.PublicV4(a) {
+			extra = append(extra, addrValue(a))
+			out.AnycastList++
+		}
+	}
+	tld, zone := p.tldServers(ctx, xs)
+	out.RootZone, out.TLDServers = zone, len(tld)
+	extra = append(extra, tld...)
+	addrs, excluded, added := combineTargets(blocks, extra, excludeSpans)
+	out.ExtraExcluded, out.ExtraTargets, out.Targets = excluded, added, len(addrs)
 	min, max := p.minTargets, p.maxTargets
 	if min == 0 {
 		min = minTargets
@@ -308,12 +329,12 @@ func (p *Pipeline) Targets(ctx context.Context) (TargetsOutput, error) {
 	if max == 0 {
 		max = maxTargets
 	}
-	p.log("targets: %d hosting networks, %d prefixes, %d /24s, %d excluded, %d targets",
-		out.HostingNetworks, out.Prefixes, out.Blocks, out.Excluded, out.Targets)
+	p.log("targets: %d hosting networks, %d prefixes, %d /24s, %d excluded, %d anycast list, %d TLD servers (root zone %q), %d extra excluded, %d extra added, %d targets",
+		out.HostingNetworks, out.Prefixes, out.Blocks, out.Excluded, out.AnycastList, out.TLDServers, out.RootZone, out.ExtraExcluded, out.ExtraTargets, out.Targets)
 	if out.Targets < min || out.Targets > max {
 		return out, permanent("%d targets is outside %d to %d", out.Targets, min, max)
 	}
-	if err := writeTargets(p.targetsPath(), blocks); err != nil {
+	if err := writeTargets(p.targetsPath(), addrs); err != nil {
 		return out, fmt.Errorf("write the target list: %w", err)
 	}
 	_, status, err := store.Put(ctx, TargetsKey, p.targetsPath(), publish.PutOptions{Force: true})

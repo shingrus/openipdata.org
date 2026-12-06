@@ -72,6 +72,7 @@ type Pipeline struct {
 	maxTargets int
 	minValid   int
 	minRegions int
+	extra      *extraSource // nil: the embedded hand list and the real root zone
 }
 
 func (p *Pipeline) dir() string         { return filepath.Join(p.DataDir, "ping") }

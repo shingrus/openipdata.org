@@ -1,0 +1,68 @@
+# Well-known anycast addresses, one IPv4 address per line (# comments and blank lines are ignored).
+# Pinged once a month with the hosting targets; the /24 of each is checked for anycast.
+
+# Google Public DNS
+8.8.8.8
+8.8.4.4
+
+# Cloudflare
+1.1.1.1
+1.0.0.1
+
+# Quad9
+9.9.9.9
+149.112.112.112
+
+# OpenDNS
+208.67.222.222
+208.67.220.220
+
+# AdGuard DNS
+94.140.14.14
+94.140.15.15
+
+# CleanBrowsing
+185.228.168.9
+
+# Control D
+76.76.2.0
+
+# Mullvad
+194.242.2.2
+
+# Verisign public DNS
+64.6.64.6
+
+# Level3
+4.2.2.2
+
+# Hurricane Electric
+74.82.42.42
+
+# AliDNS
+223.5.5.5
+223.6.6.6
+
+# DNSPod
+119.29.29.29
+
+# 114DNS
+114.114.114.114
+
+# Yandex DNS
+77.88.8.8
+
+# Root servers a to m
+198.41.0.4
+170.247.170.2
+192.33.4.12
+199.7.91.13
+192.203.230.10
+192.5.5.241
+192.112.36.4
+198.97.190.53
+192.36.148.17
+192.58.128.30
+193.0.14.129
+199.7.83.42
+202.12.27.33

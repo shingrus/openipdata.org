@@ -91,7 +91,7 @@ Each workflow has its own concurrency limit (the ASN writers share `asn-db`). Fu
 | `learn-rdns-rules` | 05:17 | `learn` → `import-hoiho` → `propose-codes` (LLM) router-name city rules | [rdns-rules.md](docs/decisions/rdns-rules.md) |
 | `import-mlab` | by hand | M-Lab traceroute export → `36-mlab`, `36-same-router` | [mlab.md](docs/decisions/mlab.md), [mlab-export.md](docs/mlab-export.md) |
 | `import-mlab-sites` | by hand | M-Lab reply-time export → `35-speedtest-site`, RTT file | [mlab.md](docs/decisions/mlab.md), [mlab-export.md](docs/mlab-export.md) |
-| `sync-hosting-ping` | 02:26 on the 1st | pings hosting /24s from 27 Google Cloud regions → ping file | [hosting-ping.md](docs/decisions/hosting-ping.md) |
+| `sync-hosting-ping` | 02:26 on the 1st | pings hosting /24s, well-known anycast addresses and the TLD name servers of the root zone from 27 Google Cloud regions → ping file | [hosting-ping.md](docs/decisions/hosting-ping.md) |
 | `sync-arin-whois` | :19, :49 | ARIN RDAP walk of the gap → `37-whois-arin`, holder blocks | [arin.md](docs/decisions/arin.md) |
 | `sync-tor`, `sync-vpn`, `sync-ipsum`, `sync-forum-spam`, `sync-c2-feeds`, `sync-threatfox`, `sync-honeypots` | hourly to daily | risk source tables | [risk.md](docs/decisions/risk.md) |
 | `build-risk-data` | :33 hourly | risk tables + cloud/bot/relay files → `ip2risk.mmdb` in private R2 (never a release) | [risk.md](docs/decisions/risk.md) |

@@ -86,7 +86,7 @@ func TestHostingList(t *testing.T) {
 func targetsPipe(t *testing.T, src hostingSource) (*Pipeline, *fakeStore) {
 	t.Helper()
 	store := newFakeStore()
-	return &Pipeline{DataDir: t.TempDir(), GCPKey: "k", Progress: func(string) {}, store: store, hosting: src, compute: newFakeCompute(), minTargets: 3, maxTargets: 100}, store
+	return &Pipeline{DataDir: t.TempDir(), GCPKey: "k", Progress: func(string) {}, store: store, hosting: src, compute: newFakeCompute(), minTargets: 3, maxTargets: 100, extra: &extraSource{}}, store
 }
 
 func readLines(t *testing.T, path string) []string {
