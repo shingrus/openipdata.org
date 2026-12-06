@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"openipdata.org/hatchet/ipdata"
 )
 
 const (
@@ -50,8 +48,11 @@ const (
 		FROM public.network_traces WHERE traced_at > now() - $1::text::interval`
 	fingerprintNamesQuery = `SELECT count(*)::text || ':' || coalesce(max(resolved_at)::text, '')
 		FROM public.ip_ptr_names WHERE status = 'ok' AND ptr IS NOT NULL`
-	fingerprintASNQuery = `SELECT count(*)::text || ':' || coalesce(max(a.seen_at)::text, '')
-		FROM public.asn a WHERE ` + ipdata.SeenAtFilter
+	// fingerprintASNQuery reads only the newest seen_at, from its index (idx_asn_seen_at): rows are
+	// never deleted, and build-asn-data sets seen_at on every row it inserts or changes and at
+	// least once a day on the others, so any change moves it. An ASN that drops out of the 7-day
+	// window is noticed at the next stamp, within a day.
+	fingerprintASNQuery = `SELECT coalesce(max(seen_at)::text, '') FROM public.asn`
 	// fingerprintCustomerQuery: the UTC day of the newest sampled /24 locate reads (sample-names). Only the
 	// day, so new samples cause at most one extra rebuild a day; a rule change still rebuilds at once.
 	fingerprintCustomerQuery = `SELECT coalesce((date_trunc('day', max(sampled_at) AT TIME ZONE 'UTC'))::text, '')

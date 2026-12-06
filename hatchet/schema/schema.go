@@ -91,6 +91,9 @@ var rdnsStatements = []string{
 	// fills them once. locate never reads it.
 	`ALTER TABLE public.network_traces ADD COLUMN IF NOT EXISTS hop_ips inet[]`,
 	`CREATE INDEX IF NOT EXISTS network_traces_no_hop_ips_idx ON public.network_traces (traced_at) WHERE hop_ips IS NULL`,
+	// The traces that name an IP among their candidates, so resolve-names finds whether a failed
+	// name still matters by looking up the IP, not by sorting every trace of the window.
+	noTimeout + `CREATE INDEX IF NOT EXISTS network_traces_candidates_idx ON public.network_traces USING gin (candidates)`,
 	// The schedule of one traced /24 (resolve-ips is the only writer). status: silent (no hop
 	// answered in the newest traces), unmatched (hops answered, no city) or located;
 	// attempts: consecutive traces with the same non-located status (0 for located);
@@ -151,6 +154,8 @@ var rdnsStatements = []string{
 	// table; build-geo-data reads it, so the ALTER waits for a running read at most and
 	// resolve-ips runs it once per run (first task only), not in every task.
 	`ALTER TABLE public.rdns_geo_layer ADD COLUMN IF NOT EXISTS method text, ADD COLUMN IF NOT EXISTS rule_votes integer, ADD COLUMN IF NOT EXISTS mmdb_votes integer, ADD COLUMN IF NOT EXISTS candidate_votes integer NOT NULL DEFAULT 0`,
+	// The routers of the traced rows, looked up by IP (resolve-names, retries of failed names).
+	noTimeout + `CREATE INDEX IF NOT EXISTS rdns_geo_layer_traced_router_idx ON public.rdns_geo_layer (router_ip) WHERE scope = 'traced'`,
 	// The /24s of the gap (a country but no city in our ip2geo MMDB) whose customer addresses
 	// were sampled and had a PTR name: hosts are the sampled IPs that have an ok name and names
 	// their PTR names, in the same order (a /24 with no name has no row; the names are not in
@@ -167,6 +172,12 @@ var rdnsStatements = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS customer_name_networks_sampled_at_idx ON public.customer_name_networks (sampled_at)`,
 }
+
+// noTimeout goes before a statement that builds an index on a big table: the first build reads the
+// whole table and must not be cancelled by the role's statement timeout. The wait for the table's
+// lock stays bounded (lock_timeout). SET LOCAL lasts only for this one Exec (a statement list runs
+// as one implicit transaction), so the session keeps its own settings.
+const noTimeout = `SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '2min'; `
 
 // statements are the tables the ASN workflows write (Ensure). geo_eval,
 // geofeed_urls and the resolve-ips tables are not here: only their own writers create them
@@ -188,10 +199,14 @@ var statements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_asn_org_trim ON public.asn (TRIM(organization))`,
 	`CREATE INDEX IF NOT EXISTS idx_asn_org_slug ON public.asn (organization_slug)`,
 	`CREATE INDEX IF NOT EXISTS idx_asn_country_trim ON public.asn (TRIM(country))`,
-	// seen_at: last build-asn-data run that found the ASN in the source. Rows
-	// are never deleted, so this tells current ASNs from old ones; NULL for
-	// rows written before the column was added.
+	// seen_at: when a build-asn-data run last stamped the ASN as found in the source (at once
+	// when the row is inserted or changed, otherwise at most once a day: up to about a day before
+	// the last run that saw it). Rows are never deleted, so this tells current ASNs from old ones;
+	// NULL for rows written before the column was added.
 	`ALTER TABLE public.asn ADD COLUMN IF NOT EXISTS seen_at TIMESTAMPTZ`,
+	// The newest seen_at is the version of the table for its readers (locate's fingerprint, the
+	// caches of the risk build and of locate's announced prefixes): read from this index, not the rows.
+	noTimeout + `CREATE INDEX IF NOT EXISTS idx_asn_seen_at ON public.asn (seen_at)`,
 	`CREATE TABLE IF NOT EXISTS public.asn_domain (
 		asn BIGINT PRIMARY KEY,
 		domain TEXT

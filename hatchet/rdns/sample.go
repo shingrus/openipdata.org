@@ -74,21 +74,22 @@ type SampleOutput struct {
 	MMDBReason string `json:"mmdb_reason,omitempty"`
 	GapsBuilt  bool   `json:"gaps_built,omitempty"` // mmdbbuilder gaps ran (the MMDB's ETag had changed)
 
-	Gaps           int  `json:"gaps"`                 // /24s in the gap
-	Steps          int  `json:"steps"`                // indexes of the walk looked at
-	Picked         int  `json:"picked"`               // gap /24s the walk found
-	NearBlocks     int  `json:"near_blocks"`          // /16 blocks that hold a named row
-	NearCandidates int  `json:"near_candidates"`      // /24s the near lane could take, before the cut
-	NearPicked     int  `json:"near_picked"`          // /24s the near lane took
-	Queried        int  `json:"queried"`              // hosts looked up
-	OK             int  `json:"ok"`                   // got a name
-	NotFound       int  `json:"not_found"`            // no PTR record
-	Errors         int  `json:"errors"`               // failed lookups
-	DoH            int  `json:"doh"`                  // of the lookups, answered through the DoH fallback
-	Networks       int  `json:"networks"`             // /24s done: looked up and, with a name, recorded
-	NamedNetworks  int  `json:"named_networks"`       // of them, with at least one name: rows of customer_name_networks
-	Pruned         int  `json:"pruned"`               // rows older than 200 days deleted
-	CycleDone      bool `json:"cycle_done,omitempty"` // the walk reached the end of the 2^24 indexes
+	Gaps           int  `json:"gaps"`                   // /24s in the gap
+	Steps          int  `json:"steps"`                  // indexes of the walk looked at
+	Picked         int  `json:"picked"`                 // gap /24s the walk found
+	NearBlocks     int  `json:"near_blocks"`            // /16 blocks that hold a named row
+	NearCandidates int  `json:"near_candidates"`        // /24s the near lane could take, before the cut
+	NearPicked     int  `json:"near_picked"`            // /24s the near lane took
+	Queried        int  `json:"queried"`                // hosts looked up
+	OK             int  `json:"ok"`                     // got a name
+	NotFound       int  `json:"not_found"`              // no PTR record
+	Errors         int  `json:"errors"`                 // failed lookups
+	DoH            int  `json:"doh"`                    // of the lookups, answered through the DoH fallback
+	Networks       int  `json:"networks"`               // /24s done: looked up and, with a name, recorded
+	NamedNetworks  int  `json:"named_networks"`         // of them, with at least one name: rows of customer_name_networks
+	Pruned         int  `json:"pruned"`                 // rows older than 200 days deleted
+	NamedCached    bool `json:"named_cached,omitempty"` // the named rows came from memory (locate had not rebuilt)
+	CycleDone      bool `json:"cycle_done,omitempty"`   // the walk reached the end of the 2^24 indexes
 
 	Stopped string `json:"stopped,omitempty"` // "time": the budget ran out before every picked /24 was done
 }
@@ -360,10 +361,11 @@ func (p *Pipeline) SampleNames(ctx context.Context) (SampleOutput, error) {
 	}
 
 	done := readDone(p.donePath(), state)
-	named, err := loadNamed(ctx, conn)
+	named, namedCached, err := loadNamedCached(ctx, conn, filepath.Join(p.dir(), locateStateFile))
 	if err != nil {
 		return out, err
 	}
+	out.NamedCached = namedCached
 	lane, cands, blocks := nearPick(gap, named, done, nearNetworks, p.randInt)
 	out.NearBlocks, out.NearCandidates, out.NearPicked = blocks, cands, len(lane)
 

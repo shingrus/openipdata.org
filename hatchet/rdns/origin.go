@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -107,4 +109,58 @@ func loadOrigin(ctx context.Context, conn *pgx.Conn) (*originTable, int, error) 
 		return nil, 0, fmt.Errorf("public.asn has no announced IPv4 prefixes")
 	}
 	return o, prefixes, nil
+}
+
+// originVersionQuery is the key of the announced prefixes: the newest seen_at (build-asn-data sets
+// it on every changed row and at least once a day on the others; rows are never deleted).
+const originVersionQuery = `SELECT coalesce(max(seen_at)::text, '') FROM public.asn`
+
+// originCache keeps the last loadOrigin result. The key is the newest seen_at plus the UTC day,
+// so an ASN that leaves the 7-day window of ipdata.SeenAtFilter is noticed within a day. The
+// table is only read after it is built (lookup, containing), so it is shared.
+var originCache struct {
+	sync.Mutex
+	key      string
+	table    *originTable
+	prefixes int
+}
+
+// loadOriginCached is loadOrigin, skipped when the key is unchanged. When the key cannot be read
+// the table is read as before and not stored. cached says the table came from memory.
+func loadOriginCached(ctx context.Context, conn *pgx.Conn, now time.Time) (o *originTable, prefixes int, cached bool, err error) {
+	key := ""
+	var ver string
+	if conn.QueryRow(ctx, originVersionQuery).Scan(&ver) == nil {
+		key = ver + "|" + now.UTC().Format("2006-01-02")
+	}
+	if key != "" {
+		originCache.Lock()
+		if originCache.table != nil && originCache.key == key {
+			o, prefixes = originCache.table, originCache.prefixes
+		}
+		originCache.Unlock()
+		if o != nil {
+			return o, prefixes, true, nil
+		}
+	}
+	o, prefixes, err = loadOrigin(ctx, conn)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if key != "" {
+		originCache.Lock()
+		originCache.key, originCache.table, originCache.prefixes = key, o, prefixes
+		originCache.Unlock()
+	}
+	return o, prefixes, false, nil
+}
+
+// originFor is what locate calls: loadOriginCached on the pipeline clock, with one log line when
+// the cache is used.
+func (p *Pipeline) originFor(ctx context.Context, conn *pgx.Conn) (*originTable, int, error) {
+	o, prefixes, cached, err := loadOriginCached(ctx, conn, p.clock())
+	if err == nil && cached {
+		p.log("locate: announced prefixes from memory (%d IPv4 prefixes, source unchanged)", prefixes)
+	}
+	return o, prefixes, err
 }

@@ -5,8 +5,13 @@ Moved here from `AGENTS.md` and the READMEs on 2026-12-03, unchanged apart from 
 ## From AGENTS.md
 
 - Do not delete rows from `public.asn`; ASNs missing from the source are kept for now.
-  `build-asn-data` sets `public.asn.seen_at` for every ASN in the source each run; readers use it to ignore old rows
-  (NULL = not yet seen since the column was added).
+  `build-asn-data` sets `public.asn.seen_at` for every ASN in the source; readers use it to ignore old rows
+  (NULL = not yet seen since the column was added). Since 2026-12-06 an inserted or changed row gets `now()` at once,
+  an unchanged row only when its stamp is older than 20 hours (`markSeenEvery`), so with two runs a day every row is
+  stamped once a day instead of twice (the second stamp rewrote the whole 138 MB table for nothing; readers only ask
+  for the last 7 days; so an ASN gone from the source now drops out of the readers 6 to 7 days after the last run that saw
+  it, and a build-asn-data outage empties the readers up to a day sooner). `max(seen_at)`, read from the index `idx_asn_seen_at`, is the table's version for its readers
+  (locate's fingerprint, the caches of `build-risk-data` and of locate's announced prefixes): any change moves it.
 - `public.asn_geo_pdb` mirrors PeeringDB: `sync-peeringdb` replaces it in one transaction each run, together with
   `public.geo_ix_pdb` (global unicast internet exchange peering LAN prefixes with the exchange's country and city).
   An asn_geo_pdb shrink refuses the whole replace; a geo_ix_pdb shrink or empty result only keeps the old

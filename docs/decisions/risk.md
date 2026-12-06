@@ -110,6 +110,14 @@ and runs no DDL.
 - Measured with the builder on the published ASN SQLite file, the live Onionoo list, Apple's file and the ThreatFox
   export (2026-11-28): 522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay
   prefixes, 17,021 botnet addresses; 6.2 MB, 2.7 s, 260 MB of memory; 13.0% of IPv4 is `hosting`.
+- Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
+  two big reads in the worker process between runs (`hatchet/risk/cache.go`): the networks of `public.asn` (about 87 MB
+  read per run) under the key `max(seen_at)` of `public.asn` plus the UTC day, and the connection result of
+  `customer_name_networks` (about 145 MB per run) under `max(sampled_at)` plus the UTC day. Only derived results are
+  kept (no PTR name), the `kinds` map is copied because `collect` adds to it, a failed read or a failed key query is
+  never stored, and a restart (every deploy) starts empty. The UTC day in the key means a row that leaves its window
+  (7 days of `seen_at`, 200 days of `sampled_at`) is noticed within a day instead of within an hour. Output:
+  `networks_cached`, `connection_cached`.
 - `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
   without uploading).
 

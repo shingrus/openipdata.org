@@ -552,35 +552,50 @@ const hasDueNameErrorsSQL = `SELECT EXISTS (
 	    WHEN n.error_count >= 3 THEN $3::int WHEN n.error_count = 2 THEN $2::int ELSE $1::int END)
 )`
 
-// retryFailedNamesQuery finds due failures still referenced by recent trace
-// candidates (never hops) or by a carried traced router row. Filtering due
-// names first keeps the candidate intersection small; $1 is the cap, $2..$4
-// are backoff seconds, and $5 excludes names already looked up this run.
-const retryFailedNamesQuery = `WITH due AS MATERIALIZED (
-SELECT n.ip, COALESCE(n.tried_at, n.resolved_at) AS last_tried_at FROM public.ip_ptr_names n
+// retryDueFirst and retryDueNext read one page of the due failures (oldest try first, then by
+// address), leaving out the names already looked up this run ($5); retryDueNext starts after the
+// cursor ($6, $7: the last try and address of the previous page). Two statements, so the cursor is
+// always a plain bound the planner can use, whatever plan it caches. $1 is the page size, $2..$4
+// are backoff seconds. The due names are few, so this is a short index read.
+const (
+	retryDueWhere = `SELECT host(n.ip), COALESCE(n.tried_at, n.resolved_at) AS last_tried_at FROM public.ip_ptr_names n
 	WHERE (n.error_count > 0 OR (n.status = 'error' AND n.error_count IS NULL))
 	  AND COALESCE(n.tried_at, n.resolved_at) <= now() - make_interval(secs => $2::int)
 	  AND COALESCE(n.tried_at, n.resolved_at) <= now() - make_interval(secs => CASE
 	    WHEN n.error_count >= 3 THEN $4::int WHEN n.error_count = 2 THEN $3::int ELSE $2::int END)
-), candidates AS (
-	SELECT unnest(t.candidates) AS ip FROM (
-		SELECT DISTINCT ON (prefix, target_kind) prefix, target_kind, candidates
-		FROM public.network_traces
-		WHERE traced_at > now() - interval '` + locateWindow + `'
-		ORDER BY prefix, target_kind, traced_at DESC
-	) t
-	UNION
-	SELECT router_ip FROM public.rdns_geo_layer
-	WHERE scope = 'traced' AND router_ip IS NOT NULL AND method IS DISTINCT FROM 'candidate_rule'
+	  AND NOT (n.ip = ANY($5::text[]::inet[]))`
+	retryDueOrder = `
+	ORDER BY last_tried_at, n.ip
+	LIMIT $1`
+	retryDueFirst = retryDueWhere + retryDueOrder
+	retryDueNext  = retryDueWhere + `
+	  AND (COALESCE(n.tried_at, n.resolved_at), n.ip) > ($6::timestamptz, $7::text::inet)` + retryDueOrder
 )
-SELECT host(d.ip) FROM due d
-JOIN candidates c ON c.ip = d.ip
-WHERE NOT (d.ip = ANY($5::text[]::inet[]))
-ORDER BY d.last_tried_at, d.ip
-LIMIT $1`
+
+// retryReferencedQuery returns those of the addresses $1 that a recent trace still names
+// among its candidates (never hops), the trace being the newest of its (prefix, target kind) in
+// the window (a newer trace of the same key is inside the window too, so this is what
+// DISTINCT ON over the window picked; OFFSET 0 keeps the planner from choosing a sequential scan
+// of the traces for the anti join), or that a carried traced router row names. Index
+// lookups only: network_traces_candidates_idx, the primary key, rdns_geo_layer_traced_router_idx.
+const retryReferencedQuery = `SELECT host(d.ip) FROM unnest($1::text[]::inet[]) AS d(ip)
+WHERE EXISTS (
+		SELECT 1 FROM (
+			SELECT prefix, target_kind, traced_at FROM public.network_traces
+			WHERE candidates && ARRAY[d.ip]
+			  AND traced_at > now() - interval '` + locateWindow + `'
+			OFFSET 0) t
+		WHERE NOT EXISTS (SELECT 1 FROM public.network_traces t2
+		    WHERE t2.prefix = t.prefix AND t2.target_kind = t.target_kind AND t2.traced_at > t.traced_at))
+	OR EXISTS (
+		SELECT 1 FROM public.rdns_geo_layer g
+		WHERE g.scope = 'traced' AND g.router_ip = d.ip AND g.method IS DISTINCT FROM 'candidate_rule')`
+
+// retryChunk is how many due names are checked against the traces at a time.
+var retryChunk = 2000
 
 // retryFailedIPs returns at most limit due errors that still matter to a trace
-// or carried traced row. IPs already looked up in this run are excluded.
+// or carried traced row, in due order. IPs already looked up in this run are excluded.
 func retryFailedIPs(ctx context.Context, conn *pgx.Conn, limit int, asked []netip.Addr) ([]netip.Addr, error) {
 	var due bool
 	secs := func(n int) int { return int(errorBackoff(n).Seconds()) }
@@ -594,25 +609,89 @@ func retryFailedIPs(ctx context.Context, conn *pgx.Conn, limit int, asked []neti
 	for i, ip := range asked {
 		skip[i] = ip.String()
 	}
-	rows, err := conn.Query(ctx, retryFailedNamesQuery, limit, secs(1), secs(2), secs(3), skip)
+	var ips []netip.Addr
+	var cursorAt *time.Time
+	var cursorIP *string
+	for len(ips) < limit {
+		page, lastAt, err := readDuePage(ctx, conn, secs, skip, cursorAt, cursorIP)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		last := page[len(page)-1]
+		cursorAt, cursorIP = &lastAt, &last
+		kept, err := referencedNames(ctx, conn, page)
+		if err != nil {
+			return nil, err
+		}
+		for _, text := range page {
+			if !kept[text] {
+				continue
+			}
+			if ip, err := netip.ParseAddr(text); err == nil && ipdata.PublicV4(ip.Unmap()) {
+				ips = append(ips, ip.Unmap())
+				if len(ips) == limit {
+					break
+				}
+			}
+		}
+		if len(page) < retryChunk {
+			break
+		}
+	}
+	return ips, nil
+}
+
+// readDuePage reads one page of due failures after the cursor, as address texts in due order, and
+// the last try time of its last row (the cursor).
+func readDuePage(ctx context.Context, conn *pgx.Conn, secs func(int) int, skip []string, at *time.Time, ip *string) ([]string, time.Time, error) {
+	var rows pgx.Rows
+	var err error
+	if at == nil || ip == nil {
+		rows, err = conn.Query(ctx, retryDueFirst, retryChunk, secs(1), secs(2), secs(3), skip)
+	} else {
+		rows, err = conn.Query(ctx, retryDueNext, retryChunk, secs(1), secs(2), secs(3), skip, *at, *ip)
+	}
+	if err != nil {
+		return nil, time.Time{}, dbError("read due name retries", err)
+	}
+	defer rows.Close()
+	var page []string
+	var lastAt time.Time
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text, &lastAt); err != nil {
+			return nil, time.Time{}, dbError("read due name retries", err)
+		}
+		page = append(page, text)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, dbError("read due name retries", err)
+	}
+	return page, lastAt, nil
+}
+
+// referencedNames returns which of the address texts a trace candidate or a traced router row names.
+func referencedNames(ctx context.Context, conn *pgx.Conn, page []string) (map[string]bool, error) {
+	rows, err := conn.Query(ctx, retryReferencedQuery, page)
 	if err != nil {
 		return nil, dbError("read due name retries", err)
 	}
 	defer rows.Close()
-	var ips []netip.Addr
+	kept := map[string]bool{}
 	for rows.Next() {
 		var text string
 		if err := rows.Scan(&text); err != nil {
 			return nil, dbError("read due name retries", err)
 		}
-		if ip, err := netip.ParseAddr(text); err == nil && ipdata.PublicV4(ip.Unmap()) {
-			ips = append(ips, ip.Unmap())
-		}
+		kept[text] = true
 	}
 	if err := rows.Err(); err != nil {
 		return nil, dbError("read due name retries", err)
 	}
-	return ips, nil
+	return kept, nil
 }
 
 // freshNamesSQL selects the IPs of $1 that need no lookup now: an ok or not_found answer

@@ -735,21 +735,36 @@ var tracesQuery = buildTracesQuery(false)
 var tracesWithHopsQuery = buildTracesQuery(true)
 
 func buildTracesQuery(withHops bool) string {
-	col, inner := "", ""
+	col, fetch := "", ""
 	if withHops {
-		inner = " hop_ips,"
-		col = ",\n\t\tARRAY(SELECT host(h) FROM unnest(hop_ips) WITH ORDINALITY AS u(h, n) ORDER BY n)"
+		fetch = ", hop_ips"
+		col = ",\n\t\tARRAY(SELECT host(h) FROM unnest(f.hop_ips) WITH ORDINALITY AS u(h, n) ORDER BY n)"
 	}
-	return `SELECT prefix::text, target_kind, host(target),
-		ARRAY(SELECT host(c) FROM unnest(candidates) WITH ORDINALITY AS u(c, n) ORDER BY n), traced_at` + col + `
+	// The window step sorts the key columns only (prefix, target_kind, traced_at), so its
+	// sort stays small and in memory; the wide columns (candidates, hop_ips) are then fetched
+	// for the winners alone by the primary key. OFFSET 0 keeps the planner from flattening the
+	// key subquery into a join (a hash join or a sort of the wide rows); the ORDER BY inside it
+	// is the output order, which the outer ORDER BY repeats. The "+ interval '0'" keeps the
+	// planner from probing network_traces_traced_at_idx (traces of one batch can share a time) instead
+	// of the primary key (prefix, target_kind), which holds a few rows per key.
+	return `SELECT k.prefix::text, k.target_kind, host(f.target),
+		ARRAY(SELECT host(c) FROM unnest(f.candidates) WITH ORDINALITY AS u(c, n) ORDER BY n), k.traced_at` + col + `
 	FROM (
-		SELECT prefix, target_kind, target, candidates,` + inner + ` traced_at,
-		       row_number() OVER (PARTITION BY prefix, target_kind ORDER BY traced_at DESC) AS n,
-		       max(traced_at) OVER (PARTITION BY prefix) AS newest
-		FROM public.network_traces
-		WHERE traced_at > now() - $1::text::interval) t
-	WHERE n = 1 AND traced_at > newest - interval '1 hour'
-	ORDER BY prefix, target_kind`
+		SELECT prefix, target_kind, traced_at FROM (
+			SELECT prefix, target_kind, traced_at,
+			       row_number() OVER (PARTITION BY prefix, target_kind ORDER BY traced_at DESC) AS n,
+			       max(traced_at) OVER (PARTITION BY prefix) AS newest
+			FROM public.network_traces
+			WHERE traced_at > now() - $1::text::interval) t
+		WHERE n = 1 AND traced_at > newest - interval '1 hour'
+		ORDER BY prefix, target_kind
+		OFFSET 0) k
+	CROSS JOIN LATERAL (
+		SELECT target, candidates` + fetch + `
+		FROM public.network_traces w
+		WHERE w.prefix = k.prefix AND w.target_kind = k.target_kind AND w.traced_at + interval '0' = k.traced_at
+		OFFSET 0) f
+	ORDER BY k.prefix, k.target_kind`
 }
 
 // newLocateOutput is an output with every kind present, all counts zero.
@@ -840,7 +855,7 @@ func (p *Pipeline) Locate(ctx context.Context, force bool) (LocateOutput, error)
 	if err != nil {
 		return out, dbError("read candidate rules", err)
 	}
-	origin, prefixes, err := loadOrigin(ctx, conn)
+	origin, prefixes, err := p.originFor(ctx, conn)
 	if err != nil {
 		return out, dbError("read announced prefixes", err)
 	}
@@ -903,6 +918,14 @@ func (p *Pipeline) Locate(ctx context.Context, force bool) (LocateOutput, error)
 		return out, err
 	}
 	out.Stored = len(rows)
+	// The state is written right after every committed replace, before anything else can fail:
+	// its rebuilt_at is also the version of the named rows that sample-names keeps in memory
+	// (loadNamedCached). Without a fingerprint (inputsSummary failed) it is saved empty, which never
+	// skips, so the next run rebuilds as before. Only the next skip is lost when the write fails.
+	fromR2 := res.Status == statusUsed && res.ETag == ref.etag()
+	if err := writeLocateState(statePath, rebuiltState(fingerprint, summary[2], p.clock().UTC(), fromR2)); err != nil {
+		p.log("locate: could not save %s: %v", locateStateFile, err)
+	}
 	// The located /24s need no visitor IP any more: replaceLayer made them located in
 	// traced_networks, so every visitor IP of theirs can go.
 	tag, err := conn.Exec(ctx, deleteLocatedVisitorsSQL)
@@ -910,13 +933,6 @@ func (p *Pipeline) Locate(ctx context.Context, force bool) (LocateOutput, error)
 		return out, dbError("delete visitor IPs", err)
 	}
 	out.VisitorsCut = int(tag.RowsAffected())
-	if fingerprint != "" {
-		// Only the next skip is lost when this fails: the layer itself is stored.
-		fromR2 := res.Status == statusUsed && res.ETag == ref.etag()
-		if err := writeLocateState(statePath, rebuiltState(fingerprint, summary[2], p.clock().UTC(), fromR2)); err != nil {
-			p.log("locate: could not save %s: %v", locateStateFile, err)
-		}
-	}
 	if out.MMDB != statusSkipped {
 		how := "saved copy"
 		if out.MMDBDownloaded {

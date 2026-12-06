@@ -153,8 +153,15 @@ func (s *Store) Ingest(ctx context.Context, records []Record) (IngestStats, erro
 	return stats, tx.Commit(ctx)
 }
 
-// markSeenSQL stamps the ASNs that are in this run's source.
-const markSeenSQL = `UPDATE public.asn SET seen_at = now() WHERE asn = ANY($1)`
+// markSeenSQL stamps the ASNs that are in this run's source, but only those stamped more than
+// markSeenEvery ago: readers only ask whether an ASN was seen in the last 7 days
+// (ipdata.SeenAtFilter), so a second stamp the same day would rewrite every row of the table for
+// nothing. Inserted and changed rows get their stamp from upsertChanged.
+const markSeenSQL = `UPDATE public.asn SET seen_at = now() WHERE asn = ANY($1)
+	AND (seen_at IS NULL OR seen_at < now() - interval '` + markSeenEvery + `')`
+
+// markSeenEvery: less than a day, so the twice-daily runs stamp every row once a day.
+const markSeenEvery = "20 hours"
 
 // upsertChanged copies the rows through a temporary table into public.asn.
 func upsertChanged(ctx context.Context, tx pgx.Tx, changed [][]any) error {
@@ -170,11 +177,12 @@ func upsertChanged(ctx context.Context, tx pgx.Tx, changed [][]any) error {
 		return fmt.Errorf("copy changed rows: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO public.asn
-		(asn, handle, organization, organization_slug, country, ip_amount, ipv4_amount, ipv6_amount, json)
+		(asn, handle, organization, organization_slug, country, ip_amount, ipv4_amount, ipv6_amount, json, seen_at)
 		SELECT asn, handle, organization, organization_slug, country,
-		       ip_amount::numeric, ipv4_amount::numeric, ipv6_amount::numeric, json
+		       ip_amount::numeric, ipv4_amount::numeric, ipv6_amount::numeric, json, now()
 		  FROM asn_stage
 		ON CONFLICT (asn) DO UPDATE SET
+			seen_at = excluded.seen_at,
 			handle = excluded.handle,
 			organization = excluded.organization,
 			organization_slug = excluded.organization_slug,

@@ -112,3 +112,45 @@ Consecutive failed lookups wait 1 day, then 2 days, then 7 days between attempts
 `backed_off` skips. A bounded retry pass (up to 500 IPs per run, oldest attempt first) keeps due
 failures retrying after the normal 7-day trace window while their candidates remain relevant
 within 180 days or are routers of carried traced rows. Located-name refreshes use the same backoff.
+
+### Database IO (2026-12-06)
+
+Supabase warned that the project was using up its disk-IO budget. `pg_stat_statements` (about 3 weeks, 1,161
+`resolve-ips` runs) put these reads first: the retry of failed names (74 GB read + 6.8 GB temp), the 7-day trace read of
+`resolve-names` (15.6 GB + 40.7 GB temp: the window sort carried `candidates` and `hop_ips` and spilled), locate's
+`count(*)` over `public.asn` (61 GB), the named rows of `sample-names` (22 GB), the announced prefixes of locate (about
+95 MB per rebuild). Changes, each giving the same rows for the same data:
+
+- **Trace reads** (`buildTracesQuery`): the window step sorts only `(prefix, target_kind, traced_at)`; `target`,
+  `candidates` and `hop_ips` are fetched for the winners by the primary key (LATERAL with `OFFSET 0` fences;
+  `traced_at + interval '0'` keeps the planner on the primary key instead of `network_traces_traced_at_idx`). Measured
+  locally (Postgres 17, `work_mem` 4 MB, about 210k traces with 10 candidates and 15 hops each): temp written 115 MB → 0
+  for the 7-day read with hops, 17 MB → 0 for locate's 180-day read. An integration test compares the rows with the old
+  SQL for both windows, with and without hops.
+- **Retry of failed names** (`retryFailedIPs`): reads the due failures in pages of 2,000 (`retryDueFirst`, then
+  `retryDueNext` with a keyset cursor on the last try and the address, two statements so the cursor is always an index
+  bound; the names of this run left out), then asks for each page which IPs are still a
+  candidate of the newest trace of its (prefix, target kind) in the 180-day window (GIN index
+  `network_traces_candidates_idx`; "no newer trace of the key" equals DISTINCT ON within the window) or the router of a
+  traced row (partial index `rdns_geo_layer_traced_router_idx`). Locally: 157 MB temp + 108 MB of heap → about 15k
+  buffers and 66 ms per page. The limit now counts only public IPs (the old query cut before the `PublicV4` filter).
+  An integration test compares with the old SQL over many limits and page sizes.
+- **Locate's fingerprint** reads only `max(seen_at)` of `public.asn` from its index (see asn.md: build-asn-data now stamps
+  every row at least once a day and changed rows at once). An ASN that leaves the 7-day window is noticed at the next
+  stamp, within a day.
+- **Announced prefixes** (`loadOriginCached`, `originFor`): the origin table stays in the worker process under the key
+  `max(seen_at)` of `public.asn` plus the UTC day; a hit logs "locate: announced prefixes from memory".
+- **Named rows of `sample-names`** (`loadNamedCached`): the map stays in the worker process under the `rebuilt_at` of
+  `locate-state.json` (only locate replaces `rdns_geo_layer` and writes that state after its commit); output
+  `named_cached`. No state means a read as before. locate now writes its state right after every committed replace,
+  before the deletion of visitor IPs, also when its fingerprint could not be read (then with an empty fingerprint,
+  which never skips). Only if the file write itself fails does the map stay old until the next rebuild writes one.
+- The three new indexes (`idx_asn_seen_at`, `network_traces_candidates_idx`, `rdns_geo_layer_traced_router_idx`) are built
+  with `SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '2min'` in the same Exec (`schema.noTimeout`), so their
+  first build is not cancelled by the role's statement timeout while a wait for the lock stays bounded; the session keeps
+  its settings. The GIN build runs in pick-networks (10-minute task timeout).
+- Known costs: `idx_asn_seen_at` makes the daily stamp of `public.asn` a non-HOT update (every row writes into all 7
+  indexes once a day, against two mostly HOT full rewrites before); due failures that no trace names any more stay due
+  until they are pruned (200 days), and every retry pass pages through them (index probes only).
+- Caches live in the process (a new Pipeline is built for every run); a deploy restarts the worker and empties them.
+  A failed key query or read is never stored and never fails the run.

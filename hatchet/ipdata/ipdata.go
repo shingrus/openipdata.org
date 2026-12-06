@@ -111,7 +111,8 @@ func IsCountryCode(code string) bool {
 
 // SeenAtFilter is the WHERE condition on public.asn (aliased a) that keeps the
 // current ASNs: public.asn never loses rows, so an ASN that left the source is
-// left out after 7 days without a build-asn-data run seeing it. A NULL seen_at
+// left out 6 to 7 days after the last build-asn-data run that saw it (the stamp is renewed at most
+// once a day, so it can be up to a day older than that run). A NULL seen_at
 // counts only until the first run has stamped some row: after that, NULL means
 // the ASN was already gone when the column was added.
 const SeenAtFilter = `(a.seen_at > now() - interval '7 days'

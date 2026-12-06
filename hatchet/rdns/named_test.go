@@ -109,7 +109,7 @@ func TestNamedRowsAreNotSticky(t *testing.T) {
 func TestScopeQueriesLeaveNamedAlone(t *testing.T) {
 	for name, q := range map[string]string{
 		"markLocatedSQL": markLocatedSQL, "tracedRowsQuery": tracedRowsQuery,
-		"refreshQuery": refreshQuery, "retryFailedNamesQuery": retryFailedNamesQuery,
+		"refreshQuery": refreshQuery, "retryReferencedQuery": retryReferencedQuery,
 	} {
 		if !strings.Contains(q, "scope = 'traced'") || strings.Contains(q, scopeNamed) {
 			t.Errorf("%s does not select the traced scope only", name)

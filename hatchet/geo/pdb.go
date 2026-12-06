@@ -29,7 +29,8 @@ import (
 // holdout city score (6.48% to 3.41%), so their dominant city is mostly right.
 //
 // public.asn never loses rows, so an ASN that left the source is left out
-// after 7 days without a build-asn-data run seeing it. A NULL seen_at counts
+// 6 to 7 days after the last build-asn-data run that saw it (seen_at is renewed at most once a
+// day). A NULL seen_at counts
 // only until the first run has stamped some row: after that, NULL means the
 // ASN was already gone when the column was added.
 //

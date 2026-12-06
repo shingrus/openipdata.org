@@ -188,8 +188,8 @@ func TestScheduleStatements(t *testing.T) {
 	if !strings.Contains(freshNamesSQL, "resolved_at") || !strings.Contains(freshNamesSQL, "tried_at") || !strings.Contains(freshNamesSQL, "status = 'ok'") || !strings.Contains(freshNamesSQL, "status = 'not_found'") {
 		t.Error("freshNamesSQL must use resolved_at for answers and tried_at for error backoff")
 	}
-	for _, part := range []string{"error_count > 0", "DISTINCT ON (prefix, target_kind)", "unnest(t.candidates)", "scope = 'traced'", "LIMIT $1"} {
-		if !strings.Contains(hasDueNameErrorsSQL+retryFailedNamesQuery, part) {
+	for _, part := range []string{"error_count > 0", "candidates && ARRAY[d.ip]", "t2.traced_at > t.traced_at", "scope = 'traced'", "LIMIT $1"} {
+		if !strings.Contains(hasDueNameErrorsSQL+retryDueNext+retryReferencedQuery, part) {
 			t.Errorf("due retry queries lack %q", part)
 		}
 	}

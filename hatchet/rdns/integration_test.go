@@ -37,6 +37,10 @@ func newTestDB(t *testing.T) string {
 		t.Skipf("%s is not set", testPGEnv)
 	}
 	ctx := context.Background()
+	// The in-process caches would otherwise carry results from another test's database.
+	resetNamedCache(time.Time{}, nil)
+	resetOriginCache()
+	t.Cleanup(func() { resetNamedCache(time.Time{}, nil); resetOriginCache() })
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		t.Fatal(schemaHide(err))

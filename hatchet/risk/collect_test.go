@@ -30,6 +30,9 @@ func testConn(t *testing.T) (*pgx.Conn, string) {
 	if base == "" {
 		t.Skip("set OPENIPDATA_TEST_PGSQL to run disposable Postgres integration tests")
 	}
+	// The in-process caches would otherwise carry results from another test's database.
+	resetCaches()
+	t.Cleanup(resetCaches)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {

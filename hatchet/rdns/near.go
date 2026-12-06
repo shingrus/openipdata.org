@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -143,6 +144,43 @@ func nearPick(g gapList, named map[uint32]string, done doneSet, want int, intn f
 		}
 	}
 	return picked, candidates, blocks
+}
+
+// namedCache keeps the last loadNamed result under the RebuiltAt of the locate state it was read
+// at. The table is replaced only by locate, which writes that state after its commit, so the
+// same RebuiltAt means the same rows. A new Pipeline is built for every run, hence the package
+// variable; a restart of the worker starts empty. nearPick only reads the map, so it is shared.
+var namedCache struct {
+	sync.Mutex
+	key  time.Time
+	rows map[uint32]string
+}
+
+// loadNamedCached is loadNamed, skipped when the locate state at statePath is unchanged since the
+// last successful read. A missing state, or a failed read, is never cached. cached says the rows
+// came from memory.
+func loadNamedCached(ctx context.Context, conn *pgx.Conn, statePath string) (rows map[uint32]string, cached bool, err error) {
+	key := readLocateState(statePath).RebuiltAt
+	if !key.IsZero() {
+		namedCache.Lock()
+		if namedCache.rows != nil && namedCache.key.Equal(key) {
+			rows = namedCache.rows
+		}
+		namedCache.Unlock()
+		if rows != nil {
+			return rows, true, nil
+		}
+	}
+	rows, err = loadNamed(ctx, conn)
+	if err != nil {
+		return nil, false, err
+	}
+	if !key.IsZero() {
+		namedCache.Lock()
+		namedCache.key, namedCache.rows = key, rows
+		namedCache.Unlock()
+	}
+	return rows, false, nil
 }
 
 // loadNamed reads the /24s that have a row of scope named in public.rdns_geo_layer, as /24 index to

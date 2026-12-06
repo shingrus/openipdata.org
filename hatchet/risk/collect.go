@@ -21,6 +21,8 @@ import (
 
 // CollectOutput is the task output: counts only.
 type CollectOutput struct {
+	NetworksCached      bool           `json:"networks_cached"`
+	ConnectionCached    bool           `json:"connection_cached"`
 	Networks            int            `json:"networks"`
 	Prefixes            int            `json:"prefixes"`
 	HostingNetworks     int            `json:"hosting_networks"`
@@ -527,17 +529,18 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	}
 	defer conn.Close(context.Background())
 
-	nets, err := readNetworks(ctx, conn)
+	nets, netsCached, err := readNetworksCached(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read networks: %w", err)
 	}
+	out.NetworksCached = netsCached
 	out.Networks, out.Prefixes, out.BadPrefixes = nets.Networks, len(nets.Prefixes), nets.Bad
 	out.HostingNetworks, out.HostingPrefixes = nets.HostingNetworks, nets.hostingPrefixes()
 	out.Categories = topCategories(nets.Categories, maxCategories)
 	if len(nets.Prefixes) < minPrefixes {
 		return out, fmt.Errorf("%w: %d valid announced prefixes", ErrNotData, len(nets.Prefixes))
 	}
-	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes)
+	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.NetworksCached)
 
 	rows := make([]inputRow, 0, len(nets.Prefixes))
 	for prefix, hosting := range nets.Prefixes {
@@ -635,11 +638,12 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	}
 
 	connStart := len(rows)
-	connRes, connBad, ok, err := readConnection(ctx, conn, p.now())
+	connRes, connBad, ok, connCached, err := readConnectionCached(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read customer names: %w", err)
 	}
 	if ok {
+		out.ConnectionCached = connCached
 		rows = append(rows, connRes.rows...)
 		out.ConnectionNets, out.ConnByWords, out.ConnByDomain = len(connRes.rows), connRes.byWords, connRes.byDomain
 		out.ConnDomains, out.ConnKinds, out.ConnBad = connRes.domainsLearned, connRes.kinds, connBad
