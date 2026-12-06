@@ -1,0 +1,20 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-06T11:19:49.352Z",
+        "reason": "AGENTS.md design 'Console': Geist and Geist Mono are the project's chosen fonts (owner-approved mockup)"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-06T11:19:49.374Z",
+        "reason": "AGENTS.md design 'Console': Geist and Geist Mono are the project's chosen fonts (owner-approved mockup)"
+      }
+    ]
+  }
+}
