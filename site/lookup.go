@@ -683,6 +683,9 @@ func (s *server) panelFor(title string, a netip.Addr) panel {
 		net = info.orgRow()
 	}
 	p.Rows = append([]row{{K: family, V: a.String(), Own: true, Copy: true}}, net...)
+	if g.Traits.IsAnycast { // only when true: absent is not known, never "no"
+		p.Rows = append(p.Rows, row{K: "Anycast", V: "yes"})
+	}
 	if title == "Lookup" {
 		p.Rows = append(p.Rows, s.jsonRows(a)...)
 	}

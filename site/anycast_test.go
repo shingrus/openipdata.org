@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,27 @@ func TestSummarizeIPsAnycast(t *testing.T) {
 	}
 	if f := flags("203.0.113.9"); f["anycast"] != nil {
 		t.Errorf("flags without anycast: %v", f)
+	}
+}
+
+// The Anycast row is in the Place panel of the lookup page and of the visitor's own page only when true.
+func TestAnycastRowOnPages(t *testing.T) {
+	s, err := newServer("testdata/lookup-geo-anycast.mmdb", "testdata/lookup-asn.mmdb", "X-Real-IP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.public = func(a netip.Addr) bool { return !a.IsLoopback() && !a.IsPrivate() }
+	const row = "<dt>Anycast</dt><dd>yes</dd>"
+	for ip, want := range map[string]bool{"198.18.9.7": true, "203.0.113.9": false} {
+		if got := strings.Contains(get(s, "GET", "/?"+ip).Body.String(), row); got != want {
+			t.Errorf("lookup %s: row present %v, want %v", ip, got, want)
+		}
+		b := fromPeer(s, "/", "127.0.0.1:1", "X-Real-IP", ip).Body.String()
+		if got := strings.Contains(b, row); got != want {
+			t.Errorf("visitor %s: row present %v, want %v", ip, got, want)
+		}
+		if !want && strings.Contains(b, "Anycast") {
+			t.Errorf("visitor %s: Anycast without the trait", ip)
+		}
 	}
 }
