@@ -125,6 +125,7 @@ type mcpLink struct {
 type mcpView struct {
 	pageBase
 	Endpoint string
+	Command  string // the Claude Code command, in the hero and in its tab
 	Clients  []mcpClient
 	Tools    []mcpTool
 }
@@ -182,6 +183,12 @@ func (c mcpHTTPConf) MarshalJSON() ([]byte, error) {
 	}{c.Name, c.Type, c.URL})
 }
 
+// claudeCodeCommand is the command that adds the server to Claude Code. The
+// hero of the page and the Claude Code tab both use it.
+func claudeCodeCommand(endpoint string) string {
+	return "claude mcp add --transport http openipdata " + endpoint
+}
+
 // mcpSetup builds the tabs of the Connect panel from the endpoint. The install
 // links use schemes that html/template would turn into #ZgotmplZ, so they are
 // template.URL; they are made only from the endpoint, which MCP_URL checked at
@@ -197,7 +204,7 @@ func mcpSetup(endpoint string) []mcpClient {
 			{Text: "In the Claude app or on claude.ai, open Customize → Connectors → Add custom connector."},
 			{Text: "Paste the URL, choose no sign-in, and click Add.", Code: endpoint}}},
 		{"claude-code", "Claude Code", []mcpStep{
-			{Text: "Run in a terminal:", Code: "claude mcp add --transport http openipdata " + endpoint}}},
+			{Text: "Run in a terminal:", Code: claudeCodeCommand(endpoint)}}},
 		{"chatgpt", "ChatGPT", []mcpStep{
 			{Text: "Open Plugins → + → Add custom MCP server."},
 			{Text: "Paste the URL as the connection, then create and install it.", Code: endpoint}}},
@@ -253,7 +260,7 @@ func (s *server) mcpPage() (*cachedPage, error) {
 		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: mcpCSS,
 		Title: mcpTitle, Desc: mcpDesc, Canon: s.canon(mcpPath), LD: template.JS(ld),
 		Pnl: true, PnlJS: template.JS(panelJS),
-	}, Endpoint: s.mcpURL, Clients: mcpSetup(s.mcpURL), Tools: mcpToolRows}
+	}, Endpoint: s.mcpURL, Command: claudeCodeCommand(s.mcpURL), Clients: mcpSetup(s.mcpURL), Tools: mcpToolRows}
 	body, err := render(s.tmpl, "mcp.html", v)
 	if err != nil {
 		return nil, err

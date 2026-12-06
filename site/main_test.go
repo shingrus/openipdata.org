@@ -229,15 +229,23 @@ func TestReload(t *testing.T) {
 		t.Error("scores reloaded without a change")
 	}
 
-	// A broken replacement keeps the page.
-	os.WriteFile(path, []byte("broken broken broken"), 0o644)
+	// A broken replacement keeps the page. Files are replaced by rename, as the
+	// data puller does: an in-place write under the background ranges build,
+	// which maps the old file, crashes the test binary (SIGBUS).
+	os.WriteFile(path+".tmp", []byte("broken broken broken"), 0o644)
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
 	s.check()
 	if s.scores.Load() != cur || !strings.Contains(get(s, "GET", "/").Body.String(), "91.5") {
 		t.Error("failed reload did not keep the page")
 	}
 
 	// A good file again, even with the same size, is read after its time changes.
-	copyFile(t, "testdata/stamped.mmdb", path)
+	copyFile(t, "testdata/stamped.mmdb", path+".tmp")
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
 	os.Chtimes(path, time.Now(), time.Now().Add(time.Hour))
 	s.check()
 	if s.scores.Load() == cur {

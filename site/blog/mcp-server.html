@@ -1,5 +1,6 @@
 title: A free IP geolocation MCP server for AI assistants
 date: 2026-12-05
+updated: 2026-12-06
 summary: Claude, ChatGPT, Cursor, VS Code and other AI assistants can now look up IP addresses, networks and prefixes in our data. One URL, no key, read-only.
 ---
 <p>Our <a href="/mcp">IP geolocation MCP server</a> gives an AI assistant the same data as the website: the country, city, network and risk of an address, who runs a network and where a prefix is. Ask "Where is 8.8.8.8?" or "Summarize the IPs in this log", and the assistant calls the server.</p>
@@ -22,3 +23,5 @@ summary: Claude, ChatGPT, Cursor, VS Code and other AI assistants can now look u
 </table>
 <h2>Answers</h2>
 <p>A value we do not know is left out, never guessed. When the risk data could not be read, <code>risk_level</code> is <code>unknown</code>, not clean. Anycast addresses are marked. The answers are the same as the <a href="/api">IP geolocation API</a>, which also has an <a href="/openapi.json">OpenAPI description</a>.</p>
+<h2>Update, 6 December</h2>
+<p>Every tool now declares the shape of its answer (<code>outputSchema</code>), so an assistant can check and use the fields without guessing. It is listed in the <a href="https://registry.modelcontextprotocol.io/v0.1/servers?search=org.openipdata/openipdata">MCP Registry</a> and on <a href="https://glama.ai/mcp/connectors/org.openipdata/openipdata">Glama</a>.</p>

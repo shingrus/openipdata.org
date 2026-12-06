@@ -321,11 +321,11 @@ func (s *server) toolLookupIP(raw json.RawMessage) map[string]any {
 }
 
 type mcpTextOut struct {
-	Results   []any `json:"results"`
-	Found     int   `json:"found"`
-	More      bool  `json:"more,omitempty"`
-	NotPublic int   `json:"not_public,omitempty"`
-	Invalid   int   `json:"invalid,omitempty"`
+	Results   []ipJSON `json:"results"`
+	Found     int      `json:"found"`
+	More      bool     `json:"more,omitempty"`
+	NotPublic int      `json:"not_public,omitempty"`
+	Invalid   int      `json:"invalid,omitempty"`
 }
 
 func (s *server) toolLookupText(raw json.RawMessage) map[string]any {
@@ -336,7 +336,7 @@ func (s *server) toolLookupText(raw json.RawMessage) map[string]any {
 		return mcpError("Invalid arguments: text must be 1 to 60000 characters.")
 	}
 	addrs, np, inv, more := s.extractAddrs(a.Text, mcpTextIPs)
-	out := mcpTextOut{Results: make([]any, 0, len(addrs)), Found: len(addrs), More: more, NotPublic: np, Invalid: inv}
+	out := mcpTextOut{Results: make([]ipJSON, 0, len(addrs)), Found: len(addrs), More: more, NotPublic: np, Invalid: inv}
 	for _, ad := range addrs {
 		out.Results = append(out.Results, s.ipJSONFor(ad))
 	}
@@ -633,6 +633,19 @@ func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]
 	return mcpOK(out)
 }
 
+type mcpOrg struct {
+	Name  string `json:"name"`
+	Slug  string `json:"slug"`
+	Nets  int    `json:"networks"`
+	Addrs int64  `json:"ipv4_addresses"`
+	URL   string `json:"url"`
+}
+
+type mcpSearchOut struct {
+	Total         int      `json:"total"`
+	Organizations []mcpOrg `json:"organizations"`
+}
+
 func (s *server) toolSearch(raw json.RawMessage) map[string]any {
 	var a struct {
 		Query string `json:"query"`
@@ -653,23 +666,40 @@ func (s *server) toolSearch(raw json.RawMessage) map[string]any {
 		return mcpError("ASN data is not loaded, try again later.")
 	}
 	rows, total := d.searchOrgs(term)
-	type org struct {
-		Name  string `json:"name"`
-		Slug  string `json:"slug"`
-		Nets  int    `json:"networks"`
-		Addrs int64  `json:"ipv4_addresses"`
-		URL   string `json:"url"`
-	}
-	orgs := []org{}
+	orgs := []mcpOrg{}
 	for _, o := range rows[:min(len(rows), mcpSearchMax)] {
-		orgs = append(orgs, org{clip(o.name, 255), o.slug, o.n, o.v4, s.origin + orgPathPrefix + o.slug})
+		orgs = append(orgs, mcpOrg{clip(o.name, 255), o.slug, o.n, o.v4, s.origin + orgPathPrefix + o.slug})
 	}
-	return mcpOK(map[string]any{"total": total, "organizations": orgs})
+	return mcpOK(mcpSearchOut{Total: total, Organizations: orgs})
 }
 
 type mcpPfx struct {
 	Prefix string `json:"prefix"`
 	ASN    uint32 `json:"asn"`
+}
+
+type mcpAnnouncer struct {
+	ASN          uint32 `json:"asn"`
+	Handle       string `json:"handle,omitempty"`
+	Organization string `json:"organization,omitempty"`
+}
+
+type mcpPlace struct {
+	CountryCode string  `json:"country_code,omitempty"`
+	Country     string  `json:"country,omitempty"`
+	City        string  `json:"city,omitempty"`
+	SharePct    float64 `json:"share_pct"`
+}
+
+type mcpPrefixOut struct {
+	Prefix       string         `json:"prefix"`
+	AnnouncedBy  []mcpAnnouncer `json:"announced_by,omitempty"`
+	PartOf       []mcpPfx       `json:"part_of,omitempty"`
+	MoreTotal    int            `json:"more_specific_total"`
+	MoreSpecific []mcpPfx       `json:"more_specific,omitempty"`
+	Places       []mcpPlace     `json:"places,omitempty"`
+	UnknownPct   *float64       `json:"unknown_pct,omitempty"`
+	URL          string         `json:"url"`
 }
 
 func (s *server) toolPrefix(raw json.RawMessage) map[string]any {
@@ -696,29 +726,9 @@ func (s *server) toolPrefix(raw json.RawMessage) map[string]any {
 	if len(exact) == 0 && len(cover) == 0 && nInside == 0 {
 		return mcpError("Not announced.")
 	}
-	type announcer struct {
-		ASN          uint32 `json:"asn"`
-		Handle       string `json:"handle,omitempty"`
-		Organization string `json:"organization,omitempty"`
-	}
-	type place struct {
-		CountryCode string  `json:"country_code,omitempty"`
-		Country     string  `json:"country,omitempty"`
-		City        string  `json:"city,omitempty"`
-		SharePct    float64 `json:"share_pct"`
-	}
-	out := struct {
-		Prefix       string      `json:"prefix"`
-		AnnouncedBy  []announcer `json:"announced_by,omitempty"`
-		PartOf       []mcpPfx    `json:"part_of,omitempty"`
-		MoreTotal    int         `json:"more_specific_total"`
-		MoreSpecific []mcpPfx    `json:"more_specific,omitempty"`
-		Places       []place     `json:"places,omitempty"`
-		UnknownPct   *float64    `json:"unknown_pct,omitempty"`
-		URL          string      `json:"url"`
-	}{Prefix: p.String(), MoreTotal: nInside, URL: s.origin + prefixHref(p)}
+	out := mcpPrefixOut{Prefix: p.String(), MoreTotal: nInside, URL: s.origin + prefixHref(p)}
 	for _, n := range exact[:min(len(exact), mcpAnnouncedN)] {
-		an := announcer{ASN: n}
+		an := mcpAnnouncer{ASN: n}
 		if nw, ok := d.find(n); ok {
 			an.Handle, an.Organization = clip(nw.handle, 120), clip(nw.org, 255)
 		}
@@ -734,7 +744,7 @@ func (s *server) toolPrefix(raw json.RawMessage) map[string]any {
 		if sum, ok := s.geo.within(p, s.placeLimit); ok {
 			pct := func(v float64) float64 { return round2(v / sum.total * 100) }
 			for _, a := range sum.places[:min(len(sum.places), mcpPlacesMax)] {
-				out.Places = append(out.Places, place{a.rec.CountryCode, clip(a.rec.CountryName, 120), clip(a.rec.CityName, 120), pct(a.amount)})
+				out.Places = append(out.Places, mcpPlace{a.rec.CountryCode, clip(a.rec.CountryName, 120), clip(a.rec.CityName, 120), pct(a.amount)})
 			}
 			if sum.partial {
 				u := pct(sum.unknown)
@@ -765,7 +775,7 @@ var mcpTools = func() []map[string]any {
 	ips := func(max int) map[string]any {
 		return map[string]any{"type": "array", "minItems": 1, "maxItems": max, "items": map[string]any{"type": "string"}, "description": "IPv4 or IPv6 addresses, for example 8.8.8.8."}
 	}
-	return []map[string]any{
+	list := []map[string]any{
 		tool("lookup_ip", "Look up IP addresses",
 			"Country, city, coordinates, network (ASN) and risk of up to 100 IPv4 or IPv6 addresses in one call (send them together, not one call each). Returns one entry per input, in order; unknown fields are absent, and risk_level unknown means the risk data was unavailable.",
 			map[string]any{"ips": ips(100)}, "ips"),
@@ -788,4 +798,8 @@ var mcpTools = func() []map[string]any {
 			"Which networks announce a CIDR prefix, the announced prefixes that contain it or lie inside it, and where its addresses are (country and city shares).",
 			map[string]any{"prefix": str("CIDR prefix, for example 8.8.8.0/24 (IPv4 /8 to /32, IPv6 /16 to /128).", 0, 0)}, "prefix"),
 	}
+	for _, t := range list {
+		t["outputSchema"] = mcpOutputSchemas[t["name"].(string)] // a tool without one is a bug: it would show as nil
+	}
+	return list
 }()
