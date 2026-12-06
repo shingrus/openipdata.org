@@ -5,7 +5,11 @@
   "description": "Free IP geolocation, ASN and IP risk lookups. No key, CC0 data, rebuilt twice a day.",
   "websiteUrl": "https://openipdata.org/mcp",
   "repository": { "url": "https://github.com/shingrus/openipdata.org", "source": "github" },
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "icons": [
+    { "src": "https://mcp.openipdata.org/favicon-192.png", "mimeType": "image/png", "sizes": ["192x192"] },
+    { "src": "https://mcp.openipdata.org/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"] }
+  ],
   "remotes": [
     { "type": "streamable-http", "url": "https://mcp.openipdata.org/mcp" }
   ]

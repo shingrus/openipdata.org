@@ -29,4 +29,4 @@ mcp-publisher publish
 curl -s "https://registry.modelcontextprotocol.io/v0.1/servers?search=org.openipdata/openipdata"
 ```
 
-The description is at most 100 characters; `version` must be an exact version (no ranges).
+The description is at most 100 characters; `version` must be an exact version (no ranges). The `icons` are served by the site binary on the MCP host (`/favicon-192.png`, `/favicon.svg`); keep the two lists equal.

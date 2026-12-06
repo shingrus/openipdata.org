@@ -86,6 +86,62 @@ var fontFiles embed.FS
 //go:embed static/apple-touch-icon.png
 var touchIcon []byte
 
+// The favicon as files: the SVG for browsers, a 192x192 PNG and an ICO (16, 32
+// and 48 px PNG frames) for Google Search, which reads neither SVG nor a data:
+// URI, and for MCP clients (serverInfo icons). Same mark as the touch icon,
+// without the background.
+var (
+	//go:embed static/favicon.svg
+	faviconSVG []byte
+	//go:embed static/favicon-192.png
+	faviconPNG []byte
+	//go:embed static/favicon.ico
+	faviconICO []byte
+)
+
+// siteIcon is one icon file and its type.
+type siteIcon struct {
+	typ  string
+	body []byte
+	long bool // the touch icon: a year, immutable; the favicons a week (their URLs must not change)
+}
+
+var siteIcons = map[string]siteIcon{
+	"/favicon.ico":                      {"image/x-icon", faviconICO, false},
+	"/favicon.svg":                      {"image/svg+xml", faviconSVG, false},
+	"/favicon-192.png":                  {"image/png", faviconPNG, false},
+	"/apple-touch-icon.png":             {"image/png", touchIcon, true},
+	"/apple-touch-icon-precomposed.png": {"image/png", touchIcon, true},
+}
+
+// serveIcon answers the icon files (on the site and on the MCP host); it
+// reports whether p is one.
+func serveIcon(w http.ResponseWriter, r *http.Request, p string) bool {
+	ic, ok := siteIcons[p]
+	if !ok {
+		return false
+	}
+	h := w.Header()
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		plain(w, http.StatusMethodNotAllowed, "method not allowed\n")
+		return true
+	}
+	h.Set("Content-Type", ic.typ)
+	if ic.long {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "public, max-age=604800")
+	}
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+	h.Set("Content-Length", strconv.Itoa(len(ic.body)))
+	if r.Method == http.MethodGet {
+		w.Write(ic.body)
+	}
+	return true
+}
+
 // version is the commit the binary was built from; the release build sets it
 // with -ldflags "-X main.version=<sha>".
 var version = "dev"
@@ -403,16 +459,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/healthz":
 		w.Header().Set("Cache-Control", "no-store")
 		plain(w, http.StatusOK, "ok "+version+"\n")
-	case p == "/apple-touch-icon.png" || p == "/apple-touch-icon-precomposed.png":
-		h := w.Header()
-		h.Set("Content-Type", "image/png")
-		h.Set("Cache-Control", "public, max-age=31536000, immutable")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Content-Length", strconv.Itoa(len(touchIcon)))
-		w.Write(touchIcon)
-	case p == "/favicon.ico":
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		w.WriteHeader(http.StatusNoContent)
+	case serveIcon(w, r, p):
 	case strings.HasPrefix(p, "/fonts/"):
 		b, ok := s.fonts[p]
 		if !ok {

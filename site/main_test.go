@@ -159,7 +159,7 @@ func TestRoutes(t *testing.T) {
 		t.Errorf("healthz: %d %q %v", w.Code, w.Body.String(), w.Header())
 	}
 	w = get(s, "GET", "/favicon.ico")
-	if w.Code != 204 || !strings.Contains(w.Header().Get("Cache-Control"), "max-age=31536000") {
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/x-icon" || w.Body.Len() == 0 {
 		t.Errorf("favicon: %d %v", w.Code, w.Header())
 	}
 	for _, f := range []string{"geist-latin.woff2", "geist-mono-latin.woff2"} {
@@ -252,7 +252,7 @@ func TestPageHygiene(t *testing.T) {
 	if len(body) > pageMaxRaw || gzipped([]byte(body)) > pageMaxGz {
 		t.Errorf("page is %d bytes (limit %d), %d gzipped (limit %d)", len(body), pageMaxRaw, gzipped([]byte(body)), pageMaxGz)
 	}
-	// The only URL is the GitHub link (the SVG namespace of the data: favicon is no request).
+	// The only URL is the GitHub link (the SVG namespace is no request).
 	clean := strings.ReplaceAll(body, "http://www.w3.org/2000/svg", "")
 	for _, m := range regexp.MustCompile(`https?://[^\s"'<>]+`).FindAllString(clean, -1) {
 		if m != "https://github.com/shingrus/openipdata.org" && m != "https://openipdata.org/" && m != "https://schema.org" { // the canonical link and og:url; schema.org is the namespace of the JSON-LD block, no request

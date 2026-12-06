@@ -110,7 +110,13 @@ func mcpFail(w http.ResponseWriter, httpCode int, id json.RawMessage, code int, 
 }
 
 func (s *server) mcpInfo() map[string]any {
-	return map[string]any{"name": "openipdata", "title": "openipdata.org", "version": version, "websiteUrl": s.origin}
+	// The icons are served by the MCP host itself (same origin as the server).
+	icon := strings.TrimSuffix(s.mcpURL, s.mcpEP)
+	return map[string]any{"name": "openipdata", "title": "openipdata.org", "version": version, "websiteUrl": s.origin,
+		"icons": []map[string]any{
+			{"src": icon + "/favicon-192.png", "mimeType": "image/png", "sizes": []string{"192x192"}},
+			{"src": icon + "/favicon.svg", "mimeType": "image/svg+xml", "sizes": []string{"any"}},
+		}}
 }
 
 // mcpPreflight answers the CORS preflight of the endpoint (also from /mcp on

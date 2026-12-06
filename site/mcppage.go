@@ -68,7 +68,7 @@ func (s *server) serveMCPHost(w http.ResponseWriter, r *http.Request) bool {
 	if strings.EqualFold(r.Host, s.mcpHost) {
 		if r.URL.Path == s.mcpEP {
 			s.serveMCP(w, r)
-		} else {
+		} else if !serveIcon(w, r, r.URL.Path) { // the icons, for MCP clients and favicon services
 			w.Header().Set("Cache-Control", "no-store")
 			plain(w, http.StatusNotFound, "not found\n")
 		}

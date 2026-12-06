@@ -23,8 +23,8 @@ func TestThemeColorTags(t *testing.T) {
 			`<meta name="theme-color" content="` + dark + `" media="(prefers-color-scheme: dark)">`,
 			`<meta name="theme-color" content="` + light + `" media="(prefers-color-scheme: light)">`,
 			`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`,
-			`<link rel="icon" href="data:image/svg+xml,`, // the favicon: three connected nodes, inline, no request
-			`d='M8 4.2h.01M4 11.2h.01M12 11.2h.01'`,
+			`<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
+			`<link rel="icon" href="/favicon-192.png" type="image/png" sizes="192x192">`,
 		} {
 			if !strings.Contains(b, x) {
 				t.Errorf("%s lacks %s", target, x)
