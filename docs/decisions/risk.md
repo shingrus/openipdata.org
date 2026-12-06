@@ -111,13 +111,13 @@ and runs no DDL.
   export (2026-11-28): 522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay
   prefixes, 17,021 botnet addresses; 6.2 MB, 2.7 s, 260 MB of memory; 13.0% of IPv4 is `hosting`.
 - Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
-  two big reads in the worker process between runs (`hatchet/risk/cache.go`): the networks of `public.asn` (about 87 MB
-  read per run) under the key `max(seen_at)` of `public.asn` plus the UTC day, and the connection result of
-  `customer_name_networks` (about 145 MB per run) under `max(sampled_at)` plus the UTC day. Only derived results are
-  kept (no PTR name), the `kinds` map is copied because `collect` adds to it, a failed read or a failed key query is
-  never stored, and a restart (every deploy) starts empty. The UTC day in the key means a row that leaves its window
-  (7 days of `seen_at`, 200 days of `sampled_at`) is noticed within a day instead of within an hour. Output:
-  `networks_cached`, `connection_cached`.
+  two big reads in the worker process between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB
+  read per run) are read again only when `max(seen_at)` of `public.asn` or the UTC day changes. The connection result of
+  `customer_name_networks` (about 145 MB per run) is read at most once per 6-hour UTC slot (00, 06, 12, 18; `connEvery`,
+  owner's choice of 4 a day): sample-names adds rows every 30 minutes, so a change check would still read it every hour,
+  and the connection type is information only, so a newly sampled /24 gets it up to 6 hours later. Only derived results
+  are kept (no PTR name), the `kinds` map is copied because `collect` adds to it, a failed read or a failed key query is
+  never stored, and a restart (every deploy) starts empty. Output: `networks_cached`, `connection_cached`.
 - `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
   without uploading).
 

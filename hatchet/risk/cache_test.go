@@ -26,6 +26,25 @@ func TestCacheKey(t *testing.T) {
 	}
 }
 
+func TestConnSlot(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 6, h, m, 0, 0, time.UTC) }
+	for _, c := range []struct {
+		a, b time.Time
+		same bool
+	}{
+		{at(0, 0), at(5, 59), true}, {at(5, 59), at(6, 0), false}, {at(6, 33), at(11, 33), true},
+		{at(12, 0), at(18, 0), false}, {at(18, 33), at(23, 59), true}, {at(23, 59), at(23, 59).Add(time.Minute), false},
+	} {
+		if (connSlot(c.a) == connSlot(c.b)) != c.same {
+			t.Errorf("%v / %v: same slot %v, want %v", c.a, c.b, !c.same, c.same)
+		}
+	}
+	loc := time.FixedZone("x", 5*3600)
+	if connSlot(at(4, 0)) != connSlot(at(4, 0).In(loc)) {
+		t.Error("the slot depends on the time zone")
+	}
+}
+
 func TestCloneConnIsIndependent(t *testing.T) {
 	r := connResult{kinds: map[string]int{"mobile": 1}}
 	c := cloneConn(r)
@@ -119,17 +138,18 @@ func TestConnectionCache(t *testing.T) {
 	if err != nil || !ok || !cached || len(r2.rows) != 1 || bad2 != bad1 || r2.kinds["mobile"] != 0 || r2.kinds["residential"] != 1 {
 		t.Fatalf("second run: ok %v cached %v err %v res %+v", ok, cached, err, r2)
 	}
-	// a new UTC day reads again
-	if _, _, _, cached, err = readConnectionCached(ctx, conn, testNow.Add(24*time.Hour)); err != nil || cached {
-		t.Fatalf("new day: cached %v err %v", cached, err)
-	}
-	// a row with a newer sampled_at reads again and the result has it
+	// a new row within the same 6-hour slot waits for the next slot
 	if _, err := conn.Exec(ctx, ins, "8.8.10.0/24", []string{"mobile-1.x.net"}, testNow); err != nil {
 		t.Fatal(err)
 	}
-	r3, _, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(24*time.Hour))
-	if err != nil || !ok || cached || len(r3.rows) != 2 || r3.kinds["mobile"] != 1 {
-		t.Fatalf("after insert: ok %v cached %v err %v res %+v", ok, cached, err, r3)
+	r3, _, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(3*time.Hour+59*time.Minute))
+	if err != nil || !ok || !cached || len(r3.rows) != 1 {
+		t.Fatalf("same slot: ok %v cached %v err %v res %+v", ok, cached, err, r3)
+	}
+	// the next slot (00 UTC of the next day) reads again and the result has it
+	r4, _, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(4*time.Hour))
+	if err != nil || !ok || cached || len(r4.rows) != 2 || r4.kinds["mobile"] != 1 {
+		t.Fatalf("next slot: ok %v cached %v err %v res %+v", ok, cached, err, r4)
 	}
 	// an error never stores
 	resetCaches()

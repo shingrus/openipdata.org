@@ -2,6 +2,7 @@ package risk
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -79,8 +80,20 @@ func cloneConn(r connResult) connResult {
 	return r
 }
 
-// readConnectionCached is readConnection, skipped while customer_name_networks has no newer
-// sampled_at (same UTC day). A missing table gives ok=false as before and is never cached.
+// connEvery is how often the customer names are read again. sample-names adds rows every 30 minutes,
+// so a change check would read the table every hour; the connection type is information only
+// (never in the score), so a new /24 may wait up to this long for it (owner, 2026-12-06: 4 a day).
+const connEvery = 6 * time.Hour
+
+// connSlot is the key of the connection cache: the UTC day and the connEvery slot of the run.
+func connSlot(now time.Time) string {
+	now = now.UTC()
+	return now.Format("2006-01-02") + "/" + strconv.Itoa(now.Hour()/int(connEvery/time.Hour))
+}
+
+// readConnectionCached is readConnection, done at most once per connEvery slot (00, 06, 12 and 18
+// UTC); the other runs of the slot reuse the result. A missing table gives ok=false as before and
+// is never cached.
 func readConnectionCached(ctx context.Context, conn *pgx.Conn, now time.Time) (res connResult, bad int, ok, cached bool, err error) {
 	var table *string
 	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.customer_name_networks')::text`).Scan(&table); err != nil {
@@ -89,12 +102,7 @@ func readConnectionCached(ctx context.Context, conn *pgx.Conn, now time.Time) (r
 	if table == nil {
 		return res, 0, false, false, nil
 	}
-	ver, vok := dataVersion(ctx, conn, `SELECT coalesce(max(sampled_at)::text, '') FROM public.customer_name_networks`)
-	if !vok {
-		res, bad, ok, err = readConnection(ctx, conn, now)
-		return res, bad, ok, false, err
-	}
-	key := cacheKey(ver, now)
+	key := connSlot(now)
 	cacheMu.Lock()
 	if connCache.key == key {
 		res, bad = cloneConn(connCache.res), connCache.bad
