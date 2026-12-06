@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -115,15 +116,48 @@ func locateNamed(nets []customerNet, rules []rule, cityRules cityRuleIndex) ([]g
 	return rows, st
 }
 
-// customerNetsQuery reads the sampled /24s of the last $1 (an interval, as text) with the hosts that
-// have a name and the names. Read only.
-const customerNetsQuery = `SELECT c.prefix::text, c.country, host(h.ip), h.ptr
-	FROM public.customer_name_networks c
-	CROSS JOIN LATERAL unnest(c.hosts, c.names) AS h(ip, ptr)
-	WHERE c.sampled_at > now() - $1::text::interval AND h.ptr <> ''
-	ORDER BY c.prefix, h.ip`
+// customerPageRows is the number of /24s one page of readCustomerNets reads (a variable so a test
+// can use a small page). 2026-12-06: the single statement that unnested and sorted every name hit the
+// server's statement timeout at about 949,000 /24s and 2.68 million names; the table grows by about
+// 200,000 /24s a day, so each statement now reads one page on the primary key.
+var customerPageRows = 20000
 
-// readCustomerNets reads the sampled /24s of the last window with their ok names. A missing
+// customerCutoffQuery computes the start of the window once, so every page uses the same cutoff.
+const customerCutoffQuery = `SELECT now() - $1::text::interval`
+
+// customerPageFirst and customerPageNext read one page of /24s (hosts and names as arrays, no
+// unnest, no sort beyond the primary key). Read only. ORDER BY c.prefix, not prefix: the output column
+// is prefix::text, and a bare name in ORDER BY means that column, which sorts as text, not as addresses.
+const (
+	customerPageFirst = `SELECT c.prefix::text, c.country, c.hosts, c.names FROM public.customer_name_networks c
+	WHERE c.sampled_at > $1 ORDER BY c.prefix LIMIT $2`
+	customerPageNext = `SELECT c.prefix::text, c.country, c.hosts, c.names FROM public.customer_name_networks c
+	WHERE c.sampled_at > $1 AND c.prefix > $3::text::cidr ORDER BY c.prefix LIMIT $2`
+)
+
+// customerNetOf builds the customerNet of one row: the hosts that have a name, by address. A row
+// whose hosts and names differ in length, or without a name, gives none.
+func customerNetOf(prefix, country string, hosts []netip.Prefix, names []*string) (customerNet, bool) {
+	p, err := netip.ParsePrefix(prefix)
+	if err != nil || len(hosts) != len(names) {
+		return customerNet{}, false
+	}
+	n := customerNet{Prefix: p, Country: strings.ToUpper(strings.TrimSpace(country))}
+	for i, h := range hosts {
+		if names[i] == nil || *names[i] == "" {
+			continue
+		}
+		n.Names = append(n.Names, customerName{IP: h.Addr().Unmap(), PTR: *names[i]})
+	}
+	if len(n.Names) == 0 {
+		return customerNet{}, false
+	}
+	sort.SliceStable(n.Names, func(i, j int) bool { return n.Names[i].IP.Less(n.Names[j].IP) })
+	return n, true
+}
+
+// readCustomerNets reads the sampled /24s of the last window with their ok names, in keyset pages
+// on the primary key (see customerPageRows), ordered by prefix and then host address. A missing
 // table (sample-names has not run) means none.
 func readCustomerNets(ctx context.Context, conn *pgx.Conn, window string) ([]customerNet, error) {
 	var table *string
@@ -133,30 +167,47 @@ func readCustomerNets(ctx context.Context, conn *pgx.Conn, window string) ([]cus
 	if table == nil {
 		return nil, nil
 	}
-	rows, err := conn.Query(ctx, customerNetsQuery, window)
-	if err != nil {
+	var cutoff time.Time
+	if err := conn.QueryRow(ctx, customerCutoffQuery, window).Scan(&cutoff); err != nil {
 		return nil, dbError("read customer names", err)
 	}
-	defer rows.Close()
 	var nets []customerNet
-	for rows.Next() {
-		var prefix, country, ip, ptr string
-		if err := rows.Scan(&prefix, &country, &ip, &ptr); err != nil {
+	last := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var rows pgx.Rows
+		var err error
+		if last == "" {
+			rows, err = conn.Query(ctx, customerPageFirst, cutoff, customerPageRows)
+		} else {
+			rows, err = conn.Query(ctx, customerPageNext, cutoff, customerPageRows, last)
+		}
+		if err != nil {
 			return nil, dbError("read customer names", err)
 		}
-		p, perr := netip.ParsePrefix(prefix)
-		a, aerr := netip.ParseAddr(ip)
-		if perr != nil || aerr != nil {
-			continue
+		count := 0
+		for rows.Next() {
+			var prefix, country string
+			var hosts []netip.Prefix
+			var names []*string
+			if err := rows.Scan(&prefix, &country, &hosts, &names); err != nil {
+				rows.Close()
+				return nil, dbError("read customer names", err)
+			}
+			count++
+			last = prefix
+			if n, ok := customerNetOf(prefix, country, hosts, names); ok {
+				nets = append(nets, n)
+			}
 		}
-		if len(nets) == 0 || nets[len(nets)-1].Prefix != p {
-			nets = append(nets, customerNet{Prefix: p, Country: strings.ToUpper(strings.TrimSpace(country))})
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, dbError("read customer names", err)
 		}
-		last := &nets[len(nets)-1]
-		last.Names = append(last.Names, customerName{IP: a.Unmap(), PTR: ptr})
+		if count < customerPageRows {
+			return nets, nil
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, dbError("read customer names", err)
-	}
-	return nets, nil
 }
