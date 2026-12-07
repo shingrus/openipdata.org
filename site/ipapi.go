@@ -41,6 +41,7 @@ type ipJSON struct {
 	CloudRegion   string   `json:"cloud_region,omitempty"`
 	KnownBot      string   `json:"known_bot,omitempty"`      // a verified crawler or fetcher's slug (googlebot, gptbot, ...); not a risk
 	KnownBotKind  string   `json:"known_bot_kind,omitempty"` // crawler or user (a fetch a person triggered)
+	Scanner       string   `json:"scanner,omitempty"`        // a known internet-wide scanner's slug (censys, shodan, ...); a low risk reason
 	// The risk file (ip2risk.mmdb); each key only when true or known. With the file
 	// loaded, an address with no record has risk_score 0 and risk_level "none";
 	// without the file (or when the record cannot be read) risk_level is "unknown"
@@ -95,6 +96,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 		out.RiskUnknownFlags = s.skippedRiskFlags()
 		out.CloudProvider, out.CloudRegion = r.CloudProvider, r.CloudRegion
 		out.KnownBot, out.KnownBotKind = r.KnownBot, r.KnownBotKind
+		out.Scanner = r.Scanner
 		out.Connection = connectionOf(r, st, info.Conn) // hosting wins, then the /24 value, then the category
 		out.NetworkFlagged = r.NetworkFlagged
 	}

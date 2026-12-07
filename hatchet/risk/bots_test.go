@@ -131,7 +131,7 @@ func TestBotSources(t *testing.T) {
 const botGood = `{"prefixes":[{"ipv4Prefix":"66.249.64.0/27"},{"ipv4Prefix":"66.249.64.32/27"},{"ipv4Prefix":"66.249.64.64/27"},{"ipv4Prefix":"66.249.64.96/27"}]}`
 
 func botPipe(t *testing.T, now *time.Time, urls map[string]string) *Pipeline {
-	return &Pipeline{DataDir: t.TempDir(), BotURLs: urls, Now: func() time.Time { return *now }}
+	return &Pipeline{DataDir: t.TempDir(), BotURLs: urls, ScannerURL: "-", Now: func() time.Time { return *now }}
 }
 
 func TestReadBots(t *testing.T) {
@@ -300,10 +300,10 @@ func TestReadBotsCancelled(t *testing.T) {
 
 // builderKnownFlags is a copy of mmdbbuilder riskKnownFlags: the builder accepts a `#skipped`
 // name only from this list, so every flag collect can skip must be in it.
-var builderKnownFlags = strings.Fields("abuse attacker botnet cloud connection hosting known_bot relay spam tor unannounced vpn")
+var builderKnownFlags = strings.Fields("abuse attacker botnet cloud connection hosting known_bot relay scanner spam tor unannounced vpn")
 
 func TestSkippedFlagsAreKnownToTheBuilder(t *testing.T) {
-	for _, f := range []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "relay", "known_bot", "spam"} {
+	for _, f := range []string{"tor", "vpn", "botnet", "attacker", "abuse", "connection", "relay", "known_bot", "scanner", "spam"} {
 		if !slices.Contains(builderKnownFlags, f) {
 			t.Errorf("collect can skip %q, which the builder rejects", f)
 		}

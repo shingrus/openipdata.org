@@ -36,6 +36,18 @@ var botNames = map[string]struct{ name, kind string }{
 	"seznambot": {"SeznamBot", "crawler"}, "yahoo-crawler": {"Yahoo crawler", "crawler"}, "mistralai-index": {"MistralAI-Index", "crawler"}, "mistralai-user": {"MistralAI-User", "user"}, "amazonbot": {"Amazonbot", "crawler"}, "amzn-user": {"Amazon user fetcher", "user"}, "amzn-searchbot": {"Amazon SearchBot", "crawler"},
 }
 
+// scannerNames are the display names of the best known scanners of the risk file's scanner key
+// (a slug of the OpenFilters/internet-scanners repository); an unknown slug shows as written.
+var scannerNames = map[string]string{"censys": "Censys", "shodan": "Shodan", "shadowserver": "Shadowserver", "paloaltonetworks": "Palo Alto Networks", "binaryedge": "BinaryEdge", "driftnet": "Driftnet", "rapid7": "Rapid7", "onyphe": "Onyphe", "bitsight": "Bitsight", "leakix": "LeakIX", "netlas": "Netlas", "criminalip": "Criminal IP", "modat": "Modat", "tenableasm": "Tenable", "recordedfuture": "Recorded Future", "universities": "University research", "virustotal": "VirusTotal", "crowdstrikefalconsurface": "CrowdStrike", "mandiantasm": "Mandiant", "internetmeasurementresearch": "Internet measurement research"}
+
+// scannerName is the name shown for a scanner slug.
+func scannerName(slug string) string {
+	if n, ok := scannerNames[slug]; ok {
+		return n
+	}
+	return slug
+}
+
 var vpnSlugRE = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 
 var cloudRegionRE = regexp.MustCompile(`^[a-z0-9-]{1,48}$`)
@@ -69,6 +81,7 @@ type riskRecord struct {
 	CloudRegion    string   `maxminddb:"cloud_region"`
 	KnownBot       string   `maxminddb:"known_bot"`       // a slug of botNames
 	KnownBotKind   string   `maxminddb:"known_bot_kind"`  // crawler or user
+	Scanner        string   `maxminddb:"scanner"`         // a known scanner's slug (a-z, 0-9, -)
 	NetworkFlagged uint16   `maxminddb:"network_flagged"` // per /24: addresses with a botnet, attacker or abuse flag (5 to 256); information only
 	hasConn        bool     // set by norm: the record had a connection key, whatever its value
 	clipped        bool     // set by norm: Reasons had more than 8 entries
@@ -99,6 +112,9 @@ func (r *riskRecord) norm() {
 	case "residential", "mobile", "business", "education":
 	default:
 		r.Connection = ""
+	}
+	if !vpnSlugRE.MatchString(r.Scanner) {
+		r.Scanner = ""
 	}
 	if !r.VPN || !vpnSlugRE.MatchString(r.VPNProvider) {
 		r.VPNProvider = ""
@@ -139,7 +155,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Spam || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Spam || r.Scanner != "" || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -295,6 +311,8 @@ func riskWhyRows(rec riskRecord, host string) []riskWhy {
 			}
 		case "botnet":
 			w.Text, w.Detail = "Botnet control server", rec.BotnetFamily
+		case "scanner":
+			w.Text, w.Detail = "Known scanner", scannerName(rec.Scanner)
 		}
 		out[i] = w
 	}
@@ -302,7 +320,7 @@ func riskWhyRows(rec riskRecord, host string) []riskWhy {
 }
 
 // reasonPair names the pair a reason replaces.
-var reasonPair = map[string]string{"tor": "Tor", "vpn": "VPN", "botnet": "Botnet", "abuse": "Abuse", "hosting": "Hosting", "unannounced": "Unannounced", "relay": "Private Relay", "attacker": "Attacker", "spam": "Spam"}
+var reasonPair = map[string]string{"tor": "Tor", "vpn": "VPN", "botnet": "Botnet", "abuse": "Abuse", "hosting": "Hosting", "unannounced": "Unannounced", "relay": "Private Relay", "attacker": "Attacker", "spam": "Spam", "scanner": "Scanner"}
 
 // riskPanelFor builds the panel of a public address, or nil when the risk file
 // is not loaded or the lookup gave nothing usable.
@@ -369,6 +387,9 @@ func riskPairs(rec riskRecord, conn, host string, skipped map[string]bool) []ris
 			v += " (user fetch)"
 		}
 		p = append(p, riskPair{K: "Bot", V: v})
+	}
+	if rec.Scanner != "" {
+		p = append(p, riskPair{K: "Scanner", V: scannerName(rec.Scanner)})
 	}
 	if rec.Hosting {
 		p = append(p, riskPair{K: "Hosting", V: firstNonEmpty(clip(host, 64), "yes")})

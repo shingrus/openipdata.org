@@ -35,6 +35,7 @@ type BuildOutput struct {
 	ConnectionPrefixes    int   `json:"connection_prefixes,omitempty"`
 	CloudPrefixes         int   `json:"cloud_prefixes,omitempty"`
 	BotPrefixes           int   `json:"bot_prefixes,omitempty"`
+	ScannerPrefixes       int   `json:"scanner_prefixes,omitempty"`
 	UnannouncedSeedBlocks int   `json:"unannounced_seed_blocks,omitempty"`
 	Skipped               int   `json:"skipped,omitempty"`
 }
@@ -42,7 +43,7 @@ type BuildOutput struct {
 func (p *Pipeline) outRoot() string { return filepath.Join(p.DataDir, "out", "risk") }
 
 // builderLine is the one line "mmdbbuilder risk" prints on stdout.
-var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) vpn prefixes, (\d+) relay prefixes, (\d+) botnet addresses, (\d+) attacker addresses, (\d+) abuse addresses, (\d+) connection prefixes, (\d+) cloud prefixes, (\d+) bot prefixes, (\d+) unannounced seed blocks, (\d+) skipped\)\s*$`)
+var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting prefixes, (\d+) tor addresses, (\d+) exits, (\d+) vpn prefixes, (\d+) relay prefixes, (\d+) botnet addresses, (\d+) attacker addresses, (\d+) abuse addresses, (\d+) connection prefixes, (\d+) cloud prefixes, (\d+) bot prefixes, (\d+) scanner prefixes, (\d+) unannounced seed blocks, (\d+) skipped\)\s*$`)
 
 // spamLine is the extra line the builder prints after the summary when it wrote spam rows (a
 // line of its own, so the summary stays the one the older workers parse).
@@ -55,7 +56,7 @@ func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 		return out, false
 	}
 	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
-	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.VPNPrefixes, out.RelayPrefixes, out.BotnetAddresses, out.AttackerAddresses, out.AbuseAddresses, out.ConnectionPrefixes, out.CloudPrefixes, out.BotPrefixes, out.UnannouncedSeedBlocks, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9), n(10), n(11), n(12), n(13), n(14)
+	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.VPNPrefixes, out.RelayPrefixes, out.BotnetAddresses, out.AttackerAddresses, out.AbuseAddresses, out.ConnectionPrefixes, out.CloudPrefixes, out.BotPrefixes, out.ScannerPrefixes, out.UnannouncedSeedBlocks, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9), n(10), n(11), n(12), n(13), n(14), n(15)
 	if sm := spamLine.FindStringSubmatch(stdout); sm != nil {
 		out.SpamAddresses, _ = strconv.Atoi(sm[1])
 	}

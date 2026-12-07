@@ -413,8 +413,8 @@ func TestBotnetSmallestFamilyWins(t *testing.T) {
 }
 
 func TestRiskSummaryLine(t *testing.T) {
-	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, vpn: 10, relay: 4, botnet: 5, attacker: 11, abuse: 6, connection: 7, cloud: 9, bot: 12, unannounced: 8, skipped: 6})
-	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 10 vpn prefixes, 4 relay prefixes, 5 botnet addresses, 11 attacker addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 12 bot prefixes, 8 unannounced seed blocks, 6 skipped)"
+	got := riskSummary("out.mmdb", riskStats{rows: 9, hosting: 1, tor: 2, exits: 3, vpn: 10, relay: 4, botnet: 5, attacker: 11, abuse: 6, connection: 7, cloud: 9, bot: 12, scanner: 13, unannounced: 8, skipped: 6})
+	want := "wrote out.mmdb (9 rows, 1 hosting prefixes, 2 tor addresses, 3 exits, 10 vpn prefixes, 4 relay prefixes, 5 botnet addresses, 11 attacker addresses, 6 abuse addresses, 7 connection prefixes, 9 cloud prefixes, 12 bot prefixes, 13 scanner prefixes, 8 unannounced seed blocks, 6 skipped)"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
@@ -1120,7 +1120,7 @@ func TestRiskVPNSkippedFlag(t *testing.T) {
 
 func TestRiskFlagsMetadata(t *testing.T) {
 	r, _ := buildBotnet(t, []string{"8.8.4.4/32,tor,"})
-	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,spam,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
+	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,scanner,spam,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
 		t.Errorf("flags %q", got)
 	}
 }

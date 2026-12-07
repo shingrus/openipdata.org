@@ -140,6 +140,37 @@ and runs no DDL.
 - `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
   without uploading).
 
+### Known scanners (2026-12-07; owner decision)
+
+New risk flag `scanner` for internet-wide research and attack-surface scanners (Censys, Shodan, Shadowserver, Palo Alto
+Xpanse, Driftnet, ...). Record key `scanner` (the scanner's slug), reason `scanner` with weight 15 (`weightScanner`,
+low); `scanner` is in `riskKnownFlags`. **Rule** (`applyKnownRules`, `mmdbbuilder/risk.go`): a record with a scanner
+DROPS the flags attacker, hosting and unannounced (like a known bot drops hosting and unannounced); botnet, abuse,
+spam, tor, vpn and relay count as usual (scanner alone 15, scanner + botnet 100, scanner + abuse 85). A known bot wins
+over a scanner: with a `known_bot` the scanner is dropped from the record (no `scanner` key, no reason) and the bot rule
+applies alone. Two scanner slugs on one address: the smaller slug (byte order) wins. `network_flagged` (computed in the
+builder from the input rows) does not count an attacker address that the scanner rule drops (a scanner prefix covers
+it and no bot prefix does); botnet and abuse addresses inside a scanner prefix still count.
+**Why.** Measured on the live file of 2026-12-07: the attacker flag sat on 18% of Censys, 41 to 56% of Palo Alto
+Xpanse, 81% of Driftnet, 34% of Shadowserver and 44% of Shodan addresses (ipsum lists scanners as attackers), so research
+scanners scored medium; our own trap pages rarely saw them.
+**Source.** OpenFilters/internet-scanners (Unlicense), ONE zip
+`https://codeload.github.com/OpenFilters/internet-scanners/zip/refs/heads/main` (about 285 KB), read by `collect` of
+`build-risk-data` (`hatchet/risk/scanners.go`; the fetch, the 12-hour freshness, the 3-day saved copy and the "fewer than
+half of the saved copy" rule are those of the known bots, `hatchet/risk/bots.go`). Used: `<top>/cidr/<name>_v4.txt` and
+`<name>_v6.txt` (exactly three path parts; `inactive/`, `.nft`, README and deeper paths are ignored). Left out by name:
+fofa, hunter, quake, zoomeye, strechoid, ipinfo, other (aggressive search engines, unnamed or not scanners); any other name
+is the slug if it matches `^[a-z0-9-]{1,32}$` (else the file is skipped and counted), so a new name in the repo is taken
+automatically. Lines: a masked public prefix, IPv4 /8 to /32 or IPv6 /24 to /128, or a plain address; blank and `#` lines
+are skipped, bad lines are counted and never echoed. The zip is untrusted: download capped at 4 MB, at most 2,000 entries,
+1 MB read per entry, 32 MB in all; fewer than 20 scanner names or fewer than 5,000 IPv4 addresses in all is not the
+file. Input rows `<prefix>,scanner,<slug>`; the same prefix under two names keeps the smaller slug. Trouble with the source
+only leaves the flag out (`scanner` in the `#skipped` line) and never fails the task. Collect output: `scanner_prefixes`,
+`scanner_v4_prefixes`, `scanner_v6_prefixes`, `scanner_names`, `scanner_files_left_out`, `scanner_bad_names`,
+`scanners_bad`; the builder's summary line has `<n> scanner prefixes` after the bot prefixes (`hatchet` and `mmdbbuilder`
+deploy together). Site: `/json` key `scanner` (after `known_bot_kind`), a Risk panel reason row `Known scanner` with the
+display name (`scannerNames`; an unknown slug shows as written), llms.txt, OpenAPI, MCP flag counts.
+
 ### `sync-honeypots` (`hatchet/honeypot/`, cron `27 * * * *` UTC)
 
 Keeps the trap hits that honeypot feeds report (addresses that asked for pages no visitor has a reason to ask for) in

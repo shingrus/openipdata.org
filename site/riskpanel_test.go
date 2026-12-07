@@ -103,8 +103,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons,risk_unknown_flags"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-27:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,scanner,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,abuse_old,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons,risk_unknown_flags"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-28:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }

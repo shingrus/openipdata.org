@@ -442,7 +442,7 @@ func (s *server) toolSummarize(raw json.RawMessage) map[string]any {
 		}
 		risk[j.RiskLevel]++
 		for name, on := range map[string]bool{"tor": j.Tor, "tor_exit": j.TorExit, "vpn": j.VPN, "relay": j.Relay, "botnet": j.Botnet,
-			"attacker": j.Attacker, "abuse": j.Abuse, "spam": j.Spam, "hosting": j.Hosting, "known_bot": j.KnownBot != "", "anycast": j.Anycast} {
+			"attacker": j.Attacker, "abuse": j.Abuse, "spam": j.Spam, "hosting": j.Hosting, "known_bot": j.KnownBot != "", "scanner": j.Scanner != "", "anycast": j.Anycast} {
 			if on {
 				flags[name]++
 			}

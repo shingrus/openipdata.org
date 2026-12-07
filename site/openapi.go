@@ -71,6 +71,7 @@ var ipJSONDocs = map[string]string{
 	"cloud_region":       "Region of the cloud range, when known.",
 	"known_bot":          "Slug of a verified crawler or fetcher that owns the address (googlebot, gptbot, ...). Not a risk.",
 	"known_bot_kind":     "crawler, or user when a person triggered the fetch.",
+	"scanner":            "Slug of a known internet-wide scanner (censys, shodan, shadowserver, ...). A low risk reason (weight 15); the address is then not scored as attacker, hosting or unannounced.",
 	"hosting":            "A hosting or cloud network.",
 	"unannounced":        "No network announces the address in BGP.",
 	"abuse":              "The address probed known trap paths on our sites.",

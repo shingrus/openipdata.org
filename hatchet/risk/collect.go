@@ -70,6 +70,13 @@ type CollectOutput struct {
 	Bots                map[string]int `json:"bots,omitempty"`
 	BotsLeftOut         []string       `json:"bots_left_out,omitempty"`
 	BotsBad             int            `json:"bots_bad"`
+	ScannerPrefixes     int            `json:"scanner_prefixes"`
+	ScannerV4           int            `json:"scanner_v4_prefixes"`
+	ScannerV6           int            `json:"scanner_v6_prefixes"`
+	ScannerNames        int            `json:"scanner_names"`
+	ScannersLeftOut     int            `json:"scanner_files_left_out"`
+	ScannersBadNames    int            `json:"scanner_bad_names"`
+	ScannersBad         int            `json:"scanners_bad"`
 	SkippedFlags        []string       `json:"skipped_flags,omitempty"`
 	Rows                int            `json:"rows"`
 	Bytes               int64          `json:"bytes"`
@@ -78,8 +85,8 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, bot, relay, tor, vpn, botnet, attacker, spam or abuse
-	value  string // the bot slug (bot), hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
+	kind   string // network, connection, cloud, bot, scanner, relay, tor, vpn, botnet, attacker, spam or abuse
+	value  string // the bot slug (bot), the scanner slug (scanner), hosting (network), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -700,6 +707,17 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if len(bots.BySlug) == 0 {
 		out.SkippedFlags = append(out.SkippedFlags, "known_bot")
 		p.log("collect: bots: no source is usable, the flag is skipped")
+	}
+	scanners, err := p.readScanners(ctx)
+	if err != nil {
+		return out, err
+	}
+	rows = append(rows, scanners.Rows...)
+	out.ScannerPrefixes, out.ScannerV4, out.ScannerV6, out.ScannerNames = len(scanners.Rows), scanners.V4, scanners.V6, scanners.Names
+	out.ScannersLeftOut, out.ScannersBadNames, out.ScannersBad = scanners.Left, scanners.BadNames, scanners.Bad
+	if scanners.Names == 0 {
+		out.SkippedFlags = append(out.SkippedFlags, "scanner")
+		p.log("collect: scanners: the source is not usable, the flag is skipped")
 	}
 	// Botnet rows inside a Cloudflare or Fastly range are dropped; the counts are distinct addresses
 	// after the drop.

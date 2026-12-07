@@ -229,7 +229,7 @@ func TestCollect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, BotURLs: map[string]string{}, WhoisURLs: map[string]string{}, Now: func() time.Time { return testNow }}
+	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, BotURLs: map[string]string{}, ScannerURL: "-", WhoisURLs: map[string]string{}, Now: func() time.Time { return testNow }}
 	out, err := p.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func TestCollect(t *testing.T) {
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "abuse", "connection", "known_bot"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "abuse", "connection", "known_bot", "scanner"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
