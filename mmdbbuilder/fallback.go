@@ -4,6 +4,9 @@ package main
 //
 // Each address that has a country and no city gets the FIRST guess that applies:
 //
+//  0. 81-org-city: only with -org-cities (orgcities.go): the city of the PeeringDB
+//     organisation of its ASN, when the organisation is in the address's country and
+//     GeoNames places the city. It comes before every other rung, with or without -fallback.
 //  1. 80-asn-main: the main city of its (ASN, country) group, when that city holds at
 //     least 90% of the group's addresses with a city and the group has at least 256 of
 //     them (asnmain.go).
@@ -31,7 +34,7 @@ package main
 //     with a city in the same country, from any network, however far away. Decided per /24
 //     chunk. A country with no address with a city stays without one.
 //
-// Rungs 80 to 84, 88, 89 and 89-country-near need the ASN prefixes (-asn-main); 82, 84, 86, 88, 89 and 89-country-near need
+// Rung 81 needs -org-cities, which needs -asn-main. Rungs 80 to 84, 88, 89 and 89-country-near need the ASN prefixes (-asn-main); 82, 84, 86, 88, 89 and 89-country-near need
 // -fallback; rung 85 needs -holders, which needs -asn-main (the announced prefixes say what is unannounced).
 // Without -fallback and -holders only rung 80 runs, byte for byte as before. A part that
 // has an ASN never gets rung 85.
@@ -160,17 +163,21 @@ func nearPiece(pieces []piece, x uint32, block uint) (rec uint32, ok bool) {
 
 // fillGuesses runs the ladder on the tree and returns one stats entry per rung that ran,
 // in order: 80-asn-main and, with fallback, 82-asn-likely and 84-asn-near (all three only
-// when asnPath, the asn-prefixes file, is given), then 85-holder-city (only when
+// when asnPath, the asn-prefixes file, is given; before them 81-org-city when -org-cities is given), then 85-holder-city (only when
 // holdersPath is given, which needs asnPath), then with fallback 86-country-main and,
 // with asnPath too, 88-asn-far, 89-asn-anywhere and 89-country-near.
 // recordFor makes the shared record of a place. It only fills: an address that has a
 // city, or another country, is never touched. The result is deterministic. It also returns
 // the ASN segments it read (nil without asnPath), which the RTT city check reuses.
-func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geoNames, holdersPath string, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) ([]geoLayerStats, []asnSeg, error) {
+func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geoNames, cleaner *cityCleaner, holdersPath string, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) ([]geoLayerStats, []asnSeg, error) {
 	useASN := asnPath != ""
 	useHolders := holdersPath != ""
 	if useHolders && !useASN {
 		return nil, nil, fmt.Errorf("%s: holders need the ASN prefixes", holdersPath)
+	}
+	useOrg := orgCitiesFile != ""
+	if useOrg && !useASN {
+		return nil, nil, fmt.Errorf("%s: org cities need the ASN prefixes", orgCitiesFile)
 	}
 	var segs []asnSeg
 	var announced []addrRange
@@ -186,6 +193,13 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 		var err error
 		if holders, holderBlocks, holderSkipped, err = readHolders(holdersPath); err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", holdersPath, err)
+		}
+	}
+	var org orgCities
+	if useOrg {
+		var err error
+		if org, err = readOrgCities(orgCitiesFile, index, cleaner); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", orgCitiesFile, err)
 		}
 	}
 	leaves, pairs := treeLeaves(tree) // the snapshot
@@ -284,7 +298,8 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 	}
 
 	// Give every cityless part to the first rung that applies, in address order.
-	var r80, r82, r84, r85h, r85, r86, r88, r89, r89c rung
+	var r81, r80, r82, r84, r85h, r85, r86, r88, r89, r89c rung
+	r81.stats.name, r81.stats.skipped = orgCitySource, org.skipped()
 	r80.stats.name, r82.stats.name, r84.stats.name, r85h.stats.name, r85.stats.name, r86.stats.name, r88.stats.name, r89.stats.name, r89c.stats.name = asnMainSource, asnLikelySource, asnNearSource, asnHalfSource, holderCitySource, countryMainSource, asnFarSource, asnAnywhereSource, countryNearSource
 	r85.stats.skipped = holderSkipped
 	for _, l := range leaves {
@@ -341,6 +356,11 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 				return
 			}
 			key := groupKey{asn, p.code}
+			// The organisation's city comes before every other ASN guess.
+			if oc, ok := org.cities[key]; ok {
+				r81.add(a, b, p.code, oc)
+				return
+			}
 			if g := groups[key]; g != nil {
 				if g.ok {
 					r80.add(a, b, p.code, g.main)
@@ -394,6 +414,10 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 		}
 	}
 
+	r81.stats.note = fmt.Sprintf("org-city: %d rows, %d placed, %d skipped; %d addresses filled", org.rows, org.rows-org.skipped(), org.skipped(), r81.addrs)
+	if line := org.reasons(); line != "" {
+		r81.stats.note += "\n" + line
+	}
 	r80.stats.note = fmt.Sprintf("asn-main: %d groups qualified of %d, %d addresses filled", qualified80, len(groups), r80.addrs)
 	r82.stats.note = fmt.Sprintf("asn-likely: %d groups qualified of %d, %d addresses filled", qualified82, len(groups), r82.addrs)
 	r84.stats.note = fmt.Sprintf("asn-near: %d addresses filled", r84.addrs)
@@ -405,6 +429,9 @@ func fillGuesses(tree *mmdbwriter.Tree, asnPath string, fallback bool, index geo
 	r89c.stats.note = fmt.Sprintf("country-near: %d addresses filled", r89c.addrs)
 	var ran []*rung
 	if useASN {
+		if useOrg {
+			ran = append(ran, &r81)
+		}
 		ran = append(ran, &r80)
 		if fallback {
 			ran = append(ran, &r82, &r84, &r85h)

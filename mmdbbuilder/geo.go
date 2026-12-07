@@ -356,8 +356,8 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 		}
 	}
 	var segs []asnSeg // the ASN segments fillGuesses read, shared with the RTT city check
-	if asnMain != "" || fallback || holders != "" {
-		guesses, guessSegs, err := fillGuesses(writer, asnMain, fallback, index, holders, debugMode, recordFor, func(i int) mmdbtype.Map { return records[i] })
+	if asnMain != "" || fallback || holders != "" || orgCitiesFile != "" {
+		guesses, guessSegs, err := fillGuesses(writer, asnMain, fallback, index, cleaner, holders, debugMode, recordFor, func(i int) mmdbtype.Map { return records[i] })
 		stats = append(stats, guesses...)
 		if err != nil {
 			return stats, err

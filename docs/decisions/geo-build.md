@@ -32,6 +32,8 @@ Measured on RIPE Atlas it is right 48% of the time (520 of 1,083 gap probes) and
 `mmdbbuilder gaps` and `mmdbbuilder lookup -in` ignore these cities, so guesses never feed the rDNS pipeline.
 `city_pct`, `atlas_city_*` and the holdout city score count the guessed cities like any other (`layer_80_asn_main_*` show the fill alone), so the first build with the fill moves those scores; the publish gate checks only country scores, and the fill never changes a country.
 
+Before `80-asn-main`, `-org-cities` (passed with `-asn-main` when the download wrote `geo/org-cities.csv.gz`) gives an ISP-type network's addresses the PeeringDB organisation city (`81-org-city`); see geo-guesses-and-checks.md.
+
 `mmdbbuilder geo -fallback` (every `build-mmdb` and the holdout build pass it) adds three more guesses for the addresses
 that still have a country and no city after `80-asn-main`. Each address gets the first guess that applies, in this order:
 `82-asn-likely` (the ASN's main city in that country when it holds at least 70% of the addresses with a city, with no

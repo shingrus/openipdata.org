@@ -319,6 +319,7 @@ func (p *Pipeline) prepareHoldout(ctx context.Context, dir string) (mmdbPath, tr
 	asnMainArgs, asnMain := p.asnMainArgs()
 	// The holder blocks file is passed as it is: it is not learned from the geofeed rows.
 	holderArgs, _ := p.holderArgs(asnMain == "on")
+	// No -org-cities: this build has no GeoNames, so the builder would skip every organization city.
 	// No RTT country or city check: they need -geonames, which this build does not pass.
 	// The fallback guesses are recomputed the same way (the country guess even without the
 	// ASN prefixes).

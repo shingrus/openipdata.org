@@ -233,6 +233,7 @@ type Pipeline struct {
 	writeHosting     func(ctx context.Context, w *csv.Writer) (int, error)
 	writeRDNS        func(ctx context.Context, scope string, w *csv.Writer) (int, error)
 	readAnnounced    func(ctx context.Context) ([]asnPrefix, error)
+	readOrgCities    func(ctx context.Context) ([]orgCityRow, bool, error)
 	heldOutURLs      func(ctx context.Context) (map[string]int64, error)
 }
 
@@ -249,6 +250,9 @@ type Source struct {
 	// PDBOrgColumns is true when the organization query was used (asn_geo_pdb has the org_* columns);
 	// false means the plain presence-city rows (the fallback before the columns exist).
 	PDBOrgColumns bool `json:"pdb_org_columns"`
+	// OrgCities is the number of rows of the organization cities file (the 81-org-city guess); 0
+	// when no file was written.
+	OrgCities int `json:"org_cities"`
 	// ASNFeedASNs is the number of ASNs in the 38-asn-geofeed layer.
 	ASNFeedASNs int `json:"asn_feed_asns"`
 	// ASNFeedStates is the number of its decisions (an ASN and an address family) whose rows carry a
@@ -450,6 +454,11 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 	}
 	src.Rows[PDBLayer] = rows
 	p.log("download: PeeringDB rows for %d ASNs, %d prefixes, %d broad IPv4 skipped, %d ASNs with the organization city (org columns %t)", src.PDBASNs, rows, src.PDBBroad, src.PDBOrgCity, src.PDBOrgColumns)
+
+	// 3b. The organization cities of the same table, for the 81-org-city guess (not a layer).
+	if err := p.downloadOrgCities(ctx, &src); err != nil {
+		return src, err
+	}
 
 	// 4. Hosting networks with all facilities in one city.
 	write := p.writeHosting
@@ -821,6 +830,12 @@ type BuildMMDBOutput struct {
 	// ASN main fill), or "skipped: no ASN prefixes" / "skipped: no holder blocks" /
 	// "skipped: holder blocks unreadable".
 	HolderCity string `json:"holder_city"`
+	// OrgCity is "on" when the build gave the PeeringDB organization city of an ASN to its addresses
+	// that have no city, before the other guesses (-org-cities, the guess 81-org-city; it needs the
+	// ASN main fill), or "skipped: no ASN prefixes" / "skipped: no organization cities" /
+	// "skipped: organization cities unreadable". OrgCityAddresses counts the addresses it filled.
+	OrgCity          string `json:"org_city"`
+	OrgCityAddresses int    `json:"org_city_addresses,omitempty"`
 	// RTTCountry is "on" when the build ran the speed-of-light country check with the M-Lab reply
 	// times (-rtt-country; needs GeoNames), or "skipped: no GeoNames" / "skipped: no reply times" /
 	// "skipped: reply times unreadable". RTTCountryChanged counts the /24s whose country it changed.
@@ -883,6 +898,9 @@ var rttCityMoveSummary = regexp.MustCompile(`(?m)^rtt-city-move: (\d+) parts mov
 // kosovoSummary matches mmdbbuilder's "kosovo: R rows moved to XK".
 var kosovoSummary = regexp.MustCompile(`(?m)^kosovo: (\d+) rows moved to XK$`)
 
+// orgCitySummary matches mmdbbuilder's "org-city: R rows, P placed, S skipped; A addresses filled".
+var orgCitySummary = regexp.MustCompile(`(?m)^org-city: \d+ rows, \d+ placed, \d+ skipped; (\d+) addresses filled$`)
+
 // pocketsSummary matches mmdbbuilder's "pockets: <layer> rows split R around P <layer> /24s".
 var pocketsSummary = regexp.MustCompile(`(?m)^pockets: \S+ rows split (\d+) around \d+ \S+ /24s$`)
 
@@ -928,7 +946,7 @@ func (p *Pipeline) prepareGeoNames(ctx context.Context) (path, status string) {
 }
 
 // layerSummary matches mmdbbuilder's "layer <name>: R rows, P prefixes, S skipped". The
-// guesses print the same line (layer 80-asn-main, 82-asn-likely, 84-asn-near, 85-asn-half, 85-holder-city, 86-country-main,
+// guesses print the same line (layer 81-org-city, 80-asn-main, 82-asn-likely, 84-asn-near, 85-asn-half, 85-holder-city, 86-country-main,
 // 87-rtt-network, 87-rtt-country, 88-asn-far, 89-asn-anywhere, 89-country-near),
 // so they are in the prefixes of the task output.
 var layerSummary = regexp.MustCompile(`(?m)^layer (\S+): \d+ rows, (\d+) prefixes, (\d+) skipped$`)
@@ -1107,7 +1125,8 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	}
 	asnMainArgs, asnMain := p.asnMainArgs()
 	holderArgs, holderCity := p.holderArgs(asnMain == "on")
-	guesses := slices.Concat(asnMainArgs, holderArgs, []string{fallbackFlag}) // the flags of the guesses; the retry without GeoNames passes the same ones
+	orgArgs, orgCity := p.orgCityArgs(asnMain == "on")
+	guesses := slices.Concat(asnMainArgs, holderArgs, orgArgs, []string{fallbackFlag}) // the flags of the guesses; the retry without GeoNames passes the same ones
 	extra = append(extra, guesses...)
 	extra = append(extra, rttArgs...)  // -rtt-country and -rtt-city; not in guesses: the retry without GeoNames must not pass them
 	extra = append(extra, pingArgs...) // -ping-country, -ping-city and -anycast, the same
@@ -1146,7 +1165,7 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		p.log("mmdb: %s", line)
 	}
-	out := BuildMMDBOutput{Path: final, Prefixes: map[string]int{}, Skipped: map[string]int{}, SizeBytes: outputs.FileSize(final), Coordinates: coordinates, ASNMain: asnMain, HolderCity: holderCity, RTTCountry: rttStatus, RTTCity: rttStatus, PingCountry: pingStatus, PingCity: pingStatus, GeoNamesAll: allStatus, Fallback: "on"}
+	out := BuildMMDBOutput{Path: final, Prefixes: map[string]int{}, Skipped: map[string]int{}, SizeBytes: outputs.FileSize(final), Coordinates: coordinates, ASNMain: asnMain, HolderCity: holderCity, OrgCity: orgCity, RTTCountry: rttStatus, RTTCity: rttStatus, PingCountry: pingStatus, PingCity: pingStatus, GeoNamesAll: allStatus, Fallback: "on"}
 	if m := coordinatesSummary.FindStringSubmatch(stdout); m != nil {
 		out.CoordinatesPlaced, _ = strconv.Atoi(m[1])
 		out.CoordinatesUnplaced, _ = strconv.Atoi(m[2])
@@ -1176,6 +1195,9 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 		b, _ := strconv.Atoi(m[1])
 		c, _ := strconv.Atoi(m[2])
 		out.RTTCityChanged = b + c
+	}
+	if m := orgCitySummary.FindStringSubmatch(stdout); m != nil {
+		out.OrgCityAddresses, _ = strconv.Atoi(m[1])
 	}
 	if m := kosovoSummary.FindStringSubmatch(stdout); m != nil {
 		out.KosovoRows, _ = strconv.Atoi(m[1])

@@ -47,7 +47,7 @@ const (
 // 86-country-main, 88-asn-far, 89-asn-anywhere, 89-country-near; see fallback.go), the holder city
 // (85-holder-city, -holders) and the two cities of the RTT city check (87-rtt-network,
 // 87-rtt-country; rttcity.go).
-var guessSources = []string{asnMainSource, asnLikelySource, asnNearSource, asnHalfSource, holderCitySource, countryMainSource, rttNetworkSource, rttCountrySource, asnFarSource, asnAnywhereSource, countryNearSource}
+var guessSources = []string{orgCitySource, asnMainSource, asnLikelySource, asnNearSource, asnHalfSource, holderCitySource, countryMainSource, rttNetworkSource, rttCountrySource, asnFarSource, asnAnywhereSource, countryNearSource}
 
 // isGuessSource reports whether a city_source names a guessed city. Guesses
 // must not count as evidence for anything we build from our own MMDB (the router
@@ -57,7 +57,7 @@ func isGuessSource(source string) bool { return slices.Contains(guessSources, so
 // noSampleSources are the city_sources whose city is weak evidence: a /24 whose city comes
 // from one of them still counts as having no city in the gap list (mmdbbuilder gaps), so
 // sample-names keeps sampling customer PTR names there (a customer name is far more precise).
-// They are the eleven guesses (guessSources), the BGP community layer (25-bgp), the M-Lab speed
+// They are the twelve guesses (guessSources), the BGP community layer (25-bgp), the M-Lab speed
 // test site layer (35-speedtest-site: right about 64% of the time, below a customer name), the
 // M-Lab hop layer (36-mlab), the M-Lab same-router layer (36-same-router: right about 58% of the
 // time, below a customer name), the whois text layer (37-whois-text: right about 68% of the time, a

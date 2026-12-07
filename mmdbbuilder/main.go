@@ -2,7 +2,7 @@
 //
 //	mmdbbuilder version
 //	mmdbbuilder asn -in <asn-ip/as> -out <ip2asn.mmdb> [-debug]
-//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...
+//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...
 //	mmdbbuilder risk -in <risk-input.csv.gz> -out <risk.mmdb>
 //	mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]
 //	mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]
@@ -26,6 +26,9 @@
 // -holders (a holder-cities file, gzipped CSV in the layer layout; needs -asn-main) adds 85-holder-city, which
 // runs before 86-country-main: address space that no network announces gets the city of the
 // holder block that covers it, when the block's country is the address's country. See holders.go.
+// -org-cities (gzipped CSV asn,country,city,region, one row per ASN: the PeeringDB organisation's own city; needs
+// -asn-main and, to place the city, -geonames; the city is cleaned and placed like a holder city, with -geonames-all too) adds 81-org-city, the first of all guesses: an address with no city
+// gets the organisation city of its ASN when the organisation is in the address's country. See orgcities.go.
 // -rtt-country (an RTT file from import-mlab-sites, gzipped CSV prefix,country,city,rtt_ms; needs
 // -geonames) runs after all layers and before the guesses: a /24 whose record's country has no
 // GeoNames place within (r+1)*102.1+300 km of the M-Lab server that answered it in r ms gets
@@ -53,7 +56,7 @@
 // row (empty city). See lookup.go.
 //
 // gaps lists the IPv4 /24s of an ip2geo MMDB that have a country and no city (a city whose
-// source is one of the eleven guesses, 25-bgp, 30-pdb, 35-rdns-wide, 35-speedtest-site, 36-mlab, 36-same-router, 37-whois-arin, 37-whois-text or 39-github-geofeeds counts as none), as lines
+// source is one of the twelve guesses, 25-bgp, 30-pdb, 35-rdns-wide, 35-speedtest-site, 36-mlab, 36-same-router, 37-whois-arin, 37-whois-text or 39-github-geofeeds counts as none), as lines
 // "<first /24> <count of consecutive /24s> <country>". See gaps.go.
 //
 // stamp rewrites only the metadata section of an MMDB: description.en becomes a
@@ -114,7 +117,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mmdbbuilder version")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder asn -in <asn-ip/as> -out <file.mmdb> [-debug]")
-	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...")
+	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder risk -in <risk-input.csv.gz> -out <file.mmdb>")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]")
@@ -136,6 +139,7 @@ func runGeo(args []string) {
 	withinFirst := flags.String("within-first", "", "layer file names (comma-separated) whose rows are used only if no broader than one prefix of the first layer")
 	asnMain := flags.String("asn-main", "", "asn-prefixes.csv.gz (asn,prefix; IPv4 rows used): after all layers, give the main city of an ASN to its addresses in a country that have no city (a guess, city_source 80-asn-main)")
 	fallback := flags.Bool("fallback", false, "after the ASN main city fill, more guesses for addresses still without a city: 82-asn-likely, 84-asn-near, 88-asn-far, 89-asn-anywhere, 89-country-near (all need -asn-main) and 86-country-main")
+	orgCities := flags.String("org-cities", "", "org-cities.csv.gz (asn,country,city,region; needs -asn-main and -geonames; cities cleaned and placed like holder cities): first of all guesses, an address with no city gets the PeeringDB organisation city of its ASN when the organisation is in the address's country (a guess, city_source 81-org-city)")
 	holders := flags.String("holders", "", "holder-cities.csv.gz (layer layout; needs -asn-main): address space that no network announces gets the city of the holder block that covers it (a guess, city_source 85-holder-city)")
 	rttCountry := flags.String("rtt-country", "", "speedtest-rtt.csv.gz (prefix,country,city,rtt_ms; needs -geonames): after all layers and before the guesses, a /24 whose country is too far from the M-Lab server that answered it in r ms gets the country of its fastest server")
 	rttCity := flags.String("rtt-city", "", "speedtest-rtt.csv.gz (the file of -rtt-country; needs -geonames): after the guesses, a city outside a reply-time disk of its /24 (not from 70-geofeeds) is replaced by a network city that fits (87-rtt-network) or the most populous city of the country that fits (87-rtt-country)")
@@ -155,6 +159,11 @@ func runGeo(args []string) {
 		fmt.Fprintln(os.Stderr, "error: -holders needs -asn-main")
 		os.Exit(2)
 	}
+	if *orgCities != "" && *asnMain == "" {
+		fmt.Fprintln(os.Stderr, "error: -org-cities needs -asn-main")
+		os.Exit(2)
+	}
+	orgCitiesFile = *orgCities
 	if *geonamesAll != "" && *geonames == "" {
 		fmt.Fprintln(os.Stderr, "error: -geonames-all needs -geonames")
 		os.Exit(2)

@@ -270,6 +270,13 @@ func applyCityPlacing(index geoNames, folded foldedNames, citiesPath string, lay
 	if err != nil {
 		return regionStats{}, fullStats{}, err
 	}
+	if fullPath != "" && orgCitiesFile != "" {
+		// The organisation cities are placed like the holder cities: the names the main list lacks
+		// go to the full list too. They only add names; no layer row changes.
+		if err := orgWanted(orgCitiesFile, index, cleaner, scan.full); err != nil {
+			return regionStats{}, fullStats{}, fmt.Errorf("%s: %w", orgCitiesFile, err)
+		}
+	}
 	rs, err := applyRegionCodes(index, citiesPath, scan.regions)
 	if err != nil {
 		return rs, fullStats{}, fmt.Errorf("%s: %w", citiesPath, err)

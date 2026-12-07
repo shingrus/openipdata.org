@@ -122,6 +122,7 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 		"echo 'rtt-city: 100 rows, 2 skipped, 40 /24s, 30 impossible parts, 20 87-rtt-network, 6 87-rtt-country, 4 kept'\n"+
 		"echo 'rtt-city-move: 3 parts moved to another country'\n"+
 		"echo 'kosovo: 4 rows moved to XK'\n"+
+		"echo 'org-city: 20 rows, 18 placed, 2 skipped; 4096 addresses filled'\n"+
 		"echo 'pockets: 37-whois-text.csv.gz rows split 5 around 7 30-pdb.csv.gz /24s'\n"+
 		"echo 'layer 10-rir.csv.gz: 10 rows, 9 prefixes, 0 skipped'\n"+
 		"echo 'wrote x (1 layers, 9 prefixes)'\n"), 0o755)
@@ -152,6 +153,9 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 	out, args = build()
 	if !strings.Contains(args, " -fallback -rtt-country "+rtt+" ") || !strings.Contains(args, " -rtt-city "+rtt+" ") || out.RTTCountry != "on" || out.RTTCountryChanged != 7 || out.RTTCity != "on" || out.RTTCityChanged != 26 || out.RTTCityMoved != 3 || out.KosovoRows != 4 || !strings.Contains(args, " -rtt-city-move 400") {
 		t.Errorf("args %s\nout %+v", args, out)
+	}
+	if out.OrgCityAddresses != 4096 || out.OrgCity != "skipped: no ASN prefixes" {
+		t.Errorf("org city %d %q", out.OrgCityAddresses, out.OrgCity)
 	}
 	if out.PocketRows != 5 {
 		t.Errorf("pocket rows %d", out.PocketRows)
