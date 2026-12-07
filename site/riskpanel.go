@@ -21,9 +21,10 @@ var connLabel = map[string]string{"residential": "Home connection", "mobile": "M
 // Cloud row shows them.
 var cloudNames = map[string]string{"aws": "AWS", "google": "Google Cloud", "azure": "Microsoft Azure", "oracle": "Oracle Cloud", "cloudflare": "Cloudflare", "fastly": "Fastly", "linode": "Akamai (Linode)", "digitalocean": "DigitalOcean", "vultr": "Vultr", "huawei": "Huawei Cloud", "hostinger": "Hostinger"}
 
-// vpnNames are the providers of the risk file's vpn_provider key (the file names of the
-// Joe12387 lists) and how the VPN pair shows them; an unknown slug shows "Yes".
-var vpnNames = map[string]string{"airvpn": "AirVPN", "ivpn": "IVPN", "mullvad": "Mullvad", "nordvpn": "NordVPN", "ovpn": "OVPN", "pia": "Private Internet Access", "protonvpn": "Proton VPN", "riseupvpn": "Riseup VPN", "surfshark": "Surfshark", "windscribe": "Windscribe"}
+// vpnNames are the providers of the risk file's vpn_provider key (the provider slugs of the
+// sync-vpn sources: Joe12387 lists, gluetun-servers lists, IPVanish) and how the VPN pair shows
+// them; an unknown slug shows "Yes".
+var vpnNames = map[string]string{"airvpn": "AirVPN", "ivpn": "IVPN", "mullvad": "Mullvad", "nordvpn": "NordVPN", "ovpn": "OVPN", "pia": "Private Internet Access", "protonvpn": "Proton VPN", "riseupvpn": "Riseup VPN", "surfshark": "Surfshark", "windscribe": "Windscribe", "cyberghost": "CyberGhost", "expressvpn": "ExpressVPN", "fastestvpn": "FastestVPN", "privado": "PrivadoVPN", "privatevpn": "PrivateVPN", "purevpn": "PureVPN", "slickvpn": "SlickVPN", "torguard": "TorGuard", "vpnsecure": "VPNSecure", "vyprvpn": "VyprVPN", "ipvanish": "IPVanish"}
 
 // botNames are the known bots of the risk file's known_bot key (the slugs and kinds are copies of
 // mmdbbuilder riskBots, pinned by TestBotNames) and how the Bot pair shows them.

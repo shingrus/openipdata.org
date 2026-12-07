@@ -326,5 +326,5 @@ const riskLlms = "## Risk keys\n\n" +
 	"- `risk_level`: `none` (score 0: nothing known against the address, which does not prove it is safe), `low` (below 40), `medium` (40 to 69), `high` (70 and up).\n" +
 	"- `risk_reasons`: the reasons behind the score, heaviest first.\n" +
 	"- `risk_unknown_flags`: with a known risk, the flags the risk data could not check (unknown, not \"no\").\n" +
-	"- Sources: Joe12387 (CC0) and X4BNet (MIT) VPN lists; ipsum by stamparm (Unlicense); StopForumSpam (its own Creative Commons based licence, non-commercial use, no resale: https://www.stopforumspam.com/license); C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0); ViriBack C2 tracker; crawler ranges published by their operators (Google: CC BY 4.0).\n" +
+	"- Sources: Joe12387 (CC0), X4BNet (MIT) and gluetun-servers (MIT) VPN lists, IPVanish's published configs; ipsum by stamparm (Unlicense); StopForumSpam (its own Creative Commons based licence, non-commercial use, no resale: https://www.stopforumspam.com/license); C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0); ViriBack C2 tracker; crawler ranges published by their operators (Google: CC BY 4.0).\n" +
 	"- When the risk data is not loaded, `risk_level` is `unknown` and there is no other risk key.\n\n"

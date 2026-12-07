@@ -365,7 +365,7 @@ func TestLlmsRiskNumbers(t *testing.T) {
 	for _, want := range []string{
 		"botnet " + w("weightBotnet") + ", abuse " + w("weightAbuse") + " (" + w("weightAbuseOld") + " when only 30 to 90 days old, " + w("weightAbuseOldHeavy") + " with " + fmtInt(int64(heavy)) + "+ hits), attacker " + w("weightAttacker") + " (" + w("weightAttackerMany") + " on " + fmtInt(int64(manyLists)) + " or more lists), Tor exit " + w("weightTorExit") + ", spam " + w("weightSpam") + " (" + w("weightSpamMany") + " with " + w("spamManyReports") + "+ reports), Tor relay " + w("weightTor") + ", VPN " + w("weightVPN") +
 			", Private Relay " + w("weightRelay") + ", hosting " + w("weightHosting") + ", unannounced " + w("weightUnannounced"),
-		"`vpn_provider`", "Joe12387 (CC0)", "X4BNet (MIT)", "`attacker_lists`", "`spam_reports`", "`spam_last_seen`", "StopForumSpam (its own Creative Commons based licence, non-commercial use, no resale: https://www.stopforumspam.com/license)", "ipsum by stamparm (Unlicense)", "C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0)", "ViriBack C2 tracker",
+		"`vpn_provider`", "Joe12387 (CC0)", "X4BNet (MIT)", "gluetun-servers (MIT)", "IPVanish's published configs", "`attacker_lists`", "`spam_reports`", "`spam_last_seen`", "StopForumSpam (its own Creative Commons based licence, non-commercial use, no resale: https://www.stopforumspam.com/license)", "ipsum by stamparm (Unlicense)", "C2IntelFeeds by drb-ra (CC BY-NC-SA 4.0)", "ViriBack C2 tracker",
 		"plus " + w("furtherReason") + " for each further reason, at most " + w("riskScoreLimit"),
 		"`low` (below " + medium + "), `medium` (" + medium + " to " + medMax + "), `high` (" + high + " and up)",
 	} {

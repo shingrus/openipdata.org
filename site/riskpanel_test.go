@@ -657,7 +657,7 @@ func TestVPNPair(t *testing.T) {
 			t.Errorf("want %q got %q", want, got)
 		}
 	}
-	for _, n := range []string{"airvpn", "ivpn", "mullvad", "nordvpn", "ovpn", "pia", "protonvpn", "riseupvpn", "surfshark", "windscribe"} {
+	for _, n := range []string{"airvpn", "ivpn", "mullvad", "nordvpn", "ovpn", "pia", "protonvpn", "riseupvpn", "surfshark", "windscribe", "cyberghost", "expressvpn", "fastestvpn", "privado", "privatevpn", "purevpn", "slickvpn", "torguard", "vpnsecure", "vyprvpn", "ipvanish"} {
 		if vpnNames[n] == "" {
 			t.Errorf("no display name for %s", n)
 		}

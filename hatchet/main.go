@@ -859,11 +859,11 @@ func syncTorWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	return wf
 }
 
-// syncVPNWorkflow keeps the public VPN address lists (Joe12387 and X4BNet) in
+// syncVPNWorkflow keeps the public VPN address lists (Joe12387, X4BNet, gluetun-servers, IPVanish) in
 // public.vpn_addresses for build-risk-data.
 func syncVPNWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("sync-vpn",
-		hatchet.WithWorkflowDescription("public VPN address lists (Joe12387 per provider, X4BNet ranges) -> public.vpn_addresses (prefix, provider, first/last seen)"),
+		hatchet.WithWorkflowDescription("public VPN address lists (Joe12387 and gluetun-servers per provider, IPVanish configs resolved, X4BNet ranges) -> public.vpn_addresses (prefix, provider, first/last seen)"),
 		hatchet.WithWorkflowCron("21 */6 * * *"),
 		hatchet.WithWorkflowConcurrency(oneRunLimit("vpn")),
 	)

@@ -25,14 +25,33 @@ than 6 hours changes nothing (`skipped: stale list`). Own `tor` limit. `run-tor`
 Keeps the public VPN address lists in `public.vpn_addresses` (`prefix`, `provider`, `first_seen_at`, `last_seen_at`;
 an empty provider is an X4BNet range) for `build-risk-data`. One task, `sync`: it fetches the Joe12387
 `open-source-vpn-ip-lists` (CC0, one file per provider: airvpn, ivpn, mullvad, nordvpn, ovpn, pia, protonvpn, riseupvpn,
-surfshark, windscribe) and X4BNet `lists_vpn` (MIT, `LICENSE-vpn-lists.txt`; IPv4 and IPv6 ranges, no provider) into
+surfshark, windscribe), X4BNet `lists_vpn` (MIT, `LICENSE-vpn-lists.txt`; IPv4 and IPv6 ranges, no provider) and, since
+2026-12-07, two more kinds of source for providers the Joe12387 lists do not give: (1) ten server lists of
+`qdm12/gluetun-servers` (MIT, Copyright (c) 2026 Quentin McGaw; `pkg/servers/<name>.json`, one source `gluetun-<name>` each,
+provider slug = name: cyberghost, expressvpn, fastestvpn, privado, privatevpn, purevpn, slickvpn, torguard, vpnsecure,
+vyprvpn; left out on purpose: hidemyass (stale since 2021), giganews (the same servers as vyprvpn), vpn-unlimited,
+ipvanish (source 2) and every provider the Joe12387 lists already give); format `{"version","timestamp","servers":[{"ips":[...]}]}`,
+every `ips` entry is a /32 or /128, other fields are ignored; a file whose `timestamp` is more than 400 days old is stale
+(source skipped), and so is a file with no valid address, more than 200,000 servers or addresses, or another JSON shape;
+(2) IPVanish's own `https://configs.ipvanish.com/configs/configs.zip` (source `ipvanish-configs`, provider `ipvanish`):
+`archive/zip`, at most 10,000 entries, only names ending in `.ovpn`, at most 64 KB read from each entry (the declared size
+is not trusted) and 64 MB in all, the distinct host names of `remote <host> <port>` lines that match
+`^[a-z0-9-]{1,63}\.ipvanish\.com$` (about 3,600); fewer than 1,000 is not the file. Each host is resolved to its IPv4
+addresses (`Pipeline.Resolver`, `net.DefaultResolver` for real; 16 at a time, 5 s per lookup, the whole step within 4 minutes,
+a host not reached in time is not counted), every run (a copy asked for less than 5.5 hours ago is still resolved again, the
+rows are stamped with the run time); fewer than half of the hosts resolving makes the source unusable for the run (its
+stored rows age). One log line has the counts (hosts, resolved, failed, addresses), never a name. These are the ENTRY
+addresses from the providers' configs, not always the exit a website sees. Measured 2026-12-07: of 8,042 server addresses of
+these providers in the live API, 5,680 had no `vpn` flag and 1,483 scored 0. The files go into
 `/var/lib/openipdata/vpn/downloads/` (16 MB cap, conditional, at most every 6 hours, a failed fetch uses the saved copy for
 7 days). The files are untrusted: comments and blank lines are skipped, a line over 256 bytes is bad, a prefix is masked,
 public in whole and IPv4 /12 to /32 or IPv6 /24 to /128. A file with no valid line, or an X4BNet IPv4 file with fewer
 than 5,000 prefixes, is unusable and that source is skipped for the run (so is every Joe12387 file when all of them hold
 fewer than 5,000 IPv4 addresses); the rows of a skipped source are not touched. The usable sources are merged in one
-transaction with the run time as seen time; rows not seen for 90 days are deleted. Own `vpn` limit. `run-vpn` runs it once
-locally (needs `PGSQL`).
+transaction with the run time as seen time; rows not seen for 90 days are deleted. A source whose valid rows fall below half
+of its previous rows is reported in `provider_drop` (still used). The site shows the provider by `vpnNames`
+(`site/riskpanel.go`). Own `vpn` limit. `run-vpn` runs it once locally (needs `PGSQL`). The task timeout stays 15 minutes
+(the resolve step is capped at 4 minutes, the downloads are small).
 
 ### `sync-ipsum` (`hatchet/ipsum/`, cron `51 3 * * *` UTC)
 

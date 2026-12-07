@@ -1,15 +1,18 @@
-// Package vpn implements the sync-vpn workflow: it keeps the VPN address lists of two public
+// Package vpn implements the sync-vpn workflow: it keeps the VPN address lists of public
 // sources in public.vpn_addresses, with the run time each prefix was first and last seen.
 // build-risk-data reads the table.
 //
-// Sources: the lists of Joe12387's open-source-vpn-ip-lists (one file per provider, CC0) and
-// X4BNet's lists_vpn (IPv4 and IPv6 ranges, no provider, MIT). The files are untrusted.
+// Sources: the lists of Joe12387's open-source-vpn-ip-lists (one file per provider, CC0),
+// X4BNet's lists_vpn (IPv4 and IPv6 ranges, no provider, MIT), ten provider server lists of
+// qdm12's gluetun-servers (MIT, JSON) and IPVanish's own configs.zip, whose host names are
+// resolved here (entry addresses, not always the exit a website sees). The files are untrusted.
 package vpn
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,7 +46,9 @@ type source struct {
 	url      string
 	provider string
 	joe      bool
-	v4min    int // X4BNet IPv4: minimum valid prefixes
+	kind     int    // kindList, kindGluetun or kindIPVanish
+	ext      string // saved file extension, default "txt"
+	v4min    int    // X4BNet IPv4: minimum valid prefixes
 }
 
 func realSources() []source {
@@ -51,6 +56,10 @@ func realSources() []source {
 	for _, name := range joeProviders {
 		list = append(list, source{id: "joe-" + name, url: joeBase + name + ".txt", provider: name, joe: true})
 	}
+	for _, name := range gluetunProviders {
+		list = append(list, source{id: "gluetun-" + name, url: gluetunBase + name + ".json", provider: name, kind: kindGluetun, ext: "json"})
+	}
+	list = append(list, source{id: "ipvanish-configs", url: ipvanishURL, provider: "ipvanish", kind: kindIPVanish, ext: "zip"})
 	list = append(list,
 		source{id: "x4b-ipv4", url: x4bBase + "ipv4.txt", v4min: minX4B4},
 		source{id: "x4b-ipv6", url: x4bBase + "ipv6.txt"})
@@ -64,9 +73,18 @@ type Pipeline struct {
 	Progress func(string)
 
 	// The fields below are for tests; the zero values are the real sources, client and clock.
-	URLs   map[string]string // nil = the real sources; else only these ids ("joe-<name>", "x4b-ipv4", "x4b-ipv6")
+	URLs   map[string]string // nil = the real sources; else only these ids ("joe-<name>", "gluetun-<name>", "ipvanish-configs", "x4b-ipv4", "x4b-ipv6")
 	Client *http.Client
 	Now    func() time.Time
+	// Resolver looks up the IPVanish host names; nil = net.DefaultResolver.
+	Resolver Resolver
+}
+
+func (p *Pipeline) resolver() Resolver {
+	if p.Resolver != nil {
+		return p.Resolver
+	}
+	return net.DefaultResolver
 }
 
 func (p *Pipeline) dir() string { return filepath.Join(p.DataDir, "vpn", "downloads") }
@@ -266,7 +284,11 @@ func providerDrop(ctx context.Context, conn *pgx.Conn, rows map[string]int, x4b 
 // read fetches one source (unless asked for within askEvery) and parses the file on disk. An
 // unusable file is removed with its ETag and stamp.
 func (p *Pipeline) read(ctx context.Context, client *http.Client, s source, now time.Time) (loaded, map[string]int, error) {
-	path := filepath.Join(p.dir(), s.id+".txt")
+	ext := s.ext
+	if ext == "" {
+		ext = "txt"
+	}
+	path := filepath.Join(p.dir(), s.id+"."+ext)
 	status, err := download.Within(ctx, client, s.url, path, now, askEvery, savedMaxAge, p.log, s.id)
 	if err != nil {
 		return loaded{}, nil, err
@@ -284,7 +306,17 @@ func (p *Pipeline) read(ctx context.Context, client *http.Client, s source, now 
 		return loaded{}, nil, &download.LocalError{Err: err}
 	}
 	defer f.Close()
-	prefixes, bad, err := parseList(f, s.provider)
+	var prefixes []prefixKey
+	var bad map[string]int
+	switch s.kind {
+	case kindGluetun:
+		prefixes, bad, err = parseGluetun(f, s.provider, now)
+	case kindIPVanish:
+		prefixes, bad, err = p.readIPVanish(ctx, f, s.provider)
+		seen = now // the addresses are resolved now, whatever the age of the saved file
+	default:
+		prefixes, bad, err = parseList(f, s.provider)
+	}
 	if err == nil && s.v4min > 0 && len(prefixes) < s.v4min {
 		err = errNotList
 	}
@@ -299,4 +331,28 @@ func (p *Pipeline) read(ctx context.Context, client *http.Client, s source, now 
 		prefixes[i].seen = seen
 	}
 	return loaded{src: s, prefixes: prefixes}, bad, nil
+}
+
+// readIPVanish reads the host names of the configs archive and resolves them. Fewer than half
+// resolved is errUnresolved (the source is skipped this run, its stored rows age).
+func (p *Pipeline) readIPVanish(ctx context.Context, f *os.File, provider string) ([]prefixKey, map[string]int, error) {
+	bad := map[string]int{}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, bad, &download.LocalError{Err: err}
+	}
+	hosts, err := parseIPVanishZip(f, info.Size())
+	if err != nil {
+		return nil, bad, err
+	}
+	addrs, resolved, failed := resolveHosts(ctx, p.resolver(), hosts)
+	p.log("sync: ipvanish: %d hosts, %d resolved, %d failed, %d addresses", len(hosts), resolved, failed, len(addrs))
+	if ctx.Err() != nil {
+		return nil, bad, ctx.Err()
+	}
+	if resolved*2 < len(hosts) {
+		return nil, bad, errUnresolved
+	}
+	out, err := addrKeys(addrs, provider, bad)
+	return out, bad, err
 }
