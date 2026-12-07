@@ -189,6 +189,14 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 			return nil, err
 		}
 	}
+	pairs, err := activePockets(layers)
+	if err != nil {
+		return nil, err
+	}
+	var pockets []*pocketSet
+	for _, pr := range pairs {
+		pockets = append(pockets, &pocketSet{pair: pr})
+	}
 	for n, path := range layers {
 		s := geoLayerStats{name: filepath.Base(path)}
 		limited := n > 0 && withinFirst[s.name] && s.name != stats[0].name
@@ -271,6 +279,8 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 			}
 			return a.Addr().Less(b.Addr())
 		})
+		hasCity := func(e geoEntry) bool { _, ok := records[e.place]["city_name"]; return ok }
+		collectPockets(pockets, s.name, entries, hasCity)
 		for i, e := range entries {
 			if i+1 < len(entries) && entries[i+1].prefix == e.prefix {
 				continue // the last row of a repeated prefix wins
@@ -293,6 +303,14 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 			if parts == nil {
 				parts = []netip.Prefix{e.prefix}
 			}
+			for _, ps := range pockets {
+				if ps.pair.higher == s.name {
+					var split bool
+					if parts, split = ps.splitAround(parts); split {
+						ps.rows++
+					}
+				}
+			}
 			for _, part := range parts {
 				if err := writer.InsertFunc(ipNet(part), insert); err != nil {
 					return stats, fmt.Errorf("insert %s (%s): %w", part, s.name, err)
@@ -303,6 +321,11 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 				if err := firstTree.Insert(ipNet(e.prefix), records[e.place]["country_code"]); err != nil {
 					return stats, fmt.Errorf("insert %s (%s): %w", e.prefix, s.name, err)
 				}
+			}
+		}
+		for _, ps := range pockets {
+			if ps.pair.higher == s.name {
+				fmt.Printf("pockets: %s rows split %d around %d %s /24s\n", s.name, ps.rows, ps.usedN, ps.pair.lower)
 			}
 		}
 		stats = append(stats, s)

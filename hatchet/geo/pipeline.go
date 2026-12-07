@@ -164,6 +164,9 @@ const (
 //     to the delegated one; PeeringDB facility lists can be incomplete.
 //   - -within-first: rows no broader than one prefix of the first layer. A broad
 //     row cannot change the country of networks that belong to someone else.
+//   - -pockets (pocketsFlag, not a rule of this map): a PeeringDB /24 with a city inside a broader
+//     whois-text block keeps its own city: the whois text names the holder's town for the whole
+//     block, the PeeringDB /24 is the network's own statement.
 //
 // The cloud region layer has -within-first too and may change a country: the region file is the
 // operator's own statement of where a range is (many ranges the registry data labels US are in
@@ -835,6 +838,8 @@ type BuildMMDBOutput struct {
 	RTTCityMoved int `json:"rtt_city_moved,omitempty"`
 	// KosovoRows counts the rows the builder relabelled AL -> XK (-kosovo).
 	KosovoRows int `json:"kosovo_rows,omitempty"`
+	// PocketRows counts the higher-layer rows the builder wrote around lower-layer /24s (-pockets).
+	PocketRows int `json:"pocket_rows,omitempty"`
 	// PingCountry is the status of the speed-of-light country check with the hosting ping times
 	// (-ping-country, the same kind of check as RTTCountry): "on", "skipped: no GeoNames",
 	// "skipped: no ping times", "skipped: ping times unreadable" or "skipped: sites not placed" (the
@@ -877,6 +882,9 @@ var rttCityMoveSummary = regexp.MustCompile(`(?m)^rtt-city-move: (\d+) parts mov
 
 // kosovoSummary matches mmdbbuilder's "kosovo: R rows moved to XK".
 var kosovoSummary = regexp.MustCompile(`(?m)^kosovo: (\d+) rows moved to XK$`)
+
+// pocketsSummary matches mmdbbuilder's "pockets: <layer> rows split R around P <layer> /24s".
+var pocketsSummary = regexp.MustCompile(`(?m)^pockets: \S+ rows split (\d+) around \d+ \S+ /24s$`)
 
 // pingCountrySummary matches mmdbbuilder's "ping-country: R rows, S skipped, N /24s, C /24s changed, P parts changed".
 var pingCountrySummary = regexp.MustCompile(`(?m)^ping-country: \d+ rows, \d+ skipped, \d+ /24s, (\d+) /24s changed, \d+ parts changed$`)
@@ -984,6 +992,9 @@ func (p *Pipeline) geoArgs(out string, replace map[string]string, extra ...strin
 		}
 	}
 	args = append(args, kosovoFlag) // every geo build (final, retries, holdout) passes it: one place, here
+	if slices.Contains(names, PDBLayer) && slices.Contains(names, WhoisTextLayer) {
+		args = append(args, pocketsFlag, PDBLayer+":"+WhoisTextLayer)
+	}
 	for _, name := range names {
 		if path := replace[name]; path != "" {
 			args = append(args, path)
@@ -1043,6 +1054,10 @@ const fallbackFlag = "-fallback"
 // kosovoFlag makes the builder relabel AL rows inside the prefixes of Kosovo holders as XK (a
 // fixed table in mmdbbuilder). geoArgs adds it to every build.
 const kosovoFlag = "-kosovo"
+
+// pocketsFlag makes the builder write a broader row of the second layer around the IPv4 /24 rows
+// with a city of the first (see layerRules). geoArgs adds it to every build that has both layers.
+const pocketsFlag = "-pockets"
 
 // BuildMMDB runs "mmdbbuilder geo" on the layer files.
 func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, error) {
@@ -1164,6 +1179,10 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	}
 	if m := kosovoSummary.FindStringSubmatch(stdout); m != nil {
 		out.KosovoRows, _ = strconv.Atoi(m[1])
+	}
+	for _, m := range pocketsSummary.FindAllStringSubmatch(stdout, -1) {
+		n, _ := strconv.Atoi(m[1])
+		out.PocketRows += n
 	}
 	if m := rttCityMoveSummary.FindStringSubmatch(stdout); m != nil {
 		out.RTTCityMoved, _ = strconv.Atoi(m[1])
