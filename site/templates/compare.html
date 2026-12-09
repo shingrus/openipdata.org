@@ -24,7 +24,6 @@
 {{range .Acc}}<tr{{if .Ours}} class="ours"{{end}}><th scope="row">{{.Name}}</th>{{range .Cells}}<td class="n{{if not .Win}} m{{end}}">{{.Text}}{{if .Win}} <svg class="ok" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ok"/></svg>{{end}}</td>{{end}}</tr>
 {{end}}</tbody>
 </table>
-<p class="note">Our share with a city includes guessed cities; their <code>city_source</code> starts with 8, so you can leave them out.</p>
 {{if .Probes}}<p class="note">Measured on <span class="mono">{{.Probes}}</span> RIPE Atlas devices with a known location.</p>
 {{end}}</section>
 {{if .Chart}}<section class="panel">

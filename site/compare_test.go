@@ -40,8 +40,8 @@ func TestComparePage(t *testing.T) {
 	if l := strings.ToLower(b + compareTitle + compareDesc + s.llmsText()); strings.Contains(l, "drop-in") || strings.Contains(l, "replacement") {
 		t.Error("a drop-in claim")
 	}
-	if !strings.Contains(b, "<code>city_source</code> starts with 8") {
-		t.Error("no note on guessed cities")
+	if strings.Contains(b, "guessed") {
+		t.Error("a note on guessed cities (removed 2026-12-09, owner)")
 	}
 	if n := len(compareDesc); n >= 155 {
 		t.Errorf("description has %d bytes", n)
