@@ -180,6 +180,7 @@ found it has finished; a GitHub feed after the `search-github` run that found it
   drop is real, a manual run with `{"force_upload": true}` (or `run-geofeeds -force-upload`)
   uploads anyway and resets the baseline. Manual runs can pass `{"skip_upload": true}` (or
   `run-geofeeds -skip-upload`) to write the file without uploading it.
+  Feeds in `countryOnlyFeeds` (`export.go`; now the Sonic feeds `https://whois.sonic.net/geofeeds/`, which put whole regions in one city) keep only the country, region and city dropped (`country_only_rows` in the output); `38-asn-geofeed` follows because it is derived from these rows. Measured on the 7 Dec 2026 layers: +12 right / -0 lost Atlas probes.
 - Whois geoloc layer (`60-whois.csv.gz`, one of the layers of `build-geo-data`). While `discover` reads the
   RIPE `inetnum`, APNIC `inetnum` and AFRINIC dumps (not LACNIC, not IRR, not `inet6num`), it also collects
   every IPv4 `inetnum` with a `geoloc: <lat> <lon>` whose first two fields are a latitude in [-90, 90]

@@ -63,6 +63,27 @@ const dropNoCity = "no_city"
 // (source "domain"): they lie outside the announced prefixes of the domain's ASNs.
 const dropOutsideASN = "outside_asn"
 
+// countryOnlyFeeds lists feed URL prefixes whose rows keep only the country: the
+// publisher puts whole regions in one city. A hand fix, kept here and never in
+// Postgres. Sonic (AS46375) puts the Bay Area in San Jose; blanking the city of its
+// rows in 70-geofeeds and in the 38-asn-geofeed rows derived from them measured
+// +12 right / -0 lost RIPE Atlas probes on the 7 Dec 2026 layers (lower layers,
+// e.g. 36-mlab, were right there). 38-asn-geofeed follows because the build derives
+// it from these rows. Match is by URL prefix only.
+var countryOnlyFeeds = []string{
+	"https://whois.sonic.net/geofeeds/",
+}
+
+// countryOnly reports whether the rows of this feed keep only the country.
+func countryOnly(feed string) bool {
+	for _, p := range countryOnlyFeeds {
+		if strings.HasPrefix(feed, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrGate means the rows file shrank too much to upload. Retrying cannot help.
 var ErrGate = errors.New("upload gate")
 
@@ -71,9 +92,10 @@ type ExportOutput struct {
 	Feeds           int                `json:"feeds"` // working feeds read
 	Rows            int                `json:"rows"`  // rows written
 	Dropped         map[string]int     `json:"dropped,omitempty"`
-	MissingFeeds    int                `json:"missing_feeds,omitempty"`    // working feeds with no stored copy
-	UnreadableFeeds int                `json:"unreadable_feeds,omitempty"` // stored copies that could not be read; skipped
-	BroadRows       int                `json:"broad_rows,omitempty"`       // rows kept although they span a block of another owner
+	MissingFeeds    int                `json:"missing_feeds,omitempty"`     // working feeds with no stored copy
+	UnreadableFeeds int                `json:"unreadable_feeds,omitempty"`  // stored copies that could not be read; skipped
+	BroadRows       int                `json:"broad_rows,omitempty"`        // rows kept although they span a block of another owner
+	CountryOnlyRows int                `json:"country_only_rows,omitempty"` // rows of countryOnlyFeeds whose region and city were dropped
 	Bytes           int64              `json:"bytes"`
 	Uploaded        bool               `json:"uploaded"`            // the rows file was sent
 	Refreshed       bool               `json:"refreshed,omitempty"` // R2 already had this exact file: only its upload time was renewed
@@ -375,7 +397,7 @@ func (p *Pipeline) ExportRows(ctx context.Context, upload, force bool) (ExportOu
 				inside = &prefixSet{}
 			}
 		}
-		rows, err := p.exportFeed(w, backedW, idx, inside, u, feedPath(filepath.Join(p.dir(), FeedsDir), u), out.Dropped, &out.BroadRows, false)
+		rows, err := p.exportFeed(w, backedW, idx, inside, u, feedPath(filepath.Join(p.dir(), FeedsDir), u), out.Dropped, &out.BroadRows, &out.CountryOnlyRows, false)
 		if err != nil {
 			return out, err // it was readable a moment ago
 		}
@@ -439,8 +461,9 @@ func (p *Pipeline) ExportRows(ctx context.Context, upload, force bool) (ExportOu
 // check: rows a whois block backs go to backedW, the others to w. Drops and
 // broad rows are counted from the rows that are not backed. If inside is not
 // nil, rows outside it are dropped first (dropOutsideASN).
-func (p *Pipeline) exportFeed(w, backedW *csv.Writer, idx *owners, inside *prefixSet, feed, path string, dropReasons map[string]int, broad *int, githubLayer bool) (int, error) {
+func (p *Pipeline) exportFeed(w, backedW *csv.Writer, idx *owners, inside *prefixSet, feed, path string, dropReasons map[string]int, broad, countryOnlyRows *int, githubLayer bool) (int, error) {
 	site, rows, dropped, outside, noCity, tooBroad := feedSite(feed), 0, 0, 0, 0, 0
+	coarse := countryOnly(feed)
 	err := readStoredFeed(path, func(rec []string, prefix netip.Prefix) {
 		if inside != nil && !inside.contains(prefix) {
 			outside++
@@ -461,6 +484,10 @@ func (p *Pipeline) exportFeed(w, backedW *csv.Writer, idx *owners, inside *prefi
 		}
 		backed, allowed := idx.classify(site, prefix)
 		row := []string{rec[0], rec[1], rec[2], rec[3], feed}
+		blanked := coarse && (rec[2] != "" || rec[3] != "")
+		if coarse {
+			row[2], row[3] = "", ""
+		}
 		switch {
 		case backed:
 			backedW.Write(row)
@@ -474,6 +501,9 @@ func (p *Pipeline) exportFeed(w, backedW *csv.Writer, idx *owners, inside *prefi
 			w.Write(row)
 		}
 		rows++
+		if blanked {
+			*countryOnlyRows++
+		}
 	})
 	if dropped > 0 {
 		dropReasons[dropOtherOwner] += dropped

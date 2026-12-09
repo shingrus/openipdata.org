@@ -232,3 +232,46 @@ func TestCheckUpload(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A feed in countryOnlyFeeds keeps only the country; other feeds (also another company's
+// "sonic" feed) keep region and city.
+func TestExportCountryOnlyFeed(t *testing.T) {
+	now := time.Date(2026, 11, 9, 5, 0, 0, 0, time.UTC)
+	store := newFakeStore()
+	p := &Pipeline{DataDir: t.TempDir(), now: func() time.Time { return now }, store: store}
+	feedsDir := filepath.Join(p.dir(), FeedsDir)
+	os.MkdirAll(feedsDir, 0o750)
+	writeTestBlocks(t, p.dir())
+	feeds := map[string]string{
+		"https://whois.sonic.net/geofeeds/regions/us-west-north": "45.10.2.0/24,US,US-CA,San Jose\n45.10.3.0/24,US,,\n",
+		"https://sonic-internet-voice-pty-ltd.github.io/geofeed": "45.10.4.0/24,AU,AU-NSW,Sydney\n",
+	}
+	for u, body := range feeds {
+		if _, err := writeFeed(strings.NewReader(body), feedPath(feedsDir, u), feedHeader{URL: u}); err != nil {
+			t.Fatal(err)
+		}
+		store.rows[u] = &urlRow{URL: u, LastSuccess: now}
+	}
+	out, err := p.ExportRows(context.Background(), false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Rows != 3 || out.CountryOnlyRows != 1 {
+		t.Errorf("out = %+v", out)
+	}
+	file, err := os.Open(filepath.Join(p.dir(), OutDir, RowsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gz, _ := gzip.NewReader(file)
+	data, _ := io.ReadAll(gz)
+	for _, want := range []string{
+		"45.10.2.0/24,US,,,https://whois.sonic.net/geofeeds/regions/us-west-north\n",
+		"45.10.4.0/24,AU,AU-NSW,Sydney,https://sonic-internet-voice-pty-ltd.github.io/geofeed\n",
+	} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("missing %q in:\n%s", want, data)
+		}
+	}
+}

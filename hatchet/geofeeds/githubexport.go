@@ -211,7 +211,7 @@ func (p *Pipeline) exportGitHub(ctx context.Context, upload uploadFunc, force bo
 		if ctx.Err() != nil {
 			return out
 		}
-		rows, err := p.exportFeed(w, backedW, idx, nil, c.url, feedPath(feedsDir, c.url), out.Dropped, &broad, true)
+		rows, err := p.exportFeed(w, backedW, idx, nil, c.url, feedPath(feedsDir, c.url), out.Dropped, &broad, new(int), true)
 		if err != nil {
 			return fail(err)
 		}
