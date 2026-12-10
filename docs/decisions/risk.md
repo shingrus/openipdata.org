@@ -129,6 +129,26 @@ and runs no DDL.
 - Measured with the builder on the published ASN SQLite file, the live Onionoo list, Apple's file and the ThreatFox
   export (2026-11-28): 522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay
   prefixes, 17,021 botnet addresses; 6.2 MB, 2.7 s, 260 MB of memory; 13.0% of IPv4 is `hosting`.
+- Hosting and home ISPs (2026-12-09; owner decision): ipverse labels some home ISPs `hosting`. In the risk file a network
+  whose ipverse category is `hosting` is NOT hosting when its PeeringDB main type is exactly `Cable/DSL/ISP` (column
+  `info_type` of `public.asn_geo_pdb`, written by `sync-peeringdb`; `collect` only reads it, with its own read-only
+  query). The rule is risk only: `public.asn`, the site's network pages and every other workflow keep ipverse's category.
+  `collect` reads the ISP set every run (about 12,600 ASNs); the networks cache key holds the set's count and sum, so a
+  change of the set reads the networks again. A prefix is still hosting only when every network that announces it is.
+  If the read fails (table or column missing, any error) or gives fewer than 5,000 ASNs, the rule is skipped: every
+  hosting network stays hosting, one log line with counts, `pdb_isp_skipped` true in the output; the collect never fails
+  because of it. Output: `pdb_isp_networks` (hosting networks cleared), `pdb_isp_skipped`; `hosting_networks` counts the
+  networks that are hosting after the rule, `categories` still counts ipverse's category. The site shows `connection`
+  `isp` (or the /24 value) for an address of a network categorised hosting whose record has no `hosting` flag, also when
+  the address has no record; a known bot or scanner record (which drops hosting for its own reason) and a missing risk
+  file keep the category.
+  Measured (2026-12-09): of 7,001 hosting networks (562.5M IPv4 addresses, 333
+  home-tagged RIPE Atlas probes, 414 datacentre probes) the rule clears 631 networks, 21.9M addresses, 124 home probes
+  and 32 datacentre probes. Addresses on 3 or more ipsum lists per 100k: cleared space 0.37, ISP space 0.22, hosting
+  1.63; newly listed within 4 days per 100k: 2.04 cleared, 0.76 ISP, 2.44 hosting. Rejected: ipverse `networkRole`
+  `access_provider` (71% of its addresses are Microsoft AS8075, also DigitalOcean, Amazon, Tencent, Contabo; 32 home
+  against 79 datacentre probes, 3+ rate 1.83); a PeeringDB `info_types` list containing `Cable/DSL/ISP` (adds 31
+  networks whose main type is NSP, mostly small hosters, for 28 more home probes).
 - Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
   two big reads in the worker process between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB
   read per run) are read again only when `max(seen_at)` of `public.asn` or the UTC day changes. The connection result of

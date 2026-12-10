@@ -444,6 +444,25 @@ func TestRiskDecideConnection(t *testing.T) {
 	if c := connectionOf(riskRecord{Connection: "mobile"}, riskNone, "isp"); c != "mobile" {
 		t.Errorf("file value: %q", c)
 	}
+	// a hosting category cleared by the risk file (no hosting flag) is an isp; without a usable file the category stays
+	if c := connectionOf(riskRecord{}, riskFound, "hosting"); c != "isp" {
+		t.Errorf("cleared hosting category: %q", c)
+	}
+	if c := connectionOf(riskRecord{Connection: "residential"}, riskFound, "hosting"); c != "residential" {
+		t.Errorf("cleared hosting category with a /24 value: %q", c)
+	}
+	if c := connectionOf(riskRecord{}, riskNone, "hosting"); c != "isp" {
+		t.Errorf("address not in a loaded file: %q", c)
+	}
+	if c := connectionOf(riskRecord{KnownBot: "googlebot"}, riskFound, "hosting"); c != "hosting" {
+		t.Errorf("known bot keeps the category: %q", c)
+	}
+	if c := connectionOf(riskRecord{Scanner: "censys"}, riskFound, "hosting"); c != "hosting" {
+		t.Errorf("scanner keeps the category: %q", c)
+	}
+	if c := connectionOf(riskRecord{}, riskUnknown, "hosting"); c != "hosting" {
+		t.Errorf("no usable file keeps the category: %q", c)
+	}
 	for k, v := range map[string]string{"residential": "Home connection", "mobile": "Mobile network", "business": "Business network", "education": "Education network", "isp": "ISP network", "government": "Government network"} {
 		if connLabel[k] != v {
 			t.Errorf("label %s = %q", k, connLabel[k])

@@ -93,7 +93,7 @@ func TestReadNetworks(t *testing.T) {
 			t.Errorf("categories = %v", d.Categories)
 		}
 	}
-	d, err := readNetworks(ctx, conn)
+	d, err := readNetworks(ctx, conn, ispSet{Skipped: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestReadNetworks(t *testing.T) {
 	// a document Postgres cannot cast to jsonb sends the read through the whole-json query
 	insertASN(t, conn, 7, `{"metadata":{"category":"x\u0000"}`, "now()")
 	insertASN(t, conn, 8, "{\"metadata\":{\"category\":\"x\\u0000\"},\"prefixes\":{\"ipv4\":[\"20.5.0.0/24\"]}}", "now()")
-	d, err = readNetworks(ctx, conn)
+	d, err = readNetworks(ctx, conn, ispSet{Skipped: true})
 	if err != nil {
 		t.Fatal(err)
 	}

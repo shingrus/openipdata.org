@@ -18,11 +18,12 @@ func connServer(t *testing.T, category string) *server {
 func TestConnectionJSON(t *testing.T) {
 	for _, c := range []struct{ cat, want string }{
 		{"isp", "isp"}, {"business", "business"}, {"education_research", "education"}, {"government_admin", "government"},
-		{"hosting", "hosting"}, {"cable_dsl_isp", ""}, {"", ""},
+		{"hosting", "isp"}, {"cable_dsl_isp", ""}, {"", ""},
 	} {
 		s := connServer(t, c.cat)
 		// A hosting record is always "hosting", whatever the category; the category
-		// shows on an address with no record.
+		// shows on an address with no record (a hosting category then gives isp: the risk file
+		// cleared the network).
 		for _, ip := range []string{"203.0.113.11", "203.0.113.9"} {
 			b := get(s, "GET", "/json/"+ip).Body.String()
 			if !strings.Contains(b, `"prefix":"203.0.113.0/24","connection":"hosting","hosting":true`) {
@@ -77,7 +78,7 @@ func TestConnectionRow(t *testing.T) {
 	}
 	for _, c := range []struct{ cat, label string }{
 		{"isp", "ISP network"}, {"business", "Business network"}, {"education_research", "Education network"},
-		{"government_admin", "Government network"}, {"hosting", ""}, {"other", ""}, {"", ""},
+		{"government_admin", "Government network"}, {"hosting", "ISP network"}, {"other", ""}, {"", ""},
 	} {
 		s := connServer(t, c.cat)
 		for name, b := range map[string]string{

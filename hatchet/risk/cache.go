@@ -44,14 +44,16 @@ func dataVersion(ctx context.Context, conn *pgx.Conn, query string) (string, boo
 // readNetworksCached is readNetworks, skipped while public.asn has no newer seen_at (same UTC
 // day). The cached netData is only read by Collect (it ranges over Prefixes and copies
 // Categories through topCategories), so it is handed out without a copy. If the version
-// cannot be read, the read is made as without a cache.
+// cannot be read, the read is made as without a cache. The ISP set is read every run (about
+// 12,600 integers) and is part of the key, so a change of it reads the networks again.
 func readNetworksCached(ctx context.Context, conn *pgx.Conn, now time.Time) (data *netData, cached bool, err error) {
+	isp := readISPSet(ctx, conn)
 	ver, ok := dataVersion(ctx, conn, `SELECT coalesce(max(seen_at)::text, '') FROM public.asn`)
 	if !ok {
-		data, err = readNetworks(ctx, conn)
+		data, err = readNetworks(ctx, conn, isp)
 		return data, false, err
 	}
-	key := cacheKey(ver, now)
+	key := cacheKey(ver+"|isp:"+isp.key(), now)
 	cacheMu.Lock()
 	if netsCache.data != nil && netsCache.key == key {
 		d := netsCache.data
@@ -59,7 +61,7 @@ func readNetworksCached(ctx context.Context, conn *pgx.Conn, now time.Time) (dat
 		return d, true, nil
 	}
 	cacheMu.Unlock()
-	data, err = readNetworks(ctx, conn)
+	data, err = readNetworks(ctx, conn, isp)
 	if err != nil || data == nil {
 		return data, false, err
 	}

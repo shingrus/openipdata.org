@@ -195,10 +195,17 @@ func riskDecide(rec riskRecord) (riskRecord, riskState) {
 }
 
 // connectionOf is the connection shown: on a hosting record always "hosting"
-// (hosting wins), else the /24 value of the risk file, else the network category.
+// (hosting wins), else the /24 value of the risk file, else the network category. A network
+// categorised hosting whose record has no hosting flag was cleared by the risk file (PeeringDB
+// type Cable/DSL/ISP): it gives "isp" (the category stays on the network pages). A loaded file
+// without the address (riskNone) counts too: a cleared network with no other flag has no record.
 func connectionOf(rec riskRecord, st riskState, category string) string {
 	if st == riskFound && rec.Hosting {
 		return "hosting"
+	}
+	// a known bot or scanner drops hosting for its own reason: its category stays
+	if st != riskUnknown && category == "hosting" && rec.KnownBot == "" && rec.Scanner == "" {
+		return firstNonEmpty(rec.Connection, "isp")
 	}
 	return firstNonEmpty(rec.Connection, category)
 }

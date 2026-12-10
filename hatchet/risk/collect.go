@@ -25,7 +25,9 @@ type CollectOutput struct {
 	ConnectionCached    bool           `json:"connection_cached"`
 	Networks            int            `json:"networks"`
 	Prefixes            int            `json:"prefixes"`
-	HostingNetworks     int            `json:"hosting_networks"`
+	HostingNetworks     int            `json:"hosting_networks"` // after the PeeringDB ISP rule
+	PDBISPNetworks      int            `json:"pdb_isp_networks"` // hosting networks cleared by that rule
+	PDBISPSkipped       bool           `json:"pdb_isp_skipped,omitempty"`
 	HostingPrefixes     int            `json:"hosting_prefixes"`
 	BadPrefixes         int            `json:"bad_prefixes"`
 	Categories          map[string]int `json:"categories"`
@@ -543,11 +545,12 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.NetworksCached = netsCached
 	out.Networks, out.Prefixes, out.BadPrefixes = nets.Networks, len(nets.Prefixes), nets.Bad
 	out.HostingNetworks, out.HostingPrefixes = nets.HostingNetworks, nets.hostingPrefixes()
+	out.PDBISPNetworks, out.PDBISPSkipped = nets.ISPCleared, nets.isp.Skipped
 	out.Categories = topCategories(nets.Categories, maxCategories)
 	if len(nets.Prefixes) < minPrefixes {
 		return out, fmt.Errorf("%w: %d valid announced prefixes", ErrNotData, len(nets.Prefixes))
 	}
-	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.NetworksCached)
+	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, %d hosting networks cleared by PeeringDB ISP type (skipped %t), cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.PDBISPNetworks, out.PDBISPSkipped, out.NetworksCached)
 
 	rows := make([]inputRow, 0, len(nets.Prefixes))
 	for prefix, hosting := range nets.Prefixes {

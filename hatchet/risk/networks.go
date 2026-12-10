@@ -3,6 +3,7 @@ package risk
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -27,30 +28,90 @@ const networksQuery = `SELECT a.asn, COALESCE(d.doc #>> '{metadata,category}', '
 // of the documents to jsonb (ipdata.WithJSONFallback).
 const networksFallbackQuery = `SELECT a.asn, a.json FROM public.asn a WHERE ` + ipdata.SeenAtFilter + ` ORDER BY a.asn`
 
+// ispQuery reads the ASNs whose PeeringDB main type is exactly Cable/DSL/ISP
+// (public.asn_geo_pdb, written by sync-peeringdb). Read only.
+const ispQuery = `SELECT asn FROM public.asn_geo_pdb WHERE info_type = 'Cable/DSL/ISP'`
+
+// minISPNetworks is the fewest ASNs the ISP set must have to be used (production has about
+// 12,600); a smaller set means the table is empty or half written, and the rule is skipped.
+const minISPNetworks = 5000
+
+// ispSet is the ISP set of the rule "an ipverse hosting network whose PeeringDB main type is
+// Cable/DSL/ISP is not hosting for the risk file". Skipped is true when the set could not be
+// read or is too small: then no network is cleared.
+type ispSet struct {
+	ASNs    map[int64]bool
+	Skipped bool
+}
+
+// key is the part of the networks cache key that follows the set: the skipped state, or the
+// count and the sum of the ASNs (order free).
+func (s ispSet) key() string {
+	if s.Skipped {
+		return "skipped"
+	}
+	var sum int64
+	for a := range s.ASNs {
+		sum += a
+	}
+	return fmt.Sprintf("%d:%d", len(s.ASNs), sum)
+}
+
+// readISPSet reads the ISP set. It never fails: any error or a set below minISPNetworks gives
+// Skipped, so every hosting network stays hosting.
+func readISPSet(ctx context.Context, conn *pgx.Conn) ispSet {
+	rows, err := conn.Query(ctx, ispQuery)
+	if err != nil {
+		return ispSet{Skipped: true}
+	}
+	defer rows.Close()
+	asns := map[int64]bool{}
+	for rows.Next() {
+		var asn int64
+		if rows.Scan(&asn) != nil {
+			return ispSet{Skipped: true}
+		}
+		asns[asn] = true
+	}
+	if rows.Err() != nil || len(asns) < minISPNetworks {
+		return ispSet{Skipped: true}
+	}
+	return ispSet{ASNs: asns}
+}
+
 // netData is what the networks of public.asn give.
 type netData struct {
-	Networks        int
+	Networks int
+	// HostingNetworks counts the networks that are hosting AFTER the ISP rule.
 	HostingNetworks int
-	Bad             int
+	// ISPCleared counts the networks of ipverse category hosting that the ISP rule cleared.
+	ISPCleared int
+	Bad        int
 	// Categories counts networks per category name (lower case, "none" for an empty one).
 	Categories map[string]int
 	// Prefixes holds each valid announced prefix once; the value is true while every network
 	// that announces it is hosting.
 	Prefixes map[netip.Prefix]bool
+	isp      ispSet
 }
 
-func newNetData() *netData {
-	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]bool{}}
+func newNetData(isp ispSet) *netData {
+	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]bool{}, isp: isp}
 }
 
 // add records one network. A prefix announced by several networks is hosting only when all of
-// them are.
-func (d *netData) add(category string, prefixes []string) {
+// them are. A network of category hosting whose ASN is in the ISP set is not hosting (the
+// category is still counted as ipverse gives it).
+func (d *netData) add(asn int64, category string, prefixes []string) {
 	category = strings.ToLower(strings.TrimSpace(category))
 	if len(category) > 32 {
 		category = category[:32]
 	}
 	hosting := category == "hosting"
+	if hosting && !d.isp.Skipped && d.isp.ASNs[asn] {
+		hosting = false
+		d.ISPCleared++
+	}
 	if category == "" {
 		category = "none"
 	}
@@ -133,10 +194,10 @@ func parseNetworkPrefix(text string) (netip.Prefix, bool) {
 
 // readNetworks reads every current ASN of public.asn. A json that Postgres cannot cast to
 // jsonb makes the query fail, and the read is repeated with the whole json parsed here.
-func readNetworks(ctx context.Context, conn *pgx.Conn) (*netData, error) {
+func readNetworks(ctx context.Context, conn *pgx.Conn, isp ispSet) (*netData, error) {
 	var data *netData
 	err := ipdata.WithJSONFallback(networksQuery, networksFallbackQuery, func(query string) error {
-		d := newNetData() // a pass starts from nothing
+		d := newNetData(isp) // a pass starts from nothing
 		rows, err := conn.Query(ctx, query)
 		if err != nil {
 			return err
@@ -150,7 +211,7 @@ func readNetworks(ctx context.Context, conn *pgx.Conn) (*netData, error) {
 				if err := rows.Scan(&asn, &category, &v4, &v6); err != nil {
 					return err
 				}
-				d.add(category, append(v4, v6...))
+				d.add(asn, category, append(v4, v6...))
 				continue
 			}
 			var raw string
@@ -158,7 +219,7 @@ func readNetworks(ctx context.Context, conn *pgx.Conn) (*netData, error) {
 				return err
 			}
 			category, prefixes := parseWholeJSON(raw)
-			d.add(category, prefixes)
+			d.add(asn, category, prefixes)
 		}
 		if err := rows.Err(); err != nil {
 			return err
