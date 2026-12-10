@@ -455,6 +455,19 @@ func TestCollect(t *testing.T) {
 	if !strings.Contains(text, "\n49.1.1.1/32,spam,12 "+day+"\n49.1.1.2/32,spam,1 "+day+"\n") || strings.Contains(text, "49.1.1.3") {
 		t.Error("spam rows wrong")
 	}
+	// IPv6 spam: one row per /64 with the summed reports
+	if _, err := conn.Exec(ctx, `INSERT INTO public.forum_spam_ips VALUES ('2001:db8:5:6::1', 2, $1, $1), ('2001:db8:5:6::2', 3, $1, $1)`, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 3 || out.SpamIPv6Networks != 1 {
+		t.Fatalf("spam ipv6: %+v %v", out, err)
+	}
+	if !strings.Contains(readInput(t, p.inputPath()), "\n2001:db8:5:6::/64,spam,5 "+day+"\n") {
+		t.Error("spam /64 row wrong")
+	}
+	if _, err := conn.Exec(ctx, `DELETE FROM public.forum_spam_ips WHERE family(ip) = 6`); err != nil {
+		t.Fatal(err)
+	}
 	p.Now = func() time.Time { return testNow.Add(5 * 24 * time.Hour) }
 	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 2 {
 		t.Fatalf("spam outage: %+v %v", out, err)

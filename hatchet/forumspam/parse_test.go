@@ -88,6 +88,9 @@ func TestParseRows(t *testing.T) {
 	if r := by[netip.MustParseAddr("2a00:1450::5")]; r.Reports != 4 {
 		t.Errorf("ipv6: %+v", r)
 	}
+	if v4, v6 := countFamilies(l.Rows); v6 != 1 || v4 != len(l.Rows)-1 {
+		t.Errorf("families: %d IPv4, %d IPv6", v4, v6)
+	}
 	if r := by[netip.MustParseAddr("45.1.1.20")]; r.Reports != 7 || !r.LastSeen.Equal(time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("repeat: %+v", r)
 	}
@@ -129,7 +132,7 @@ func writeZip(t *testing.T, files map[string]string) string {
 }
 
 func TestParseSavedZip(t *testing.T) {
-	good := writeZip(t, map[string]string{"listed_ip_30_all.txt": filler(minAddrs)})
+	good := writeZip(t, map[string]string{"listed_ip_30_ipv46_all.txt": filler(minAddrs)})
 	if l, err := parseSaved(good, testNow); err != nil || len(l.Rows) != minAddrs {
 		t.Fatalf("good: %v", err)
 	}

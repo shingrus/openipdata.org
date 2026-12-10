@@ -1219,13 +1219,14 @@ func TestRiskSpam(t *testing.T) {
 		"8.8.4.9/32,spam,3 2026-13-01",      // bad date
 		"8.8.4.11/32,spam,3 2026-12-01 old", // no third field
 		"8.8.4.12/32,spam,",
-		"8.8.4.0/24,spam,3 2026-12-01",       // an address only
-		"2606:4700::1/128,spam,3 2026-12-01", // an IPv6 address is accepted
-		"2606:4700::/64,spam,3 2026-12-01",   // an address only
+		"8.8.4.0/24,spam,3 2026-12-01",         // an address only
+		"2606:4700::1/128,spam,3 2026-12-01",   // an IPv6 address is accepted
+		"2606:4700:5:6::/64,spam,4 2026-12-02", // an IPv6 /64 is accepted
+		"2606:4700:7::/48,spam,3 2026-12-01",   // an IPv6 /48 is too wide
 		"8.8.4.10/32,attacker,3",
 		"8.8.4.10/32,spam,10 2026-12-03",
 	})
-	if stats.spam != 6 || stats.skipped != 8 {
+	if stats.spam != 7 || stats.skipped != 8 {
 		t.Fatalf("stats %+v", stats)
 	}
 	type rec struct {
@@ -1251,6 +1252,14 @@ func TestRiskSpam(t *testing.T) {
 	}
 	if x := get("8.8.4.10"); !x.Spam || x.Score != 65 || !reflect.DeepEqual(x.Reasons, []string{"attacker", "spam"}) {
 		t.Errorf("8.8.4.10: %+v", x)
+	}
+	if x := get("2606:4700:5:6:1:2:3:4"); !x.Spam || x.Reports != 4 || x.Last != "2026-12-02" || x.Score != 40 || !reflect.DeepEqual(x.Reasons, []string{"spam"}) {
+		t.Errorf("inside the /64: %+v", x)
+	}
+	for _, ip := range []string{"2606:4700:5:7::1", "2606:4700:7::1"} {
+		if raw := lookupRaw(t, r, ip); raw["spam"] != nil {
+			t.Errorf("%s was flagged: %v", ip, raw)
+		}
 	}
 	if raw := lookupRaw(t, r, "8.8.4.20"); raw["spam"] != nil || raw["spam_reports"] != nil || raw["spam_last_seen"] != nil {
 		t.Errorf("8.8.4.20: %v", raw)

@@ -695,7 +695,8 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 		}
 		value = botnetFamily(value)
 	case "spam":
-		if bits != p.Addr().BitLen() {
+		// an IPv4 /32, or an IPv6 /64 to /128 (IPv6 spam is keyed by its /64, like abuse)
+		if (is4 && bits != 32) || (!is4 && bits < 64) {
 			return riskRow{}, false
 		}
 		reports, last, ok := parseSpam(value)

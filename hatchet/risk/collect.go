@@ -38,7 +38,8 @@ type CollectOutput struct {
 	BotnetCDNDropped    int            `json:"botnet_cdn_dropped"`
 	AttackerAddresses   int            `json:"attacker_addresses"`
 	AttackerNewestAge   int            `json:"attacker_newest_age_hours"`
-	SpamAddresses       int            `json:"spam_addresses"`
+	SpamAddresses       int            `json:"spam_addresses"`     // spam rows: IPv4 addresses and IPv6 /64s
+	SpamIPv6Networks    int            `json:"spam_ipv6_networks"` // the IPv6 /64 rows among them
 	SpamNewestAge       int            `json:"spam_newest_age_hours"`
 	C2FeedAddresses     int            `json:"c2_feed_addresses"`
 	C2FeedSources       map[string]int `json:"c2_feed_sources,omitempty"`
@@ -313,10 +314,63 @@ func readAttackers(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []i
 	return rows, age, len(rows) > 0, nil
 }
 
+// spamEntry is one reported address of public.forum_spam_ips.
+type spamEntry struct {
+	addr    netip.Addr
+	reports int
+	last    time.Time
+}
+
+// spamMaxReports caps the summed reports of an IPv6 /64.
+const spamMaxReports = 1000000
+
+// spamRows turns the reported addresses into rows: an IPv4 address is a /32 row as it is; the
+// IPv6 addresses of one /64 are one row on the masked /64 with the SUM of their reports (capped
+// at spamMaxReports) and the newest of their last report times (IPv6 spam is keyed by its /64,
+// like the abuse rows). The value is "<reports> <YYYY-MM-DD of the last report>". An entry with
+// fewer than 1 report is left out. IPv4 rows keep the input order, then the /64 rows by prefix.
+func spamRows(entries []spamEntry) []inputRow {
+	type net64 struct {
+		reports int
+		last    time.Time
+	}
+	var rows []inputRow
+	nets := map[netip.Prefix]*net64{}
+	for _, e := range entries {
+		if e.reports < 1 || !e.addr.IsValid() {
+			continue
+		}
+		if e.addr.Is4() {
+			rows = append(rows, inputRow{prefix: netip.PrefixFrom(e.addr, 32), kind: "spam", value: fmt.Sprintf("%d %s", e.reports, e.last.UTC().Format("2006-01-02"))})
+			continue
+		}
+		p := netip.PrefixFrom(e.addr, 64).Masked()
+		n := nets[p]
+		if n == nil {
+			n = &net64{}
+			nets[p] = n
+		}
+		n.reports = min(n.reports+e.reports, spamMaxReports)
+		if e.last.After(n.last) {
+			n.last = e.last
+		}
+	}
+	keys := make([]netip.Prefix, 0, len(nets))
+	for p := range nets {
+		keys = append(keys, p)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Addr().Less(keys[j].Addr()) })
+	for _, p := range keys {
+		n := nets[p]
+		rows = append(rows, inputRow{prefix: p, kind: "spam", value: fmt.Sprintf("%d %s", n.reports, n.last.UTC().Format("2006-01-02"))})
+	}
+	return rows
+}
+
 // readForumSpam reads the addresses whose last report is within spamWindow before the newest seen
-// time of the table; the value is "<reports> <YYYY-MM-DD of the last report>". ok is false when the
-// table is missing or empty or its newest time is older than spamMaxAge; the caller then skips the
-// flag.
+// time of the table (see spamRows for the rows); the value is "<reports> <YYYY-MM-DD of the last
+// report>". ok is false when the table is missing or empty or its newest time is older than
+// spamMaxAge; the caller then skips the flag.
 func readForumSpam(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
 	newest, ok, err := newestSeen(ctx, conn, "public.forum_spam_ips", now, spamMaxAge)
 	if err != nil || !ok {
@@ -328,6 +382,7 @@ func readForumSpam(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []i
 		return nil, 0, false, err
 	}
 	defer res.Close()
+	var entries []spamEntry
 	for res.Next() {
 		var text string
 		var reports int32
@@ -336,14 +391,15 @@ func readForumSpam(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []i
 			return nil, 0, false, err
 		}
 		addr, perr := netip.ParseAddr(text)
-		if perr != nil || reports < 1 {
+		if perr != nil {
 			continue
 		}
-		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "spam", value: fmt.Sprintf("%d %s", reports, last.UTC().Format("2006-01-02"))})
+		entries = append(entries, spamEntry{addr: addr, reports: int(reports), last: last})
 	}
 	if err := res.Err(); err != nil {
 		return nil, 0, false, err
 	}
+	rows = spamRows(entries)
 	return rows, age, len(rows) > 0, nil
 }
 
@@ -628,6 +684,11 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if ok {
 		rows = append(rows, spam...)
 		out.SpamAddresses = len(spam)
+		for _, r := range spam {
+			if r.prefix.Addr().Is6() {
+				out.SpamIPv6Networks++
+			}
+		}
 		out.SpamNewestAge = int(spamAge / time.Hour)
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "spam")
@@ -747,6 +808,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d (%d IPv6 /64), abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.SpamIPv6Networks, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

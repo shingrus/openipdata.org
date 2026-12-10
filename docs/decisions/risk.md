@@ -66,11 +66,12 @@ with the run time as seen time and `lists` as in the file; rows not seen for 90 
 
 ### `sync-forum-spam` (`hatchet/forumspam/`, cron `47 4 * * *` UTC)
 
-Keeps the public addresses that StopForumSpam lists for forum and blog spam in the last 30 days in `public.forum_spam_ips`
+Keeps the public addresses (IPv4 and IPv6) that StopForumSpam lists for forum and blog spam in the last 30 days in `public.forum_spam_ips`
 (`ip`, `reports`, `first_seen_at`, `last_seen_at`) for `build-risk-data` (flag `spam`, owner, 2026-12-04). One task, `sync`,
 own `forumspam` limit; `run-forum-spam [-force]` runs it once locally (needs `PGSQL`), input `force_replace`. Source:
-`https://www.stopforumspam.com/downloads/listed_ip_30_all.zip` (0.55 MB; one text entry `listed_ip_30_all.txt`, about 53,500
-lines, no header: `"1.2.168.170","1","2026-11-17 05:22:31"` = address, reports in the 30 days, time of the last report, UTC).
+`https://www.stopforumspam.com/downloads/listed_ip_30_ipv46_all.zip` (0.6 MB; one text entry, about 55,900 lines, no header:
+`"1.2.168.170","1","2026-11-17 05:22:31"` = address, reports in the 30 days, time of the last report, UTC). Until 2026-12-10 the
+IPv4-only `listed_ip_30_all.zip` was used; the task removes its saved copy once (best effort).
 **Download rule:** the downloads page lists the 30-day file as updated hourly with a download limit of 2 (the legacy
 all-addresses file says "limited to 3 downloads per IP per day"), so the file is fetched ONCE a day: one cron run at an odd
 minute, and the file is asked for only when the saved copy's `.checked` stamp is 20 hours old or more (`askEvery`;
@@ -82,10 +83,20 @@ ahead is bad (counted by reason, never echoed); a repeated address keeps the lar
 10,000 valid addresses is not the file (`ErrUnusable`, copy removed, no retries). The file is the whole 30-day list, so each
 run REPLACES the table in one transaction (an address in the file is inserted or updated and keeps its older `first_seen_at`,
 a new one starts at its last report time; every other row is deleted); a list below 50% of the stored rows is refused
-(`ErrShrink`) unless forced. Counts only in outputs and logs, no address. `build-risk-data` reads the rows whose
+(`ErrShrink`) unless forced. Counts only in outputs and logs, no address; the output has `ipv4_addresses` and `ipv6_addresses`
+besides `addresses`. `build-risk-data` reads the rows whose
 `last_seen_at` is within 30 days before the table's newest one as `spam` rows (`<ip>/32,spam,<reports> <YYYY-MM-DD>`) and
 skips the flag (`spam` in `skipped_flags`) when the table is missing or empty or that time is older than 7 days (outputs
-`spam_addresses`, `spam_newest_age_hours`). The builder prints the spam count on its own line (`spam: N addresses`) after the
+`spam_addresses`, `spam_ipv6_networks`, `spam_newest_age_hours`). **IPv6 is keyed by its /64** (2026-12-10), like the IPv6 `abuse`
+rows: the addresses of one /64 become ONE row on the masked /64 (`spamRows`) with the SUM of their reports (capped at
+1,000,000) and the newest last report; IPv4 rows stay a /32 each. `spam_addresses` counts the rows (IPv4 addresses plus /64s),
+`spam_ipv6_networks` the /64 rows among them. The builder accepts a `spam` row of an IPv4 /32 or an IPv6 /64 to /128 (a wider
+IPv6 prefix is a bad row); IPv4-only input gives the same file as before. **IPv6 measured 2026-12-10:** 4,528 of the 55,865
+addresses (8.1%) of the 30-day list are IPv6, each in its own /64. Of our trap feed's 59 IPv6 entries (44 /64s, 28 with 3 or
+more hits) StopForumSpam's /64s cover 4 of the 28. No open IPv6 attacker list is usable: blocklist.de has 366 IPv6 (licence
+unclear), Herrbischoff IPBL 240 (open licence, 0 trap /64s), Turris 36 (non-commercial); DShield, CINS, ET, GreenSnow and ipsum
+have none. IPv6 is 0 to 8% of every list, against about 45 to 50% of web traffic, and none of the lists matched our trap hits
+by exact address, only by /64. The builder prints the spam count on its own line (`spam: N addresses`) after the
 summary, so the anchored summary line that `hatchet` parses is unchanged. **Score:** `spam` weighs 40, or 60 with 10 or more
 reports (`weightSpam`, `weightSpamMany`, first guesses from this measurement). Measured on 2026-12-04 on the 53,486 addresses
 of the 30-day list: only 5% are on ipsum, so it is a signal of its own; per 100,000 addresses, those that also hit our trap

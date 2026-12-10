@@ -58,7 +58,7 @@ func zipBody(t *testing.T, text string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	f, _ := zw.Create("listed_ip_30_all.txt")
+	f, _ := zw.Create("listed_ip_30_ipv46_all.txt")
 	f.Write([]byte(text))
 	zw.Close()
 	return buf.Bytes()

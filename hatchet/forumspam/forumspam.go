@@ -1,6 +1,6 @@
 // Package forumspam implements the sync-forum-spam workflow: it keeps the public addresses that
-// StopForumSpam reports for forum and blog spam in the last 30 days in public.forum_spam_ips,
-// with the number of reports and the time of the last one. build-risk-data reads the table.
+// StopForumSpam reports for forum and blog spam in the last 30 days (IPv4 and IPv6) in
+// public.forum_spam_ips, with the number of reports and the time of the last one. build-risk-data reads the table.
 //
 // StopForumSpam's licence is a modified Creative Commons licence for non-commercial use with no
 // resale (https://www.stopforumspam.com/license); its download page limits the 30-day file to 2
@@ -26,9 +26,11 @@ import (
 )
 
 const (
-	sourceURL   = "https://www.stopforumspam.com/downloads/listed_ip_30_all.zip"
-	maxZip      = 16 << 20 // the zip is about 0.55 MB
-	maxTXT      = 64 << 20 // the uncompressed stream (about 2.3 MB)
+	fileName    = "listed_ip_30_ipv46_all.zip"
+	oldFileName = "listed_ip_30_all.zip" // the IPv4-only file of earlier versions; its saved copy is removed
+	sourceURL   = "https://www.stopforumspam.com/downloads/" + fileName
+	maxZip      = 16 << 20 // the zip is about 0.6 MB
+	maxTXT      = 64 << 20 // the uncompressed stream (about 2.6 MB)
 	maxLines    = 2000000  // data lines; more: not the file
 	maxLine     = 1024     // a longer line is bad
 	minAddrs    = 10000    // fewer valid addresses: not the file
@@ -63,7 +65,7 @@ type Pipeline struct {
 }
 
 func (p *Pipeline) path() string {
-	return filepath.Join(p.DataDir, "forumspam", "downloads", "listed_ip_30_all.zip")
+	return filepath.Join(p.DataDir, "forumspam", "downloads", fileName)
 }
 
 func (p *Pipeline) log(format string, args ...any) {
@@ -84,6 +86,8 @@ type SyncOutput struct {
 	Status          string         `json:"status,omitempty"` // downloaded, cached, recent or saved copy
 	Lines           int            `json:"lines"`
 	Addresses       int            `json:"addresses"`
+	IPv4Addresses   int            `json:"ipv4_addresses"`
+	IPv6Addresses   int            `json:"ipv6_addresses"`
 	Bad             map[string]int `json:"bad,omitempty"`
 	Clamped         int            `json:"clamped,omitempty"` // report counts cut to maxReports
 	NewestSeen      string         `json:"newest_seen,omitempty"`
@@ -115,6 +119,8 @@ func (p *Pipeline) Sync(ctx context.Context, force bool) (SyncOutput, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return out, err
 	}
+	// the saved copy of the IPv4-only file is not used any more; best effort, a missing file is fine
+	download.RemoveCopy(filepath.Join(filepath.Dir(path), oldFileName))
 	client := p.Client
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Minute}
@@ -143,6 +149,7 @@ func (p *Pipeline) Sync(ctx context.Context, force bool) (SyncOutput, error) {
 		return out, err
 	}
 	out.Addresses = len(list.Rows)
+	out.IPv4Addresses, out.IPv6Addresses = countFamilies(list.Rows)
 	out.NewestSeen = list.newest().UTC().Format(time.RFC3339)
 	stats, err := store(ctx, conn, list.Rows, force)
 	if err != nil {
@@ -150,9 +157,21 @@ func (p *Pipeline) Sync(ctx context.Context, force bool) (SyncOutput, error) {
 	}
 	out.Previous, out.Inserted, out.Updated, out.Deleted, out.Stored = stats.Previous, stats.Inserted, stats.Updated, stats.Deleted, stats.Stored
 	out.DurationSeconds = time.Since(start).Seconds()
-	p.log("sync: %s, %d lines, %d addresses, %d bad, %d inserted, %d updated, %d deleted, %d stored (was %d)",
-		out.Status, out.Lines, out.Addresses, sumBad(list.Bad), out.Inserted, out.Updated, out.Deleted, out.Stored, out.Previous)
+	p.log("sync: %s, %d lines, %d addresses (%d IPv4, %d IPv6), %d bad, %d inserted, %d updated, %d deleted, %d stored (was %d)",
+		out.Status, out.Lines, out.Addresses, out.IPv4Addresses, out.IPv6Addresses, sumBad(list.Bad), out.Inserted, out.Updated, out.Deleted, out.Stored, out.Previous)
 	return out, nil
+}
+
+// countFamilies counts the IPv4 and the IPv6 addresses of the list.
+func countFamilies(rows []Row) (v4, v6 int) {
+	for _, r := range rows {
+		if r.Addr.Is4() {
+			v4++
+		} else {
+			v6++
+		}
+	}
+	return v4, v6
 }
 
 func sumBad(m map[string]int) int {
