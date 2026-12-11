@@ -57,7 +57,9 @@ const (
 type rttCityCounts struct {
 	rows, skipped, clients, impossible, byNet, byCountry, kept int
 	moved                                                      int            // parts moved to another country (-rtt-city-move)
+	feedImpossible, feedReplaced, feedPrefixes                 int            // 70-geofeeds parts impossible / replaced, /24s with a replaced part (-rtt-city-feed)
 	ping                                                       pingCityCounts // empty without -ping-city
+	feedAddrs                                                  uint64         // addresses of the replaced 70-geofeeds parts
 }
 
 func (c rttCityCounts) String() string {
@@ -69,8 +71,28 @@ func (c rttCityCounts) String() string {
 // buildGeoNames has many callers; applyRTTCity takes it as a parameter.
 var rttMoveKm float64
 
+// rttFeedKm is the value of -rtt-city-feed, set by main (0 = off): a 70-geofeeds city is checked too,
+// but is impossible only when its excess is above this many km. The excess is the largest, over the
+// disks of the /24, of (distance from the disk centre to the city - disk radius): how far the city
+// lies beyond the most violated disk.
+var rttFeedKm float64
+
+// diskExcessKm returns the largest distance by which the point lies beyond a disk (<= 0 inside all,
+// -Inf for no disk).
+func diskExcessKm(disks []disk, lat, lon float64) float64 {
+	m := math.Inf(-1)
+	for _, d := range disks {
+		m = math.Max(m, haversineKm(d.lat, d.lon, lat, lon)-d.km)
+	}
+	return m
+}
+
 func (c rttCityCounts) moveLine() string {
 	return fmt.Sprintf("rtt-city-move: %d parts moved to another country", c.moved)
+}
+
+func (c rttCityCounts) feedLine() string {
+	return fmt.Sprintf("rtt-city-feed: %d geofeed parts impossible, %d replaced, %d /24s, %d addresses", c.feedImpossible, c.feedReplaced, c.feedPrefixes, c.feedAddrs)
 }
 
 // anyCand is a counted city of any country (the candidates of -rtt-city-move).
@@ -358,7 +380,7 @@ func addPingRows(path string, index geoNames, rows []rttRow, sites []rttSite, c 
 // applyRTTCity runs the check on the tree with the M-Lab reply times of path ("" for none) and
 // the ping times of pingPath ("" for none). segs are the ASN segments fillGuesses read (nil
 // without -asn-main). It returns the counts and the stats of the two sources.
-func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, index geoNames, moveKm float64, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) (rttCityCounts, []geoLayerStats, error) {
+func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, index geoNames, moveKm, feedKm float64, debug bool, recordFor func(place, *geoLayerStats) int, records func(int) mmdbtype.Map) (rttCityCounts, []geoLayerStats, error) {
 	var counts rttCityCounts
 	stNet, stCountry := geoLayerStats{name: rttNetworkSource}, geoLayerStats{name: rttCountrySource}
 	var rows []rttRow
@@ -403,6 +425,7 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 		}
 		asn, hasASN := segASN(segs, group[0].client)
 		decided := map[cityRec]decision{}
+		feedKeys := map[cityRec]bool{}
 		fn := func(existing mmdbtype.DataType) (mmdbtype.DataType, error) {
 			m, ok := existing.(mmdbtype.Map)
 			if !ok {
@@ -414,9 +437,15 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 			region, _ := m["city_region"].(mmdbtype.String)
 			lat, ok1 := m["latitude"].(mmdbtype.Float64)
 			lon, ok2 := m["longitude"].(mmdbtype.Float64)
-			if code == "" || city == "" || !ok1 || !ok2 || string(src) == rttCityKeep ||
+			if code == "" || city == "" || !ok1 || !ok2 ||
 				math.IsNaN(float64(lat)) || math.IsNaN(float64(lon)) || insideAll(disks, float64(lat), float64(lon)) {
 				return existing, nil
+			}
+			if string(src) == rttCityKeep {
+				if feedKm <= 0 || diskExcessKm(disks, float64(lat), float64(lon)) <= feedKm {
+					return existing, nil
+				}
+				counts.feedImpossible++
 			}
 			counts.impossible++
 			key := cityRec{string(code), string(city), string(src), string(region)}
@@ -437,7 +466,8 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 							d = decision{city: c.c.spelling()}
 						}
 					}
-					if moveKm > 0 && own != nil && minDiskKm(disks) <= moveKm {
+					// a geofeed part (-rtt-city-feed) keeps the operator's country
+					if moveKm > 0 && key.source != rttCityKeep && own != nil && minDiskKm(disks) <= moveKm {
 						if a, ok := ev.pickAny(index, disks); ok && a.code != key.code && a.pop >= own.pop {
 							d = decision{city: a.c.spelling(), code: a.code}
 						}
@@ -463,6 +493,10 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 			}
 			st.rows++
 			st.prefixes++
+			if string(src) == rttCityKeep {
+				counts.feedReplaced++
+				feedKeys[cityRec{string(code), strings.TrimSpace(string(city)), string(src), string(region)}] = true
+			}
 			record := records(recordFor(place{code: outCode, city: d.city.city, source: source, region: d.city.region}, st))
 			if debug {
 				withNet := mmdbtype.Map{"network": mmdbtype.String(prefix.String())}
@@ -475,6 +509,15 @@ func applyRTTCity(tree *mmdbwriter.Tree, path, pingPath string, segs []asnSeg, i
 		}
 		if err := tree.InsertFunc(ipNet(prefix), inserter.Func(fn)); err != nil {
 			return counts, nil, fmt.Errorf("insert %s (rtt-city): %w", prefix, err)
+		}
+		if len(feedKeys) > 0 {
+			counts.feedPrefixes++
+			lo24, hi24 := prefixBounds(prefix)
+			for i := sort.Search(len(leaves), func(i int) bool { return leaves[i].hi >= lo24 }); i < len(leaves) && leaves[i].lo <= hi24; i++ {
+				if feedKeys[recs[leaves[i].rec]] {
+					counts.feedAddrs += uint64(min(leaves[i].hi, hi24)) - uint64(max(leaves[i].lo, lo24)) + 1
+				}
+			}
 		}
 	}
 	return counts, []geoLayerStats{stNet, stCountry}, nil

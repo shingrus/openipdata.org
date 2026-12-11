@@ -43,6 +43,14 @@ const (
 	rttCityMoveFlag = "-rtt-city-move"
 	rttCityMoveKm   = 400
 
+	// rttCityFeedFlag and rttCityFeedKm: the city check also replaces a 70-geofeeds city when it lies
+	// more than rttCityFeedKm beyond the most violated disk of its /24. Measured 2026-12-11 on the
+	// bench layers with RIPE Atlas: 750 km +7 right / -0 lost probes (300: +8/-6, 500: +7/-3, 1000:
+	// +5/-0, 1500: +4/-0), countries unchanged, 5,773 /24s and 885,991 addresses change (see
+	// geo-guesses-and-checks.md). Passed exactly when rttCityMoveFlag is.
+	rttCityFeedFlag = "-rtt-city-feed"
+	rttCityFeedKm   = 750
+
 	rttCountryFile = mlab.SiteRTTFile
 )
 

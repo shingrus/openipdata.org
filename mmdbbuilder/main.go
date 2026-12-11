@@ -42,6 +42,7 @@
 // both (distance - 100 km per ms of the two times >= 1000 km) gets anycast = true in its record; information
 // only. See anycast.go.
 // -rtt-city-move <km> (needs one of them): the city check may also move a /24 to a clearly fitting city of another country. See rttcity.go.
+// -rtt-city-feed <km> (needs one of them): the city check also replaces a 70-geofeeds city that lies more than that many km beyond the most violated disk. See rttcity.go.
 // A layer named in -same-country applies only where the country so
 // far is the same or unknown. A layer named in -within-first is used only for
 // rows no broader than one prefix of the first layer; others are skipped. A
@@ -148,6 +149,7 @@ func runGeo(args []string) {
 	anycast := flags.String("anycast", "", "hosting-rtt.csv.gz (the file of -ping-country; needs -geonames): last, a /24 that two sites answered too fast for one place (distance - 100 km per ms of the two times >= 1000 km) gets anycast=true in its record; information only")
 	kosovo := flags.Bool("kosovo", false, "relabel AL rows inside the prefixes of Kosovo holders (a fixed table, kosovo.go) as XK; the operator-statement layers 70-geofeeds, 39-github-geofeeds, 38-asn-geofeed and 68-cloud-regions keep their country")
 	rttCityMove := flags.Float64("rtt-city-move", 0, "km, needs -rtt-city or -ping-city (0 = off): at step C of the city check, when a /24 has an own-country city that fits and its smallest disk has a radius of at most this many km, the most populous city of any country inside every disk replaces it, with its country, if it is in another country and at least as populous (87-rtt-country)")
+	rttCityFeed := flags.Float64("rtt-city-feed", 0, "km, needs -rtt-city or -ping-city (0 = off): the city check also replaces a 70-geofeeds city (the operator's own statement, otherwise never touched) when the city lies more than this many km beyond the most violated disk of its /24 (87-rtt-network or 87-rtt-country)")
 	pockets := flags.String("pockets", "", "<lower>:<higher>[,...] layer file names: an IPv4 /24 row with a city of the lower layer keeps its place when the higher layer writes a broader row over it (the row is written around the /24)")
 	firstCountry := flags.String("first-country", "", "layer file names (comma-separated) whose rows apply only to the addresses where the first layer gives the row's country")
 	flags.Parse(args)
@@ -196,7 +198,16 @@ func runGeo(args []string) {
 		fmt.Fprintln(os.Stderr, "error: -rtt-city-move needs -rtt-city or -ping-city")
 		os.Exit(2)
 	}
+	if *rttCityFeed < 0 {
+		fmt.Fprintln(os.Stderr, "error: -rtt-city-feed must not be negative")
+		os.Exit(2)
+	}
+	if *rttCityFeed > 0 && *rttCity == "" && *pingCity == "" {
+		fmt.Fprintln(os.Stderr, "error: -rtt-city-feed needs -rtt-city or -ping-city")
+		os.Exit(2)
+	}
 	rttMoveKm = *rttCityMove
+	rttFeedKm = *rttCityFeed
 	kosovoOn = *kosovo
 	var perr error
 	if pocketPairs, perr = parsePockets(*pockets); perr != nil {

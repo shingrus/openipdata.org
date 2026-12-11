@@ -366,7 +366,7 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 	}
 	if rttCity != "" || pingCity != "" {
 		// After the guesses, just before the write; one line and one layer line per source.
-		counts, cityStats, err := applyRTTCity(writer, rttCity, pingCity, segs, index, rttMoveKm, debugMode, recordFor, func(i int) mmdbtype.Map { return records[i] })
+		counts, cityStats, err := applyRTTCity(writer, rttCity, pingCity, segs, index, rttMoveKm, rttFeedKm, debugMode, recordFor, func(i int) mmdbtype.Map { return records[i] })
 		if err != nil {
 			return stats, err // it names the file
 		}
@@ -385,6 +385,9 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 		fmt.Println(counts)
 		if rttMoveKm > 0 {
 			fmt.Println(counts.moveLine())
+		}
+		if rttFeedKm > 0 {
+			fmt.Println(counts.feedLine())
 		}
 		stats = append(stats, cityStats...)
 	}
