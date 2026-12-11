@@ -51,7 +51,6 @@ type ipJSON struct {
 	Abuse          bool     `json:"abuse,omitempty"`
 	AbuseHits      uint32   `json:"abuse_hits,omitempty"`
 	AbuseLastSeen  string   `json:"abuse_last_seen,omitempty"`
-	AbuseOld       bool     `json:"abuse_old,omitempty"` // the rule was met only over the last 90 days (weight 40, not 80)
 	Tor            bool     `json:"tor,omitempty"`
 	TorExit        bool     `json:"tor_exit,omitempty"`
 	Relay          bool     `json:"relay,omitempty"`
@@ -103,7 +102,7 @@ func (s *server) ipJSONFor(a netip.Addr) ipJSON {
 	if st == riskFound {
 		out.Hosting, out.Unannounced, out.Tor, out.TorExit, out.Relay, out.Botnet = r.Hosting, r.Unannounced, r.Tor, r.TorExit, r.Relay, r.Botnet
 		out.VPN, out.VPNProvider = r.VPN, r.VPNProvider
-		out.Abuse, out.AbuseHits, out.AbuseLastSeen, out.AbuseOld = r.Abuse, r.AbuseHits, r.AbuseLastSeen, r.AbuseOld
+		out.Abuse, out.AbuseHits, out.AbuseLastSeen = r.Abuse, r.AbuseHits, r.AbuseLastSeen
 		out.Attacker, out.AttackerLists = r.Attacker, r.AttackerLists
 		out.Spam, out.SpamReports, out.SpamLastSeen = r.Spam, r.SpamReports, r.SpamLastSeen
 		out.BotnetFamily, out.RiskScore, out.RiskLevel, out.RiskReasons = r.BotnetFamily, &r.Score, r.Level, r.Reasons

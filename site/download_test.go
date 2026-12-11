@@ -302,7 +302,7 @@ func TestGoExampleImports(t *testing.T) {
 }
 
 func TestIPJSONFieldsMatchStruct(t *testing.T) {
-	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "anycast", "cloud_provider", "cloud_region", "known_bot", "known_bot_kind", "scanner", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "abuse_old", "tor", "tor_exit", "relay", "vpn", "vpn_provider", "botnet", "botnet_family", "attacker", "attacker_lists", "spam", "spam_reports", "spam_last_seen", "network_flagged", "risk_score", "risk_level", "risk_reasons", "risk_unknown_flags"}
+	want := []string{"ip", "continent_code", "continent_name", "country_code", "country_name", "in_eu", "city_name", "city_source", "latitude", "longitude", "timezone", "asn", "as_name", "org", "prefix", "connection", "anycast", "cloud_provider", "cloud_region", "known_bot", "known_bot_kind", "scanner", "hosting", "unannounced", "abuse", "abuse_hits", "abuse_last_seen", "tor", "tor_exit", "relay", "vpn", "vpn_provider", "botnet", "botnet_family", "attacker", "attacker_lists", "spam", "spam_reports", "spam_last_seen", "network_flagged", "risk_score", "risk_level", "risk_reasons", "risk_unknown_flags"}
 	if strings.Join(ipJSONFields, ",") != strings.Join(want, ",") {
 		t.Errorf("fields %v", ipJSONFields)
 	}
