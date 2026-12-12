@@ -72,7 +72,7 @@ func freeRows() []cmpRow {
 		{"openipdata", true, []cmpCell{y("CC0"), y("no"), y("2× day"), y("yes")}},
 		{"MaxMind GeoLite2", false, []cmpCell{n("EULA"), n("key"), n("2× week"), n("yes")}},
 		{"DB-IP Lite", false, []cmpCell{n("CC BY"), n("no"), n("monthly"), n("yes")}},
-		{"IP2Location LITE", false, []cmpCell{n("attribution"), n("account"), n("monthly"), n("yes")}},
+		{"IP2Location LITE", false, []cmpCell{n("CC BY-SA"), n("account"), n("2× month"), n("yes")}},
 		{"IPinfo Lite", false, []cmpCell{n("CC BY-SA"), n("token"), n("daily"), n("no")}},
 	}
 }
