@@ -277,7 +277,7 @@ func (s *server) static() *seoStatic {
 		return p
 	}
 	p := &seoStatic{origin: s.origin}
-	p.robots = []byte("User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip\nDisallow: /json\nSitemap: " + s.canon("/sitemap.xml") + "\nSitemap: " + s.canon("/sitemap-index.xml") + "\n")
+	p.robots = []byte("User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip$\nDisallow: /json\nSitemap: " + s.canon("/sitemap.xml") + "\nSitemap: " + s.canon("/sitemap-index.xml") + "\n")
 	p.llms = []byte(s.llmsText())
 	p.openapi = openAPIText(s.origin)
 	p.homeLD = homeBlock(s.origin)

@@ -158,7 +158,7 @@ func TestCutWords(t *testing.T) {
 
 func TestRobotsTxt(t *testing.T) {
 	s, _ := asnServer(t)
-	want := "User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip\nDisallow: /json\nSitemap: https://openipdata.org/sitemap.xml\nSitemap: https://openipdata.org/sitemap-index.xml\n"
+	want := "User-agent: *\nDisallow: /api/\nDisallow: /resolver\nDisallow: /ip$\nDisallow: /json\nSitemap: https://openipdata.org/sitemap.xml\nSitemap: https://openipdata.org/sitemap-index.xml\n"
 	w := get(s, "GET", "/robots.txt")
 	if w.Code != 200 || w.Body.String() != want {
 		t.Errorf("robots.txt: %d %q", w.Code, w.Body.String())
