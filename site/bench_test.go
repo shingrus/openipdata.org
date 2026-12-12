@@ -79,7 +79,8 @@ func TestSitemapFollowsReload(t *testing.T) {
 	if strings.Contains(before.Body.String(), "/as64999") {
 		t.Fatal("already there")
 	}
-	rows := append(fixtureRows(), fixtureRow{asn: 64999, handle: "NEW-NET", org: "New Net", slug: "new-net", cc: "IT", v4: 99, country: "Italy", v4Prefixes: []string{"203.0.113.0/24"}})
+	rows := append(fixtureRows(), fixtureRow{asn: 64999, handle: "NEW-NET", org: "New Net", slug: "new-net", cc: "IT", v4: 99, country: "Italy", v4Prefixes: []string{"203.0.113.0/24"}},
+		fixtureRow{asn: 64998, handle: "NEW-NET-2", org: "New Net", slug: "new-net", cc: "IT", v4: 98, country: "Italy", v4Prefixes: []string{"198.51.100.0/24"}})
 	writeASNFile(t, path, rows)
 	os.Chtimes(path, time.Now(), time.Now().Add(time.Hour))
 	s.check()

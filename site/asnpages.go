@@ -742,6 +742,11 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 	title, desc := orgMeta(firstNonEmpty(name, slug), int64(len(ids)), total)
 	v := &asnView{pageBase: s.asnBase(title, false), Place: pl, Tables: []table{t}}
 	v.Desc, v.Canon = desc, s.canon(orgPathPrefix+slug)
+	if len(ids) == 1 {
+		// The page of an organization with one network says what the network's
+		// page says: that one is for search engines (and not this one in the sitemap).
+		v.Canon = s.canon(asnHref(d.nets[ids[0]].asn))
+	}
 	v.LD = s.crumbs("Organizations", rankings[2].path, firstNonEmpty(name, slug), orgPathPrefix+slug)
 	body, err := s.renderASN(v)
 	if err != nil {

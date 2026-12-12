@@ -275,8 +275,17 @@ func TestSitemaps(t *testing.T) {
 		}
 	}
 	_, orgs := check("/sitemap-organizations-1.xml")
-	if len(orgs.URLs) != 5 || !strings.Contains(strings.Join(orgs.URLs, " "), "https://openipdata.org/asn-example-net") || strings.Contains(strings.Join(orgs.URLs, " "), "Odd") {
+	// Only organizations with two networks or more, biggest first: the page of one with a single network has its network's page as canonical.
+	if fmt.Sprint(orgs.URLs) != "[https://openipdata.org/asn-huge-net https://openipdata.org/asn-many-net https://openipdata.org/asn-example-net]" {
 		t.Errorf("organizations %v", orgs.URLs)
+	}
+	for _, u := range slices.Concat(orgs.URLs, nets.URLs[:5]) { // a listed page is its own canonical
+		if c := canonOf(get(s, "GET", strings.TrimPrefix(u, "https://openipdata.org")).Body.String()); c != u {
+			t.Errorf("%s: canonical %q", u, c)
+		}
+	}
+	if c := canonOf(get(s, "GET", "/asn-big-net").Body.String()); c != "https://openipdata.org/as64503" {
+		t.Errorf("organization with one network: canonical %q", c)
 	}
 
 	w = get(s, "HEAD", "/sitemap.xml")
@@ -301,7 +310,7 @@ func TestSitemapChunks(t *testing.T) {
 	s, _ := asnServer(t)
 	var idx sitemapIndex
 	parseXML(t, get(s, "GET", "/sitemap-index.xml").Body.String(), &idx)
-	// 645 networks = 7 files; 5 organizations = 1 file.
+	// 645 networks = 7 files; 3 organizations with several networks = 1 file.
 	if len(idx.Sitemaps) != 1+7+1+1+1 || idx.Sitemaps[0] != "https://openipdata.org/sitemap.xml" || idx.Sitemaps[7] != "https://openipdata.org/sitemap-networks-7.xml" || idx.Sitemaps[8] != "https://openipdata.org/sitemap-organizations-1.xml" {
 		t.Errorf("index %v", idx.Sitemaps)
 	}

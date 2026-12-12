@@ -328,6 +328,7 @@ type smFile struct {
 type sitemapSet struct {
 	once       sync.Once
 	nets       []uint32 // networks that announce something, by number
+	orgs       []int32  // index in asnData.orgs of the organizations with two networks or more; the page of one with a single network has its network's page as canonical
 	netF, orgF []smFile
 	idxOnce    sync.Once
 	idx        *cachedPage
@@ -362,8 +363,14 @@ func (d *asnData) sitemaps() *sitemapSet {
 			}
 		}
 		m.nets = slices.Clip(m.nets)
+		for i := range d.orgs {
+			if d.orgs[i].n > 1 {
+				m.orgs = append(m.orgs, int32(i))
+			}
+		}
+		m.orgs = slices.Clip(m.orgs)
 		m.netF = make([]smFile, chunks(len(m.nets)))
-		m.orgF = make([]smFile, chunks(len(d.orgs)))
+		m.orgF = make([]smFile, chunks(len(m.orgs)))
 	})
 	return m
 }
@@ -373,7 +380,7 @@ func (s *server) sitemapFile(d *asnData, orgs bool, k int) *cachedPage {
 	m := d.sitemaps()
 	files, total := m.netF, len(m.nets)
 	if orgs {
-		files, total = m.orgF, len(d.orgs)
+		files, total = m.orgF, len(m.orgs)
 	}
 	if k > len(files) {
 		return nil
@@ -390,7 +397,7 @@ func (s *server) sitemapFile(d *asnData, orgs bool, k int) *cachedPage {
 			b = append(b, eo...)
 			if orgs {
 				b = append(b, orgPathPrefix...)
-				b = append(b, d.orgs[i].slug...)
+				b = append(b, d.orgs[m.orgs[i]].slug...)
 			} else {
 				b = append(b, pagePath...)
 				b = strconv.AppendUint(b, uint64(m.nets[i]), 10)
