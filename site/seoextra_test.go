@@ -161,14 +161,18 @@ func TestPrefixListLinks(t *testing.T) {
 
 func TestBreadcrumbs(t *testing.T) {
 	s := prefixServer(t)
-	for _, c := range []struct{ path, want string }{
-		{"/as64500", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 Example Net https://openipdata.org/asn-example-net | 3 AS64500 https://openipdata.org/as64500"},
-		{"/as64550", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 Net One https://openipdata.org/asn-net-one | 3 AS64550 https://openipdata.org/as64550"},
-		{"/as64551", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 AS64551 https://openipdata.org/as64551"}, // no slug
-		{"/asn-example-net", "1 Organizations https://openipdata.org/top-organizations-by-ip-address | 2 Example Net https://openipdata.org/asn-example-net"},
-		{"/prefix/203.0.113.0/24", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 AS64500 https://openipdata.org/as64500 | 3 203.0.113.0/24 https://openipdata.org/prefix/203.0.113.0/24"},
+	multi, _ := asnServer(t) // Example Net has two networks here, one in prefixServer
+	for _, c := range []struct {
+		srv        *server
+		path, want string
+	}{
+		{multi, "/as64500", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 Example Net https://openipdata.org/asn-example-net | 3 AS64500 https://openipdata.org/as64500"},
+		{s, "/as64550", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 AS64550 https://openipdata.org/as64550"}, // the only network of its organization
+		{s, "/as64551", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 AS64551 https://openipdata.org/as64551"}, // no slug
+		{multi, "/asn-example-net", "1 Organizations https://openipdata.org/top-organizations-by-ip-address | 2 Example Net https://openipdata.org/asn-example-net"},
+		{s, "/prefix/203.0.113.0/24", "1 Networks https://openipdata.org/top-asn-by-ip-address | 2 AS64500 https://openipdata.org/as64500 | 3 203.0.113.0/24 https://openipdata.org/prefix/203.0.113.0/24"},
 	} {
-		w := get(s, "GET", c.path)
+		w := get(c.srv, "GET", c.path)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", c.path, w.Code)
 		}
@@ -176,8 +180,8 @@ func TestBreadcrumbs(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", c.path, got, c.want)
 		}
 	}
-	// None on noindex pages, errors, searches, lookup pages and the other pages.
-	for _, p := range []string{"/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/ss", "/", "/top-asn-by-ip-address"} {
+	// None on noindex pages, errors, searches, lookup pages, the page of an organization with one network and the other pages.
+	for _, p := range []string{"/asn-example-net", "/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/ss", "/", "/top-asn-by-ip-address"} {
 		w := get(s, "GET", p)
 		if strings.Contains(w.Body.String(), "BreadcrumbList") {
 			t.Errorf("%s: breadcrumb (status %d)", p, w.Code)

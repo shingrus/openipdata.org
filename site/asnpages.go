@@ -618,12 +618,15 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 		n4, n6 = int64(len(j.Prefixes.IPv4)), int64(len(j.Prefixes.IPv6))
 	}
 	title, desc := networkMeta(n, firstNonEmpty(row.org, handle), country, n4, n6, jsonOK && j.Prefixes.IPv4 != nil && j.Prefixes.IPv6 != nil)
-	v := &asnView{pageBase: s.asnBase(title, false), Place: pl}
-	v.Desc, v.Canon = desc, s.canon(asnHref(n))
-	if validSlug(row.slug) && row.org != "" {
-		v.LD = s.crumbs("Networks", rankings[0].path, row.org, orgPathPrefix+row.slug, asnText(n), asnHref(n))
-	} else {
-		v.LD = s.crumbs("Networks", rankings[0].path, asnText(n), asnHref(n))
+	nw, ok := d.find(n)
+	v := &asnView{pageBase: s.asnBase(title, !ok || !nw.announces()), Place: pl}
+	if !v.NoIndex {
+		v.Desc, v.Canon = desc, s.canon(asnHref(n))
+		if row.org != "" && validSlug(row.slug) && len(d.org(row.slug)) > 1 {
+			v.LD = s.crumbs("Networks", rankings[0].path, row.org, orgPathPrefix+row.slug, asnText(n), asnHref(n))
+		} else { // the page of an organization with one network has this page as canonical
+			v.LD = s.crumbs("Networks", rankings[0].path, asnText(n), asnHref(n))
+		}
 	}
 
 	if t, ok := sameOrgTable(d, row.slug, n); ok {
@@ -680,11 +683,13 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 	}
 	var total int64
 	var npfx uint64
+	announces := false
 	name := ""
 	for _, id := range ids {
 		n := &d.nets[id]
 		total += n.v4
 		npfx += uint64(n.n4) + uint64(n.n6)
+		announces = announces || n.announces()
 		if name == "" {
 			name = n.org
 		}
@@ -741,14 +746,17 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 		t.Note = fmtInt(int64(len(sorted)-maxOrgNets)) + " more networks"
 	}
 	title, desc := orgMeta(firstNonEmpty(name, slug), int64(len(ids)), total)
-	v := &asnView{pageBase: s.asnBase(title, false), Place: pl, Tables: []table{t}}
-	v.Desc, v.Canon = desc, s.canon(orgPathPrefix+slug)
-	if len(ids) == 1 {
+	v := &asnView{pageBase: s.asnBase(title, !announces), Place: pl, Tables: []table{t}}
+	switch {
+	case !announces: // noindex: no description, canonical or breadcrumb
+	case len(ids) == 1:
 		// The page of an organization with one network says what the network's
 		// page says: that one is for search engines (and not this one in the sitemap).
-		v.Canon = s.canon(asnHref(d.nets[ids[0]].asn))
+		v.Desc, v.Canon = desc, s.canon(asnHref(d.nets[ids[0]].asn))
+	default:
+		v.Desc, v.Canon = desc, s.canon(orgPathPrefix+slug)
+		v.LD = s.crumbs("Organizations", rankings[2].path, firstNonEmpty(name, slug), orgPathPrefix+slug)
 	}
-	v.LD = s.crumbs("Organizations", rankings[2].path, firstNonEmpty(name, slug), orgPathPrefix+slug)
 	body, err := s.renderASN(v)
 	if err != nil {
 		plain(w, http.StatusInternalServerError, "error\n")

@@ -328,7 +328,7 @@ type smFile struct {
 type sitemapSet struct {
 	once       sync.Once
 	nets       []uint32 // networks that announce something, by number
-	orgs       []int32  // index in asnData.orgs of the organizations with two networks or more; the page of one with a single network has its network's page as canonical
+	orgs       []int32  // index in asnData.orgs of the organizations that announce something and have two networks or more; the page of one with a single network has its network's page as canonical
 	netF, orgF []smFile
 	idxOnce    sync.Once
 	idx        *cachedPage
@@ -357,14 +357,13 @@ func (d *asnData) sitemaps() *sitemapSet {
 	m := &d.sm
 	m.once.Do(func() {
 		for i := range d.nets {
-			n := &d.nets[i]
-			if n.v4 > 0 || n.v6 > 0 || n.n4 > 0 || n.n6 > 0 {
+			if n := &d.nets[i]; n.announces() {
 				m.nets = append(m.nets, n.asn)
 			}
 		}
 		m.nets = slices.Clip(m.nets)
 		for i := range d.orgs {
-			if d.orgs[i].n > 1 {
+			if d.orgs[i].n > 1 && d.orgs[i].announces {
 				m.orgs = append(m.orgs, int32(i))
 			}
 		}

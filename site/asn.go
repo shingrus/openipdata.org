@@ -46,6 +46,10 @@ type network struct {
 	conn     uint8  // connection type from $.metadata.category (connNames index), 0 = unknown
 }
 
+// announces reports whether the data has any address or prefix of the network.
+// The page of a network or organization without one is noindex and in no sitemap.
+func (n *network) announces() bool { return n.v4 > 0 || n.v6 > 0 || n.n4 > 0 || n.n6 > 0 }
+
 // connNames are the connection types a network category maps to, by index of
 // network.conn (0 = unknown, never shown). Information only: the risk score
 // never reads it.
@@ -72,6 +76,7 @@ type orgRow struct {
 	slug, name string
 	v4         int64
 	n          int
+	announces  bool // one of its networks does
 }
 
 type countryRow struct {
@@ -267,6 +272,7 @@ func loadASN(ctx context.Context, db *sql.DB) (*asnData, error) {
 		for ; hi < len(d.bySlug) && d.nets[d.bySlug[hi]].slug == slug; hi++ {
 			n := &d.nets[d.bySlug[hi]]
 			o.v4 += n.v4
+			o.announces = o.announces || n.announces()
 			if o.name == "" {
 				o.name = n.org
 			}

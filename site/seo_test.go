@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http/httptest"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -212,6 +213,66 @@ func parseXML(t *testing.T, body string, v any) {
 	}
 }
 
+// robotsBlocks reports whether a Disallow rule of robots.txt matches a path, as
+// search engines read it: a prefix, or the whole path when the rule ends in $.
+func robotsBlocks(t *testing.T, robots, path string) bool {
+	t.Helper()
+	rules := 0
+	for _, l := range strings.Split(robots, "\n") {
+		rule, ok := strings.CutPrefix(l, "Disallow: ")
+		if !ok {
+			continue
+		}
+		rules++
+		if strings.Contains(rule, "*") {
+			t.Fatalf("rule %q: this test does not read *", rule)
+		}
+		if whole, ok := strings.CutSuffix(rule, "$"); ok && path == whole || !ok && strings.HasPrefix(path, rule) {
+			return true
+		}
+	}
+	if rules == 0 {
+		t.Fatal("no Disallow rule")
+	}
+	return false
+}
+
+// No page of a sitemap, and no sitemap, is blocked by robots.txt (the rule
+// "/ip" once blocked /ip-ranges-by-country).
+func TestRobotsLeavesPagesOpen(t *testing.T) {
+	s := rangesASNServer(t)
+	robots := get(s, "GET", "/robots.txt").Body.String()
+	for _, p := range []string{"/ip", "/json", "/json/192.0.2.1", "/api/as64500", "/resolver"} {
+		if !robotsBlocks(t, robots, p) {
+			t.Errorf("%s is open", p)
+		}
+	}
+	var idx sitemapIndex
+	parseXML(t, get(s, "GET", "/sitemap-index.xml").Body.String(), &idx)
+	seen := map[string]bool{}
+	for _, m := range idx.Sitemaps {
+		file := strings.TrimPrefix(m, "https://openipdata.org")
+		w := get(s, "GET", file)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", file, w.Code)
+		}
+		var u urlset
+		parseXML(t, w.Body.String(), &u)
+		for _, p := range append(u.URLs, m) {
+			p = strings.TrimPrefix(p, "https://openipdata.org")
+			seen[p] = true
+			if robotsBlocks(t, robots, p) {
+				t.Errorf("robots.txt blocks %s", p)
+			}
+		}
+	}
+	for _, p := range []string{"/", "/api", "/mcp", "/bulk-ip-lookup", "/ip-ranges-by-country", "/as64500"} {
+		if !seen[p] {
+			t.Errorf("%s is in no sitemap, so it was not checked", p)
+		}
+	}
+}
+
 func TestSitemaps(t *testing.T) {
 	s, _ := asnServer(t)
 	check := func(target string) (string, *urlset) {
@@ -299,6 +360,53 @@ func TestSitemaps(t *testing.T) {
 		"/sitemap-networks-1", "/sitemap-organizations-2.xml", "/sitemap-organizations--1.xml", "/sitemap-other.xml", "/sitemap-networks-99999999999999999999.xml", "/sitemap"} {
 		if w := get(s, "GET", target); w.Code != 404 || strings.Contains(w.Body.String(), "<urlset") {
 			t.Errorf("%s: %d", target, w.Code)
+		}
+	}
+}
+
+// The page of a network or organization that announces nothing is noindex, with
+// no canonical, description or breadcrumb, and is in no sitemap.
+func TestNothingAnnounced(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "asn-openipdata.sqlite3")
+	writeASNFile(t, path, []fixtureRow{
+		{asn: 64500, handle: "FULL", org: "Full Net", slug: "full-net", cc: "PT", v4: 256, v4Prefixes: []string{"203.0.113.0/24"}},
+		{asn: 64501, handle: "EMPTY-ONE", org: "Empty One", slug: "empty-one", cc: "PT"},
+		{asn: 64502, handle: "EMPTY-A", org: "Empty Two", slug: "empty-two", cc: "PT"},
+		{asn: 64503, handle: "EMPTY-B", org: "Empty Two", slug: "empty-two", cc: "PT"},
+		{asn: 64504, handle: "HALF-A", org: "Half Net", slug: "half-net", cc: "PT"},
+		{asn: 64505, handle: "HALF-B", org: "Half Net", slug: "half-net", cc: "PT", v6: 1.2e24, v6Prefixes: []string{"2001:db8::/32"}}, // IPv6 only
+	})
+	s, err := newServer("testdata/lookup-geo.mmdb", "testdata/lookup-asn.mmdb", "X-Real-IP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.useASN(path)
+	maps := get(s, "GET", "/sitemap-networks-1.xml").Body.String() + get(s, "GET", "/sitemap-organizations-1.xml").Body.String()
+	for _, c := range []struct {
+		path          string
+		empty, listed bool
+	}{
+		{"/as64500", false, true}, {"/asn-full-net", false, false}, // its network's page is the canonical one
+		{"/as64501", true, false}, {"/asn-empty-one", true, false},
+		{"/as64502", true, false}, {"/asn-empty-two", true, false},
+		{"/as64504", true, false}, {"/as64505", false, true}, {"/asn-half-net", false, true},
+	} {
+		w := get(s, "GET", c.path)
+		b := w.Body.String()
+		if w.Code != 200 {
+			t.Errorf("%s: %d", c.path, w.Code)
+		}
+		if got := strings.Contains(b, `<meta name="robots" content="noindex">`); got != c.empty {
+			t.Errorf("%s: noindex %v, want %v", c.path, got, c.empty)
+		}
+		if c.empty && (canonOf(b) != "" || metaOf(b, "description") != "" || strings.Contains(b, "ld+json")) {
+			t.Errorf("%s: canonical, description or breadcrumb on a noindex page", c.path)
+		}
+		if !c.empty && (canonOf(b) == "" || metaOf(b, "description") == "") {
+			t.Errorf("%s: no canonical or description", c.path)
+		}
+		if got := strings.Contains(maps, "<loc>https://openipdata.org"+c.path+"</loc>"); got != c.listed {
+			t.Errorf("%s: in a sitemap %v, want %v", c.path, got, c.listed)
 		}
 	}
 }
