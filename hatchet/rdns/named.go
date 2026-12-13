@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -116,23 +115,35 @@ func locateNamed(nets []customerNet, rules []rule, cityRules cityRuleIndex) ([]g
 	return rows, st
 }
 
-// customerPageRows is the number of /24s one page of readCustomerNets reads (a variable so a test
+// customerPageRows is the number of /24s one page of a customer read takes (a variable so a test
 // can use a small page). 2026-12-06: the single statement that unnested and sorted every name hit the
 // server's statement timeout at about 949,000 /24s and 2.68 million names; the table grows by about
-// 200,000 /24s a day, so each statement now reads one page on the primary key.
+// 200,000 /24s a day, so each statement now reads one page.
 var customerPageRows = 20000
 
 // customerCutoffQuery computes the start of the window once, so every page uses the same cutoff.
 const customerCutoffQuery = `SELECT now() - $1::text::interval`
 
-// customerPageFirst and customerPageNext read one page of /24s (hosts and names as arrays, no
-// unnest, no sort beyond the primary key). Read only. ORDER BY c.prefix, not prefix: the output column
-// is prefix::text, and a bare name in ORDER BY means that column, which sorts as text, not as addresses.
+// customerPageFirst and customerPageNext read one page of /24s of the full read (hosts and names as
+// arrays, no unnest, no sort beyond the primary key). Read only. ORDER BY c.prefix, not prefix: the
+// output column is prefix::text, and a bare name in ORDER BY means that column, which sorts as text,
+// not as addresses.
 const (
-	customerPageFirst = `SELECT c.prefix::text, c.country, c.hosts, c.names FROM public.customer_name_networks c
+	customerPageFirst = `SELECT c.prefix::text, c.country, c.hosts, c.names, c.sampled_at FROM public.customer_name_networks c
 	WHERE c.sampled_at > $1 ORDER BY c.prefix LIMIT $2`
-	customerPageNext = `SELECT c.prefix::text, c.country, c.hosts, c.names FROM public.customer_name_networks c
+	customerPageNext = `SELECT c.prefix::text, c.country, c.hosts, c.names, c.sampled_at FROM public.customer_name_networks c
 	WHERE c.sampled_at > $1 AND c.prefix > $3::text::cidr ORDER BY c.prefix LIMIT $2`
+)
+
+// customerSincePageFirst and customerSincePageNext read one page of the incremental read: the rows
+// sampled after $1, in the order of (sampled_at, prefix) so the page is a range of
+// customer_name_networks_sampled_at_idx and the keyset is the last row's (sampled_at, prefix). The
+// same ORDER BY note applies: c.sampled_at and c.prefix, qualified.
+const (
+	customerSincePageFirst = `SELECT c.prefix::text, c.country, c.hosts, c.names, c.sampled_at FROM public.customer_name_networks c
+	WHERE c.sampled_at > $1 ORDER BY c.sampled_at, c.prefix LIMIT $2`
+	customerSincePageNext = `SELECT c.prefix::text, c.country, c.hosts, c.names, c.sampled_at FROM public.customer_name_networks c
+	WHERE c.sampled_at > $1 AND (c.sampled_at, c.prefix) > ($3, $4::text::cidr) ORDER BY c.sampled_at, c.prefix LIMIT $2`
 )
 
 // customerNetOf builds the customerNet of one row: the hosts that have a name, by address. A row
@@ -158,56 +169,20 @@ func customerNetOf(prefix, country string, hosts []netip.Prefix, names []*string
 
 // readCustomerNets reads the sampled /24s of the last window with their ok names, in keyset pages
 // on the primary key (see customerPageRows), ordered by prefix and then host address. A missing
-// table (sample-names has not run) means none.
+// table (sample-names has not run) means none. It is the full read without a saved file (see
+// customercache.go, which Locate uses); the integration test compares it with the old single statement.
 func readCustomerNets(ctx context.Context, conn *pgx.Conn, window string) ([]customerNet, error) {
-	var table *string
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.customer_name_networks')::text`).Scan(&table); err != nil {
-		return nil, dbError("read customer names", err)
+	src := pgCustomerSource{conn: conn, window: window}
+	if ok, err := src.exists(ctx); err != nil || !ok {
+		return nil, err
 	}
-	if table == nil {
-		return nil, nil
+	cutoff, err := src.cutoff(ctx)
+	if err != nil {
+		return nil, err
 	}
-	var cutoff time.Time
-	if err := conn.QueryRow(ctx, customerCutoffQuery, window).Scan(&cutoff); err != nil {
-		return nil, dbError("read customer names", err)
+	c := newCustomerCache()
+	if err := readCustomerFull(ctx, src, cutoff, c); err != nil {
+		return nil, err
 	}
-	var nets []customerNet
-	last := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var rows pgx.Rows
-		var err error
-		if last == "" {
-			rows, err = conn.Query(ctx, customerPageFirst, cutoff, customerPageRows)
-		} else {
-			rows, err = conn.Query(ctx, customerPageNext, cutoff, customerPageRows, last)
-		}
-		if err != nil {
-			return nil, dbError("read customer names", err)
-		}
-		count := 0
-		for rows.Next() {
-			var prefix, country string
-			var hosts []netip.Prefix
-			var names []*string
-			if err := rows.Scan(&prefix, &country, &hosts, &names); err != nil {
-				rows.Close()
-				return nil, dbError("read customer names", err)
-			}
-			count++
-			last = prefix
-			if n, ok := customerNetOf(prefix, country, hosts, names); ok {
-				nets = append(nets, n)
-			}
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return nil, dbError("read customer names", err)
-		}
-		if count < customerPageRows {
-			return nets, nil
-		}
-	}
+	return c.takeNets(), nil
 }

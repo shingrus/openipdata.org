@@ -49,13 +49,16 @@ func oldReadCustomerNets(ctx context.Context, conn *pgx.Conn, window string) ([]
 	return nets, rows.Err()
 }
 
-func TestReadCustomerNetsPagesMatchOldQuery(t *testing.T) {
+// customerTestDB makes an empty throwaway database on the server of OPENIPDATA_TEST_PGSQL (the test
+// is skipped without it) and gives a connection to it.
+func customerTestDB(t *testing.T) (context.Context, *pgx.Conn) {
+	t.Helper()
 	baseDSN := os.Getenv("OPENIPDATA_TEST_PGSQL")
 	if baseDSN == "" {
 		t.Skip("set OPENIPDATA_TEST_PGSQL to run disposable Postgres integration test")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	admin, err := pgx.Connect(ctx, baseDSN)
 	if err != nil {
 		t.Fatal(schema.HideDSN(err))
@@ -84,7 +87,13 @@ func TestReadCustomerNetsPagesMatchOldQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(schema.HideDSN(err))
 	}
-	defer conn.Close(ctx)
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	return ctx, conn
+}
+
+func TestReadCustomerNetsPagesMatchOldQuery(t *testing.T) {
+	ctx, conn := customerTestDB(t)
+	var err error
 
 	// A missing table means none.
 	if nets, err := readCustomerNets(ctx, conn, customerWindow); err != nil || nets != nil {

@@ -1356,6 +1356,10 @@ func resolveIPsWorkflow(client *hatchet.Client) *hatchet.Workflow {
 		return newRDNSPipeline(taskLog(ctx)).SampleNames(ctx)
 	}, taskRetry(hatchet.WithParents(names), hatchet.WithExecutionTimeout(30*time.Minute))...)
 
+	// The execution timeout is 2 hours: the first rebuild after the saved customer names were added, and
+	// one rebuild a week, read the whole of customer_name_networks, which took over 30 minutes on
+	// 2026-12-13; at 30 minutes Hatchet started the rebuild again while the timed-out attempt was
+	// still running.
 	wf.NewTask("locate", func(ctx hatchet.Context, input ResolveIPsInput) (rdns.LocateOutput, error) {
 		log := taskLog(ctx)
 		out, err := newRDNSPipeline(log).Locate(ctx, input.ForceReplace)
@@ -1381,7 +1385,7 @@ func resolveIPsWorkflow(client *hatchet.Client) *hatchet.Workflow {
 			}, log)
 		}
 		return out, nil
-	}, taskRetry(hatchet.WithParents(names, sample, pick, trace), hatchet.WithExecutionTimeout(30*time.Minute))...)
+	}, taskRetry(hatchet.WithParents(names, sample, pick, trace), hatchet.WithExecutionTimeout(2*time.Hour))...)
 
 	return wf
 }

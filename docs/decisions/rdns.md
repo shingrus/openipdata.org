@@ -44,7 +44,7 @@ Moved here from `AGENTS.md` and the READMEs on 2026-12-03, unchanged apart from 
   (`stopped: time`, the unfinished batch is drawn again later). When the walk passes 2^24 the cycle is done; the next starts `cycle_started` + 180 days, until then the task reports `skipped: cycle done`. Rows older than 200 days are deleted (the window of `locate` and the learner is the same 200 days, longer than a cycle, so a /24 stays until its resample).
   **Near lane** (2026-11-27; `rdns/near.go`): only 2.7% of sampled /24s give a `named` row, but the rows cluster: /16 blocks that already hold a named row caught 79% of the later rows and gave 15 times more rows per lookup. So each run first samples around the named rows, inside the same total of `sampleNetworks` /24s: `loadNamed` reads the /24s of `public.rdns_geo_layer` with `scope = 'named'` (read only, no DDL; a missing table means none), `nearPick` takes the named /24s themselves again first (a /24 that got a city is no longer in the gap list, so the walk never sees it and, without this, its `customer_name_networks` row would be pruned at 200 days and the city lost), then the gap /24s of the /16 blocks that hold a named row, each group in walk order (`walkPos`, the inverse of `walkAt`), at most `nearNetworks` = 6000 per run; the walk takes the rest (at least 2000). **Faster sampling** (2026-12-04): the totals were 2000 and 1500 until then. A run of 2000 /24s (6000 lookups) took about 3.7 of its 25 budget minutes, the lane had about 616,000 candidates in 5,464 /16 blocks, and the walk got only 500 /24s a run (about 24,000 a day, about 1.4 years for one pass over 12.4M gap /24s). Four times the totals keep the lookup rate per second the same (`resolveWorkers` = 32) and make a run about 15 minutes; the walk then needs at most about 130 days per pass, inside the 180-day cycle. Lane batches run before walk batches, the same `sampleBatch` of 160; a budget stop in the lane ends the run before any walk batch and leaves the cursor where it was (`sampleInBatches`). After each recorded batch the state file is saved first (a lane batch saves it with the cursor unmoved, so the start of a new cycle is on disk) and then the done file, which belongs to the cycle the state names. Known limits, accepted: after the walk ends no lane work is done until the next cycle, and a new done set also marks /24s that were not in the gap when the walk passed them. The done file `sample-done.bits` in the rdns dir (8 bytes big-endian `cycle_started` in Unix nanoseconds, then 2^24 bits = 2 MiB, one per /24 index: sampled in this cycle; `.tmp` plus rename, 0640, written after every recorded batch) keeps the lane and the walk from repeating a /24 within a cycle (`walkGap` skips a done index but the cursor still passes it). A missing file, another length or another cycle gives a new set with the /24s of the walk positions below the cursor marked; losing it only costs some repeated lookups. The "recent" and "cycle done" skips come first and do no lane work.
   A DNS problem never fails the task: only a database error (`dbError`) and cancellation do. The output has counts only (`gaps`, `steps`, `picked` (the walk's), `near_blocks`, `near_candidates` (before the cut), `near_picked`, `queried`, `ok`, `not_found`, `errors`, `doh`, `networks`, `named_networks`, `pruned`, `cycle_done`, `stopped`, `mmdb`, `mmdb_reason`, `gaps_built`, `skipped`).
-  `locate` reads `customer_name_networks` rows of the last 200 days directly (prefix, country, hosts and names; no join; a missing table means none) in keyset pages of `customerPageRows` = 20000 /24s on the primary key (`ORDER BY c.prefix`, qualified, because a bare `prefix` would sort the `prefix::text` output column as text), with one cutoff time for all pages, no unnest and no server-side sort of all names; the hosts are paired with their names and sorted by address in Go (2026-12-06: the one statement that unnested and sorted everything hit the server statement timeout at about 949,000 /24s and 2.68 million names, and the table grows by about 200,000 /24s a day) and tries, per name, the legacy `generated_rules` and then the candidate rules of `rdns_city_rules` (ranks in order), as for target names; a /24 gets the city with
+  `locate` reads `customer_name_networks` rows of the last 200 days (since 2026-12-13 mostly from its saved file: see "Saved customer names" below; the full read is) directly (prefix, country, hosts and names; no join; a missing table means none) in keyset pages of `customerPageRows` = 20000 /24s on the primary key (`ORDER BY c.prefix`, qualified, because a bare `prefix` would sort the `prefix::text` output column as text), with one cutoff time for all pages, no unnest and no server-side sort of all names; the hosts are paired with their names and sorted by address in Go (2026-12-06: the one statement that unnested and sorted everything hit the server statement timeout at about 949,000 /24s and 2.68 million names, and the table grows by about 200,000 /24s a day) and tries, per name, the legacy `generated_rules` and then the candidate rules of `rdns_city_rules` (ranks in order), as for target names; a /24 gets the city with
   most of its names (a tie gives none) when the city's country is the row's `country`, as a row of the NEW scope `named` in `public.rdns_geo_layer` (`router_ip` = the first host that gave the winning city, a legacy match preferred, `router_ptr`, `rule_name` and `method` (`rdns_rule` or `candidate_rule`) as for traced rows, `same_asn` NULL). Named rows are volatile:
   recomputed every rebuild, never carried, not sticky (not in `isSticky`, so not in the shrink guard), never marking `traced_networks` located (`markLocatedSQL` reads the `traced` scope only), never casting a wide vote, and ignored by `readTracedRows` and by the refresh and retry reads of `resolve-names` (all select `scope = 'traced'`);
   the output counts them apart (`named`, `previous_named`, `stored_named`, `named_ties`, `named_foreign`, and `customer_*`), and `previous_volatile`/`stored_volatile` stay candidate and wide rows. The fingerprint holds the UTC day of the newest `sampled_at` of those rows, so new samples cause at most one extra rebuild a day (a rule change still rebuilds at once).
@@ -154,3 +154,65 @@ Supabase warned that the project was using up its disk-IO budget. `pg_stat_state
   until they are pruned (200 days), and every retry pass pages through them (index probes only).
 - Caches live in the process (a new Pipeline is built for every run); a deploy restarts the worker and empties them.
   A failed key query or read is never stored and never fails the run.
+
+### Saved customer names (2026-12-13)
+
+`locate` rebuilt `rdns_geo_layer` by reading every row of `public.customer_name_networks` of the last 200 days: 1,843,696
+/24s with 5,211,611 names on 2026-12-13, growing by a few hundred thousand /24s a day. The rebuild took 16 minutes on 7 Dec
+and over 30 minutes on 13 Dec, which is the execution timeout of the task. Hatchet then started it again while the timed-out
+attempt kept reading, so one rebuild became three full reads and the database's disk IO budget ran out.
+
+- **The file** (`customer-names.gob.gz` in the rdns dir, `customercache.go`; only `locate` reads or writes it): a gzip
+  stream (`gzip.BestSpeed`) of gob values, a header (magic, version, row count, `ReadUntil`, `FullReadAt`) and one value per
+  /24 with at least one name (prefix, country, the named hosts with their names, `sampled_at`; hosts without a name are
+  not kept, they never reach `locateNamed`). Written through a temporary file in the same dir and a rename (a temporary file left by a
+  killed run is removed after 6 hours), after every successful read, before `locate` goes on. It is a copy of the table
+  and losing it costs one full read. A missing file, another version, or any read or decode error (damaged, truncated, a
+  row count that does not match) means no file: `locate` makes a full read and replaces it; the task never fails because of
+  the file, and a failed write is logged and ignored.
+- **Incremental read**: the cutoff is taken once (`customerCutoffQuery`); the rows with `sampled_at` after `ReadUntil` minus
+  1 hour (`customerOverlap`: a row committed late is still found; a row read twice is merged twice, which changes
+  nothing) are read in keyset pages of `customerPageRows` ordered by `(sampled_at, prefix)` (`customerSincePageFirst`,
+  `customerSincePageNext`, a range of `customer_name_networks_sampled_at_idx`). A row read replaces the saved row of its prefix;
+  a /24 sampled again with no name at all removes it. Then every saved row with `sampled_at` at or before the cutoff is dropped (the
+  table's own prune deletes them; nothing else deletes rows). `ReadUntil` is the largest `sampled_at` read so far, but never later than the time the read started (a read can take longer than the overlap, and a row sampled while it ran may lie behind the page already read).
+- **Full read** (`readCustomerFull`, the pages on the primary key as before, now also reading `sampled_at`): when there is
+  no usable file, or the last full read (`FullReadAt`) is 7 days old (`customerFullReadEvery`; a safety net against anything the
+  incremental read could miss). The result is the same either way: `[]customerNet` by prefix address with the names by host
+  address, only /24s with a name (tests compare the two on the same table state).
+- **A failed full read keeps its progress** (`fullCustomerRead`, `savePartial`): the pages of the full read are read after a cursor (the prefix of the last row
+  given, `customerSource.full(..., after, ...)`), and when it fails (a statement timeout, a database error, a cancelled context) the rows read so far
+  go to `customer-names.partial.gob.gz` next to the main file (same row format and the same write through a temporary file and a rename, but its own
+  magic, so neither file is ever read as the other; header with `Cursor`, the prefix of the last row, and `StartedAt`, when the FIRST attempt
+  started; nothing is saved when there is no /24 with a name or the rows are not strictly increasing by prefix; a failed write is logged and
+  ignored). The next full read continues after the cursor when the partial file is usable: readable, `StartedAt` less than 24 hours
+  (`customerPartialMaxAge`) old and not in the future, rows strictly increasing, cursor equal to the last row's prefix. Anything else is removed and
+  the read starts from the beginning. When a continued read is complete it also runs the incremental read from one hour before the
+  first start, so the rows sampled again between the attempts are current in this very result, and `ReadUntil` is never later than that first
+  start. Then the main file is written (`FullReadAt` = now) and the partial file removed (kept if the main write failed). If that
+  incremental read fails, the error is returned and the partial file stays. Without this a database too slow for the whole table in one attempt would
+  start again at page 1 for ever. Output `customer_resumed` (/24s taken from the partial file), and the log line says `continued after <n> /24s of an earlier attempt`.
+- **The weekly full read does not throw a usable file away**: when the full read is due only because the saved file is old (or has no or a future read time), the file is
+  read again if the full read fails (not held during it, for memory), the partial file is saved as above, `locate: customer names: the full read failed, using the saved
+  file` is logged, and the normal incremental read is made from the file with `FullReadAt` unchanged (output `customer_full_read` false), so the next rebuild
+  tries the full read again and continues it. Only when that incremental read fails too is the error returned. With no usable file the full read's error is returned (after
+  the partial file is saved) and no main file is written. A `FullReadAt` in the future has its own reason, `the saved file has a read time in the future`.
+- **Progress lines**: a full read logs one line at its start (`full read starts from the beginning` or `continues after <n> /24s of an earlier attempt`), and the
+  page loops of both reads (`pgCustomerSource.log`, `outputs.Pace` with `outputs.ProgressEvery`) at most one line a minute with the rows read so far; counts
+  only, never a prefix, an IP or a name.
+- **Memory**: the rows live in ONE slice sorted by prefix (`customerCache.Rows`, `sampled_at` as Unix microseconds): a full read appends the
+  pages (they come in primary-key order; if they do not, the slice is sorted and deduplicated, the last row read of a prefix winning), the file is
+  read and written in order (a file not strictly increasing by prefix is "no file"), and the incremental read merges the few rows read in one pass
+  (replace, remove, drop at the cutoff in place; new prefixes inserted from the back). The result is built once and the cache lets go of its rows
+  before `locate` goes on. Measured on a throwaway local Postgres 17 with 1.9 million synthetic /24s of 3 names each (peak resident memory of the test
+  process): old `readCustomerNets` 1.30 GB; this code 1.41 GB for an incremental read and 1.69 GB for a full read (the first version, with a map and copies for sorting, took 2.07 and 2.26 GB). The file was 52 MB.
+- **Pages read, same table**: a page of 20,000 rows is about 800 buffers either way (the incremental page is a range of the `sampled_at` index with an incremental sort on the prefix). A rebuild 6 hours after the last one read 35,480 rows (30,000 new and the overlap hour) instead of 1.9 million, about 50 times fewer pages. Times on an idle local disk say nothing about the production server.
+- **What the incremental read can miss**: a row whose `sampled_at` is more than one hour older than the newest row already read, at the time it is committed,
+  waits for the weekly full read; `sample-names` sets `sampled_at = now()` in short batches, so this does not happen in normal work.
+- **Output and log**: `customer_read` (rows read from Postgres in this rebuild, also those without a name) and
+  `customer_full_read`; one log line with counts only, `locate: customer names: <n> /24s (<k> read from Postgres, the others from the
+  saved file)` or `(full read: no saved file | the saved file is older than 7 days | the saved file could not be read | the saved file has no read time | the saved file has a read time in the future)`, with `; continued after <n> /24s of an earlier attempt` after a continued read.
+- **Execution timeout of `locate`: 2 hours** (was 30 minutes): the first rebuild after the change, and one rebuild a week, read the whole table.
+- Not measured here (no database): the incremental read's time and IO on the production table; the first deployed run
+  gives the full-read number, the next ones the incremental one (`customer_read`).
+

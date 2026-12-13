@@ -151,6 +151,14 @@ type LocateOutput struct {
 	Named            int `json:"named"`
 	NamedTies        int `json:"named_ties"`
 	NamedForeign     int `json:"named_foreign"`
+	// CustomerRead counts the rows read from Postgres in this rebuild: all of them for a full read,
+	// else only those sampled since the saved file (customercache.go). CustomerFullRead says it was a
+	// full read: no usable saved file, or the last full read was a week old.
+	CustomerRead     int  `json:"customer_read"`
+	CustomerFullRead bool `json:"customer_full_read"`
+	// CustomerResumed counts the /24s a full read took from the partial file of an earlier attempt that
+	// failed (a database too slow to read the whole table at once); 0 when it started from the beginning.
+	CustomerResumed int `json:"customer_resumed"`
 
 	Previous int `json:"previous"` // rows before the replace
 	// PreviousVolatile and StoredVolatile count the rows that are recomputed every rebuild
@@ -880,10 +888,11 @@ func (p *Pipeline) Locate(ctx context.Context, force bool) (LocateOutput, error)
 	if err != nil {
 		return out, err
 	}
-	customers, err := readCustomerNets(ctx, conn, customerWindow)
+	customers, cstats, err := p.customerNames(ctx, conn)
 	if err != nil {
 		return out, err
 	}
+	p.log("%s", customerLogLine(len(customers), cstats))
 	backfilled := out.Backfilled
 	rows, out := locate(traces, ptrs, rules, origin, res.Hops, previous, cityRules)
 	out.Backfilled = backfilled
@@ -891,6 +900,7 @@ func (p *Pipeline) Locate(ctx context.Context, force bool) (LocateOutput, error)
 	namedRows, ns := locateNamed(customers, rules, indexCityRules(cityRules))
 	rows = append(rows, namedRows...)
 	out.CustomerNetworks, out.CustomerNames, out.CustomerMatched = ns.Networks, ns.Names, ns.Matched
+	out.CustomerRead, out.CustomerFullRead, out.CustomerResumed = cstats.Read, cstats.Full, cstats.Resumed
 	out.Named, out.NamedTies, out.NamedForeign = ns.Rows, ns.Ties, ns.Foreign
 	out.MMDB, out.MMDBReason, out.MMDBDownloaded = res.Status, res.Reason, res.Downloaded
 	if res.Status == statusUsed {
