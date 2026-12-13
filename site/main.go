@@ -807,7 +807,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       60 * time.Second, // above keepalive_timeout in infra/site/nginx/upstream-*.conf
 		MaxHeaderBytes:    16 << 10,
 	}
 	ln, err := net.Listen("tcp", listen)
