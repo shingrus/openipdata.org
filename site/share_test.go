@@ -722,7 +722,7 @@ func TestShareOriginSetting(t *testing.T) {
 
 func TestStatusShareRow(t *testing.T) {
 	s, _ := shareServer(t)
-	if b := get(s, "GET", "/ss").Body.String(); !strings.Contains(b, "<h2>Share</h2>") || !strings.Contains(b, "<dt>Share</dt><dd>on</dd>") {
+	if b := get(s, "GET", "/ss").Body.String(); !strings.Contains(b, `<dt>Share</dt><dd class="ok">on</dd>`) {
 		t.Error("status: share on")
 	}
 	s.useShare(false, "")

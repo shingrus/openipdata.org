@@ -122,7 +122,7 @@ type asnView struct {
 	Place       *place
 	Tables      []table
 	Pfx         *pfxPanel
-	Facts       []fact // panels of label/value rows (the status page)
+	Status      *statusView // the status page
 }
 
 // asnBase is the base of an ASN page; noindex keeps the page out of search
@@ -135,15 +135,13 @@ func (s *server) renderASN(v *asnView) ([]byte, error) {
 	if v.Place != nil {
 		v.CSS += template.CSS(bandCSS + placeCSS + netCSS) // the band and the cells of the head (network, organization and prefix pages)
 	}
-	if len(v.Facts) > 0 {
-		v.CSS += template.CSS(rowsCSS) // label/value rows (the status page)
-		for _, f := range v.Facts {
-			if f.Chart != "" {
-				v.CSS += template.CSS(chartCSS) // the score history chart
-				v.ChartJS = template.JS(chartJS)
-				break
-			}
+	if v.Status != nil { // the status page: its own parts only, no tables, rows or lists
+		v.CSS = template.CSS(styleCSS)
+		if v.Status.Chart != "" {
+			v.CSS += template.CSS(chartCSS) // the score history chart, before bento.css, which sets its place in a tile
+			v.ChartJS = template.JS(chartJS)
 		}
+		v.CSS += template.CSS(bentoCSS)
 	}
 	if v.Pfx != nil {
 		v.CSS += template.CSS(pfCSS)

@@ -19,8 +19,8 @@ import (
 // panel has an address), visitor.css (the Share and Headers buttons, the
 // Browser, other-family and DNS rows: the visitor's own page), acc.css (the
 // Accuracy panel: home and lookup pages), net.css and api.css (the Network and
-// API panels, where they are), asn.css (tables and lists: ASN, prefix,
-// search and status pages) and band.css (the name band and its cells: only a
+// API panels, where they are), asn.css (tables and lists: ASN, prefix
+// and search pages) and band.css (the name band and its cells: only a
 // page with a place block, after asn.css and before place.css and net.css). cssText drops comments and line breaks once at start.
 //
 //go:embed static/style.css

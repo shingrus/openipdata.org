@@ -165,7 +165,7 @@ func TestStatusScoreHistory(t *testing.T) {
 	// With ASN data but no history.
 	s, _ := asnServer(t)
 	b := get(s, "GET", "/ss").Body.String()
-	if !strings.Contains(b, "<h2>Score history</h2>") || !strings.Contains(b, `<dd class="none">no data</dd>`) || strings.Contains(b, `class="chart"`) {
+	if !strings.Contains(b, `<h2>Score history</h2><p class="n mono md none">no data</p>`) || strings.Contains(b, `class="chart"`) {
 		t.Error("status without history")
 	}
 	// Without ASN data at all.
@@ -173,19 +173,22 @@ func TestStatusScoreHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := get(n, "GET", "/ss").Body.String(); !strings.Contains(b, `<dd class="none">no data</dd>`) {
+	if b := get(n, "GET", "/ss").Body.String(); !strings.Contains(b, `<h2>Score history</h2><p class="n mono md none">no data</p>`) {
 		t.Error("status without ASN data")
 	}
-	// With history, right after the Accuracy panel.
+	// With history, in its tile next to the right city.
 	b = get(historyServer(t), "GET", "/ss").Body.String()
 	for _, want := range []string{`<div class="pw" role="img"`, "Right city (MaxMind)", "includes GeoLite data created by MaxMind"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("status with history lacks %q", want)
 		}
 	}
-	a, h := strings.Index(b, "<h2>Accuracy</h2>"), strings.Index(b, "<h2>Score history</h2>")
-	if a < 0 || h < a || strings.Index(b, "<h2>DNS beacon</h2>") < h {
-		t.Error("panel order")
+	a, h := strings.Index(b, "<h2>Right city</h2>"), strings.Index(b, "<h2>Score history</h2>")
+	if a < 0 || h < a || strings.Index(b, "<h2>Right country</h2>") < h || !strings.Contains(b, `<div class="chart"><div class="pw"`) {
+		t.Error("tile order")
+	}
+	if css := b[:strings.Index(b, "</style>")]; !strings.Contains(css, ".pw svg{") {
+		t.Error("the chart style is missing")
 	}
 	if strings.Contains(b, "<script") && strings.Contains(b, `src="http`) {
 		t.Error("external script")

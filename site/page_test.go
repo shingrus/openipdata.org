@@ -115,7 +115,9 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`class="apip"`, ".apip{"},
 		{`<div class="place`, ".place{position:relative"},       // place.css: a page with a place block
 		{`<div class="w band">`, ".w.band .place{min-height:0"}, // band.css: the name band of the network, organization and prefix pages (not in asn.css, which every ASN-type page carries)
-		{`<dl>`, "dl{min-width:0"},                              // rows.css: label/value rows (home, lookup, report panels; the status page)
+		{`<div class="conn">`, ".conn{display:grid"},            // rows.css: the two halves and the label/value rows (home, lookup, report panels; not the status page)
+		{`<div class="bento">`, ".bento{display:grid"},          // bento.css: the tiles of the status page (and so not the tables of asn.css, nor the rows)
+		{`<table class="tbl">`, ".tbl{width:100%"},              // asn.css: the tables of the ASN, ranking and search pages (not the status page)
 		{`<div class="pf">`, ".pf{display:grid"},                // pf.css: the prefix lists
 		{`class="tag"`, ".tag{"},                                // db.css: the heading of the visitor page
 		{`class="dbp"`, ".dbp{"},                                // db.css: the Database panel

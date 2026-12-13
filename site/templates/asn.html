@@ -1,4 +1,4 @@
-{{define "val"}}{{if .Href}}<a href="{{.Href}}"{{if .Ext}} rel="nofollow noopener"{{end}}>{{.V}}</a>{{else}}{{.V}}{{end}}{{if .A}}{{if .V}} {{end}}<a href="{{.AHref}}">{{.A}}</a>{{end}}{{end}}{{define "cells"}}{{range .}}<td{{if .Class}} class="{{.Class}}"{{end}}>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>{{end}}{{end}}
+{{define "num"}}{{.N}}{{with .Unit}}<i>{{.}}</i>{{end}}{{end}}{{define "file"}}<section class="panel s4"><h2 class="mono">{{.Name}}</h2><p class="n mono md{{if .Age.None}} none{{end}}">{{template "num" .Age}}</p>{{if .Open}}<p class="sub ft"><span>Built <span{{with .BuiltFull}} title="{{.}}"{{end}}>{{.Built}}</span> · loaded <span{{with .LoadedFull}} title="{{.}}"{{end}}>{{.Loaded}}</span></span><span class="mono">{{.Size}}</span></p>{{end}}</section>{{end}}{{define "val"}}{{if .Href}}<a href="{{.Href}}"{{if .Ext}} rel="nofollow noopener"{{end}}>{{.V}}</a>{{else}}{{.V}}{{end}}{{if .A}}{{if .V}} {{end}}<a href="{{.AHref}}">{{.A}}</a>{{end}}{{end}}{{define "cells"}}{{range .}}<td{{if .Class}} class="{{.Class}}"{{end}}>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}</td>{{end}}{{end}}
 {{template "top" .}}{{with .Notice}}<section class="panel">
 <div class="head"><h1>{{$.NoticeHead}}</h1>{{with $.NoticeRight}}<span class="r">{{.}}</span>{{end}}</div>
 <p class="msg">{{.}}</p>
@@ -20,12 +20,25 @@
 </table>
 {{if .Note}}<p class="note">{{.Note}}{{if .NoteHref}} · <a href="{{.NoteHref}}">{{.NoteLink}}</a>{{end}}</p>
 {{end}}</section>
-{{end}}{{range $i, $f := .Facts}}<section class="panel fact">
-<div class="head">{{if eq $i 0}}<h1>{{.Title}}</h1>{{else}}<h2>{{.Title}}</h2>{{end}}</div>
-{{if .Chart}}{{.Chart}}{{else}}<dl>
-{{range .Rows}}<div><dt>{{.K}}</dt><dd{{if .None}} class="none"{{end}}>{{.V}}</dd></div>
-{{end}}</dl>{{end}}
-</section>
+{{end}}{{with .Status}}<div class="bento">
+<h1>Status</h1>
+<section class="panel s4"><h2>Right city</h2><p class="n mono big{{if .City.None}} none{{end}}">{{template "num" .City}}</p><p class="sub{{if .NoteNone}} none{{end}}">{{.CityNote}}</p></section>
+<section class="panel s8 r2"><h2>Score history</h2>{{if .Chart}}{{.Chart}}{{else}}<p class="n mono md none">no data</p>{{end}}</section>
+<section class="panel s2 half"><h2>Right country</h2><p class="n mono sm{{if .Country.None}} none{{end}}">{{template "num" .Country}}</p></section>
+<section class="panel s2 half"><h2>Have a city</h2><p class="n mono sm{{if .Coverage.None}} none{{end}}">{{template "num" .Coverage}}</p></section>
+<section class="panel s5 r2"><h2>MCP tool calls</h2><p class="n mono{{if .Total.None}} none{{end}}">{{template "num" .Total}}</p>
+<ul class="mc mono">
+{{range .Tools}}<li style="--v:{{.Bar}}"><span>{{.Name}}</span><b{{if .None}} class="none"{{end}}>{{.Count}}</b></li>
+{{end}}</ul></section>
+<section class="panel s3 half"><h2>Unique beacons</h2><p class="n mono{{if .Beacons.None}} none{{end}}">{{template "num" .Beacons}}</p>{{with .Zone}}<p class="sub">{{.}}</p>{{end}}</section>
+<section class="panel s4 half"><h2>Up for</h2><p class="n mono">{{template "num" .Up}}</p><p class="sub mono"{{if .Commit}} title="{{.Version}}"{{end}}>{{.Tag}}{{with .Commit}}<br>{{.}}{{end}}</p></section>
+<section class="panel s7"><h2 class="sr">Services</h2><dl>
+{{range .Services}}<div><dt>{{.Label}}</dt><dd class="{{.Class}}">{{.V}}</dd></div>
+{{end}}</dl></section>
+{{range .Files}}{{template "file" .}}{{end}}{{template "file" .SQLite}}<section class="panel s8"><h2>In the ASN file</h2><dl class="q">
+{{range .ASN}}<div><dt>{{.Label}}</dt><dd class="n xs{{if .Num.None}} none{{end}}">{{template "num" .Num}}</dd></div>
+{{end}}</dl></section>
+</div>
 {{end}}{{with .Pfx}}<section class="panel">
 <div class="head"><h2>{{or .Title "Prefixes"}}</h2>{{if .TxtHref}}<a class="r" href="{{.TxtHref}}">prefixes.txt</a>{{end}}</div>
 {{range .Groups}}<div class="pf"><h3>{{.Family}}</h3><ul>{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</ul></div>

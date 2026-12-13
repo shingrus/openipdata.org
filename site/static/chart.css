@@ -1,4 +1,4 @@
-/* Score history chart of the status page: with style.css, asn.css and rows.css.
+/* Score history chart (the status page and /geolite2-alternative): with style.css.
    The plot is an SVG stretched to a fixed-height box; labels are HTML around it. */
 :root{--c1:#5eb0ef;--c2:#3ccf95;--c3:var(--accent);--c4:#b794f6;--c5:#e6c14a;--c6:#ef6f8e;--c7:#4fd1d9}
 @media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--c1:#1c6fb8;--c2:#1d9e75;--c4:#7048c9;--c5:#a67a00;--c6:#c2365a;--c7:#0e8a94}}

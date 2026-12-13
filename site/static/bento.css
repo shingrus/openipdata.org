@@ -1,0 +1,39 @@
+/* The status page (/ss): tiles in 12 columns, with style.css and, with a history, chart.css. A tile is a .panel with its own padding and radius. */
+.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px}
+.bento h1{grid-column:1/-1;margin:20px 0 8px;font-size:28px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
+.bento>.panel{margin:0;padding:20px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;border-radius:14px}
+.s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s5{grid-column:span 5}.s7{grid-column:span 7}.s8{grid-column:span 8}
+.r2{grid-row:span 2}
+.bento h2{font-size:11px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.bento h2.mono{font-size:13px;letter-spacing:0;text-transform:none;overflow-wrap:anywhere}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+/* the big numbers: the accent only on the first one */
+.n{font-size:56px;line-height:1;font-weight:500;letter-spacing:-.04em;overflow-wrap:anywhere}
+.n.big{font-size:76px;color:var(--accent)}
+.n.md{font-size:40px}.n.sm{font-size:32px}.n.xs{font-size:28px}
+.n i{margin-left:2px;font-size:18px;font-style:normal;font-weight:400;letter-spacing:0;color:var(--muted)}
+.n.big i{font-size:32px}
+:is(.md,.sm,.xs) i{font-size:16px}
+.bento .none{color:var(--faint)}
+.sub{font-size:13px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.ft{display:flex;justify-content:space-between;gap:12px}
+.ft .mono{color:var(--text);white-space:nowrap}
+.mc{padding:0;list-style:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px 12px;font-size:13px;line-height:1.3}
+.mc li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:center}
+.mc span{color:var(--muted)}
+.mc b{order:2;font-weight:500;text-align:right}
+.mc li::before{content:"";order:1;height:6px;border-radius:3px;background:linear-gradient(var(--accent),var(--accent)) 0 0/var(--v) 100% no-repeat,var(--line)}
+.bento dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.bento dl.q{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.bento dl div{display:flex;flex-direction:column;gap:8px}
+.bento dl.q div{flex-direction:column-reverse}
+dd.ok::before{content:"";display:inline-block;width:5px;height:9px;margin:0 10px 2px 3px;border:solid #1d9e75;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.chart .note{margin:0 -20px -20px}
+.bento .chart{padding:0}
+@media (max-width:700px){
+  .s2,.s3,.s4,.s5,.s7,.s8{grid-column:1/-1}
+  .half{grid-column:span 6}
+  .half .n{font-size:28px}
+  .r2{grid-row:auto}
+  .bento dl.q{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

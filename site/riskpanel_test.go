@@ -325,7 +325,7 @@ func TestNoRiskPanel(t *testing.T) {
 func TestRiskStatusPanel(t *testing.T) {
 	s := riskServer(t)
 	b := get(s, "GET", "/ss").Body.String()
-	if !strings.Contains(b, "<h2>lookup-risk.mmdb</h2>") {
+	if !strings.Contains(b, `<h2 class="mono">lookup-risk.mmdb</h2>`) {
 		t.Errorf("status has no risk file panel")
 	}
 }

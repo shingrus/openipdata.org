@@ -172,20 +172,24 @@ func mcpCallUA(t *testing.T, s *server, ua, name, args string) {
 	}
 }
 
-// shown is what /ss shows for a tool: the number, or "-" for a dash.
+// shown is what /ss shows for a tool (its row of the MCP tool calls tile) or for
+// "Unique beacons" (its tile): the number, or "-" for a dash.
 func shown(t *testing.T, s *server, tool string) string {
 	t.Helper()
 	b := get(s, "GET", "/ss").Body.String()
-	i := strings.Index(b, "<dt>"+tool+"</dt>")
+	open, end := "<span>"+tool+"</span><b", "</b>"
+	if tool == "Unique beacons" {
+		open, end = "<h2>"+tool+"</h2><p", "</p>"
+	}
+	i := strings.Index(b, open)
 	if i < 0 {
 		t.Fatalf("no row for %s", tool)
 	}
-	row := b[i : i+strings.Index(b[i:], "</div>")]
-	if strings.Contains(row, `class="none"`) {
+	row := b[i+len(open) : i+strings.Index(b[i:], end)]
+	if strings.Contains(row, "none") {
 		return "-"
 	}
-	k := strings.Index(row, "<dd>")
-	return strings.ReplaceAll(row[k+4:len(row)-5], ",", "")
+	return strings.ReplaceAll(row[strings.Index(row, ">")+1:], ",", "")
 }
 
 func TestMcpBotUserAgents(t *testing.T) {
@@ -276,7 +280,7 @@ func TestStatsCountsThroughTheHandler(t *testing.T) {
 	// The status page shows all seven names with the lifetime numbers.
 	body := get(s, "GET", "/ss").Body.String()
 	for _, n := range s.stats.names {
-		if !strings.Contains(body, "<dt>"+n+"</dt><dd>") || strings.Contains(body, "<dt>"+n+"</dt><dd class=\"none\">") {
+		if i := strings.Index(body, "<span>"+n+"</span><b>"); i < 0 {
 			t.Errorf("tool %s on /ss", n)
 		}
 	}
@@ -447,9 +451,12 @@ func TestStatsNoRedisShowsDash(t *testing.T) {
 	}
 	body := get(s, "GET", "/ss").Body.String()
 	for _, n := range s.stats.names {
-		if !strings.Contains(body, `<dt>`+n+`</dt><dd class="none">`+dash+`</dd>`) {
+		if !strings.Contains(body, `<span>`+n+`</span><b class="none">`+dash+`</b>`) {
 			t.Errorf("%s is not a dash", n)
 		}
+	}
+	if !strings.Contains(body, `<h2>MCP tool calls</h2><p class="n mono none">`+dash+`</p>`) || strings.Contains(body, "--v:100") {
+		t.Error("the total is not a faint dash, or a bar is filled")
 	}
 }
 
@@ -556,32 +563,32 @@ func TestStatsConcurrent(t *testing.T) {
 func TestStatusUniqueBeacons(t *testing.T) {
 	m := newStatsRedis(t)
 	s := statsServer(t, m)
-	row := func() string {
+	tile := func() string {
 		b := get(s, "GET", "/ss").Body.String()
-		i := strings.Index(b, "<dt>Unique beacons</dt>")
+		i := strings.Index(b, "<h2>Unique beacons</h2>")
 		if i < 0 {
-			t.Fatal("no Unique beacons row")
+			t.Fatal("no Unique beacons tile")
 		}
-		return b[i : i+strings.Index(b[i:], "</div>")]
+		return b[i : i+strings.Index(b[i:], "</section>")]
 	}
-	if got := row(); !strings.Contains(got, "<dd>0</dd>") {
+	if got := tile(); !strings.Contains(got, `<p class="n mono">0</p>`) || !strings.Contains(got, `<p class="sub">r.example.test</p>`) {
 		t.Errorf("no key yet: %s", got)
 	}
 	m.set(beaconStatsKey, "unique", "12345")
-	if got := row(); !strings.Contains(got, "<dd>12,345</dd>") {
+	if got := tile(); !strings.Contains(got, `<p class="n mono">12,345</p>`) {
 		t.Errorf("with a count: %s", got)
 	}
 	m.set(beaconStatsKey, "unique", "junk")
-	if got := row(); !strings.Contains(got, `class="none">`+dash) {
+	if got := tile(); !strings.Contains(got, `<p class="n mono none">`+dash) {
 		t.Errorf("junk: %s", got)
 	}
 	m.setDown(true)
-	if got := row(); !strings.Contains(got, `class="none">`+dash) {
+	if got := tile(); !strings.Contains(got, `<p class="n mono none">`+dash) {
 		t.Errorf("Redis down: %s", got)
 	}
-	// Without the beacon the row is not there.
-	if strings.Contains(get(mcpServer(t), "GET", "/ss").Body.String(), "Unique beacons") {
-		t.Error("row without the DNS beacon")
+	// Without the beacon the tile is a faint dash and has no zone.
+	if got := get(mcpServer(t), "GET", "/ss").Body.String(); !strings.Contains(got, `<h2>Unique beacons</h2><p class="n mono none">`+dash+`</p></section>`) {
+		t.Error("tile without the DNS beacon")
 	}
 }
 
@@ -678,7 +685,7 @@ func TestStatusStalledRedisIsFast(t *testing.T) {
 	if d := time.Since(start); d > 700*time.Millisecond {
 		t.Errorf("/ss took %v with a stalled Redis", d)
 	}
-	for _, want := range []string{`<dt>lookup_ip</dt><dd class="none">` + dash, `<dt>Redis</dt><dd class="none">unreachable`, `<dt>Unique beacons</dt><dd class="none">` + dash} {
+	for _, want := range []string{`<span>lookup_ip</span><b class="none">` + dash, `<dt>Redis</dt><dd class="none">unreachable`, `<h2>Unique beacons</h2><p class="n mono none">` + dash} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
