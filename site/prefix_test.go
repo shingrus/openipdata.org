@@ -311,7 +311,11 @@ func TestPrefixRedirectsAndErrors(t *testing.T) {
 		if !strings.Contains(w.Body.String(), c.body) {
 			t.Errorf("%s: no %q in %s", c.target, c.body, w.Body.String())
 		}
-		if got := w.Header().Get("Cache-Control"); got != "public, max-age=300" {
+		want := asnCache
+		if c.code == 404 {
+			want = edgeCache
+		}
+		if got := w.Header().Get("Cache-Control"); got != want {
 			t.Errorf("%s: Cache-Control %q", c.target, got)
 		}
 		if strings.Contains(w.Body.String(), "script%3E") || strings.Contains(w.Body.String(), "<script>alert") {

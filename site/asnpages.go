@@ -30,8 +30,11 @@ const (
 // edgeCache is for a good answer (200, and its 304) of a page that holds no
 // visitor data and changes only when the data is rebuilt: a browser keeps it
 // 5 minutes, a shared cache (Cloudflare) 12 hours, as long as
-// a data rebuild (twice a day), so a page is at most one build behind. Never for errors or
-// redirects, and never for an answer with part of its data missing (pageCache).
+// a data rebuild (twice a day), so a page is at most one build behind. The 404 of
+// such a page (no such network, organization, prefix or country) gets it too:
+// crawlers ask for old organization names for months. Never for any other error, the
+// unknown-path 404 (the honeypot must see it) or a redirect, and never for an
+// answer with part of its data missing (pageCache).
 const edgeCache = "public, max-age=300, s-maxage=43200"
 
 // pageCache is the Cache-Control of a 200 answer: edgeCache when the page is
@@ -384,7 +387,7 @@ func (s *server) serveASN(w http.ResponseWriter, r *http.Request) bool {
 			return false
 		}
 		if p != "/api/as"+canon {
-			jsonError(w, r, http.StatusNotFound, "not found", asnCache) // only the canonical form is served
+			jsonError(w, r, http.StatusNotFound, "not found", edgeCache) // only the canonical form is served
 			return true
 		}
 		s.serveJSON(w, r, n)
@@ -492,7 +495,7 @@ func (s *server) serveJSON(w http.ResponseWriter, r *http.Request, n uint32) {
 		return
 	}
 	if errors.Is(rerr, errNoNetwork) {
-		jsonError(w, r, http.StatusNotFound, "not found", asnCache)
+		jsonError(w, r, http.StatusNotFound, "not found", edgeCache)
 		return
 	}
 	if rerr != nil {
@@ -539,11 +542,11 @@ func (s *server) serveNetwork(w http.ResponseWriter, r *http.Request, n uint32) 
 	case !ok:
 		s.notLoaded(w, r)
 	case errors.Is(rerr, errNoNetwork):
-		text := asnText(n) + " was not found"
-		if n == 0 {
-			text = "AS number out of range"
+		text, cache := asnText(n)+" was not found", edgeCache
+		if n == 0 { // also the search /?q=0, which never gets an edge cache
+			text, cache = "AS number out of range", asnCache
 		}
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", text, asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", text, cache)
 	case rerr != nil:
 		plain(w, http.StatusInternalServerError, "error\n")
 	default:
@@ -672,7 +675,7 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		}
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Organization not found", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Organization not found", edgeCache)
 		return
 	}
 	var total int64

@@ -527,10 +527,10 @@ func (s *server) serveRanges(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case c == nil && txt:
 		h := w.Header()
-		h.Set("Cache-Control", asnCache)
+		h.Set("Cache-Control", edgeCache)
 		plain(w, http.StatusNotFound, "not found\n")
 	case c == nil:
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Country not found", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Country not found", edgeCache)
 	case p != low:
 		redirect(low)
 	case txt:

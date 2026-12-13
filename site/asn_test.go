@@ -661,17 +661,22 @@ func TestASNCacheHeaders(t *testing.T) {
 			}
 		}
 	}
-	// Errors and redirects keep five minutes and never reach a shared cache for longer.
+	// The 404 of a data page is kept like the page; redirects, a number out of range and search keep
+	// five minutes, and an unknown path is never cached.
 	for _, c := range []struct {
 		target string
 		code   int
+		cache  string
 	}{
-		{"/as64999", 404}, {"/asn-nope", 404}, {"/api/as64999", 404}, {"/AS64500", 301},
-		{"/zzz-asn-list", 404}, {"/prefix/9.9.10.0/24", 404}, {"/as64999/prefixes.txt", 404}, {"/asn-nope/prefixes.txt", 404},
+		{"/as64999", 404, edgeCache}, {"/asn-nope", 404, edgeCache}, {"/api/as64999", 404, edgeCache}, {"/API/as64500", 404, edgeCache},
+		{"/zzz-asn-list", 404, edgeCache}, {"/prefix/9.9.10.0/24", 404, edgeCache}, {"/prefix/nope", 404, edgeCache}, {"/prefix/10.0.0.0/8", 404, edgeCache},
+		{"/as64999/prefixes.txt", 404, edgeCache}, {"/asn-nope/prefixes.txt", 404, edgeCache},
+		{"/AS64500", 301, asnCache}, {"/as0", 404, asnCache}, {"/?q=0", 404, asnCache}, {"/?q=zzzzqqq", 404, asnCache},
+		{"/nope", 404, "no-store"}, {"/blog/nope", 404, asnCache},
 	} {
 		w := get(s, "GET", c.target)
-		if w.Code != c.code || w.Header().Get("Cache-Control") != "public, max-age=300" || strings.Contains(w.Header().Get("Cache-Control"), "s-maxage") {
-			t.Errorf("%s: %d, Cache-Control %q; want %d, public, max-age=300", c.target, w.Code, w.Header().Get("Cache-Control"), c.code)
+		if w.Code != c.code || w.Header().Get("Cache-Control") != c.cache {
+			t.Errorf("%s: %d, Cache-Control %q; want %d, %q", c.target, w.Code, w.Header().Get("Cache-Control"), c.code, c.cache)
 		}
 	}
 	// The results of a pasted list are never cached.

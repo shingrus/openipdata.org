@@ -386,7 +386,7 @@ func (s *server) prefixView(d *asnData, p netip.Prefix, domainOf func(asn uint32
 func (s *server) servePrefix(w http.ResponseWriter, r *http.Request) {
 	p, ok := parseCIDR(r.URL.Path[len(prefixPath):])
 	if !ok || !prefixOK(p) {
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Prefix not found", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Prefix not found", edgeCache)
 		return
 	}
 	if canon := prefixHref(p); r.URL.Path != canon || r.URL.RawPath != "" {
@@ -397,7 +397,7 @@ func (s *server) servePrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.public(p.Addr()) {
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Not a public prefix", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Not a public prefix", edgeCache)
 		return
 	}
 	d := s.asnf.data()
@@ -416,7 +416,7 @@ func (s *server) servePrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	})
 	if v == nil {
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Not announced", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Not announced", edgeCache)
 		return
 	}
 	body, err := s.renderASN(v)

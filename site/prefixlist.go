@@ -211,7 +211,7 @@ func (s *server) servePrefixList(w http.ResponseWriter, r *http.Request, p strin
 }
 
 func (s *server) listNotFound(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", asnCache)
+	w.Header().Set("Cache-Control", edgeCache)
 	plain(w, http.StatusNotFound, "not found\n")
 }
 

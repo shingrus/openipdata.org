@@ -226,9 +226,10 @@ func TestRangesText(t *testing.T) {
 			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Location"))
 		}
 	}
-	for _, p := range []string{"/nowhere-ipv4.txt", "/zz-ipv4.txt", "/-ipv4.txt", "/a/b-ipv4.txt"} {
-		if w := get(s, "GET", p); w.Code != 404 || strings.Contains(w.Body.String(), "<") || w.Header().Get("Cache-Control") == edgeCache {
-			t.Errorf("%s: %d", p, w.Code)
+	// The last two are no country list at all: an unknown path, never cached.
+	for p, cache := range map[string]string{"/nowhere-ipv4.txt": edgeCache, "/zz-ipv4.txt": edgeCache, "/-ipv4.txt": "no-store", "/a/b-ipv4.txt": "no-store"} {
+		if w := get(s, "GET", p); w.Code != 404 || strings.Contains(w.Body.String(), "<") || w.Header().Get("Cache-Control") != cache {
+			t.Errorf("%s: %d, Cache-Control %q; want %q", p, w.Code, w.Header().Get("Cache-Control"), cache)
 		}
 	}
 	if w := get(s, "POST", "/portugal-ipv4.txt"); w.Code != 405 {

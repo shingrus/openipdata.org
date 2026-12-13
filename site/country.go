@@ -123,7 +123,7 @@ func (s *server) serveCountry(w http.ResponseWriter, r *http.Request) bool {
 	}
 	switch {
 	case !known:
-		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Country not found", asnCache)
+		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Country not found", edgeCache)
 	case p != low:
 		redirect(low)
 	default:
