@@ -1,14 +1,4 @@
-/* The ASN pages: added to style.css on those pages only. */
-.w .place>:is(h1,h2){position:relative;font-size:clamp(26px,4.5vw,40px);font-weight:600;line-height:1.08;letter-spacing:-.03em;overflow-wrap:anywhere}
-.w .place.none>:is(h1,h2){color:var(--faint)}
-.w .place.m>:is(h1,h2){font:500 clamp(20px,3.6vw,30px)/1.15 "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.02em}
-.w.band .place{min-height:0;border-right:0;border-bottom:1px solid var(--line)} /* network, organization and prefix pages: the name over the whole width, the facts as cells below */
-.band+.cells{grid-template-columns:repeat(4,minmax(0,1fr))}
-.band+.cells div:last-child:nth-child(4n+1){grid-column:span 4} /* a short last row: its last cell takes the rest, so no empty slot shows the line colour */
-.band+.cells div:last-child:nth-child(4n+2){grid-column:span 3}
-.band+.cells div:last-child:nth-child(4n+3){grid-column:span 2}
-.place p.none{color:var(--faint)}
-.place.s p{font:500 16px "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+/* The ASN pages (tables, lists, rows): added to style.css on those pages only. The name band of a page with a place block is band.css. */
 dt{overflow-wrap:anywhere}
 dd.none{color:var(--faint)}
 .fact dl{grid-auto-rows:auto}
@@ -24,9 +14,6 @@ dd.none{color:var(--faint)}
 .tbl td.n{white-space:nowrap;font-family:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
 .tbl .n{padding-left:8px}
 @media (max-width:700px){
-  .band+.cells{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .band+.cells div:last-child:nth-child(n){grid-column:auto}
-  .band+.cells div:last-child:nth-child(odd){grid-column:span 2}
   .tbl th,.tbl td{padding-inline:6px}
   .tbl td.n,.tbl td.a,.tbl td.r{font-size:13px}
   .tbl td{overflow-wrap:anywhere}

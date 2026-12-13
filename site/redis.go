@@ -194,9 +194,9 @@ func (c *redisClient) ping() bool {
 }
 
 // A value of a pipelined answer: a status or integer line, a bulk string or an
-// array of these (SCAN, HGETALL).
+// array of these (SCAN, HGETALL); in an EXEC array also an error reply ('-').
 type rvalue struct {
-	kind byte // '+', ':', '$' or '*'
+	kind byte // '+', ':', '$', '*' or '-' (only in an EXEC array, see pipelineTx)
 	text string
 	null bool
 	arr  []rvalue
@@ -212,6 +212,18 @@ const (
 // array longer than redisMaxArray, an error reply and anything unexpected are
 // errors of fixed kinds; nothing of a command or an answer is logged.
 func (c *redisClient) pipeline(dl time.Duration, max int, cmds [][]string) ([]rvalue, error) {
+	return c.pipelineMode(dl, max, cmds, false)
+}
+
+// pipelineTx is pipeline for MULTI/EXEC: an error reply that is an element of
+// the EXEC array (one command of the transaction failed, the others ran) is an
+// rvalue of kind '-' with no text, not an error of the whole exchange. An error
+// reply anywhere else is still an error.
+func (c *redisClient) pipelineTx(dl time.Duration, max int, cmds [][]string) ([]rvalue, error) {
+	return c.pipelineMode(dl, max, cmds, true)
+}
+
+func (c *redisClient) pipelineMode(dl time.Duration, max int, cmds [][]string, errInArray bool) ([]rvalue, error) {
 	end := time.Now().Add(dl)
 	conn, err := (&net.Dialer{Deadline: end}).Dial("tcp", c.addr)
 	if err != nil {
@@ -235,7 +247,7 @@ func (c *redisClient) pipeline(dl time.Duration, max int, cmds [][]string) ([]rv
 	br := bufio.NewReaderSize(conn, 16<<10)
 	out := make([]rvalue, 0, len(cmds))
 	for range cmds {
-		v, err := readRvalue(br, max, 0)
+		v, err := readRvalue(br, max, 0, errInArray)
 		if err != nil {
 			c.note(err)
 			return nil, err
@@ -246,7 +258,7 @@ func (c *redisClient) pipeline(dl time.Duration, max int, cmds [][]string) ([]rv
 	return out, nil
 }
 
-func readRvalue(br *bufio.Reader, max, depth int) (rvalue, error) {
+func readRvalue(br *bufio.Reader, max, depth int, errInArray bool) (rvalue, error) {
 	line, err := br.ReadSlice('\n') // a longer line is bufio.ErrBufferFull: unexpected
 	if err != nil {
 		return rvalue{}, redisErr(err)
@@ -274,6 +286,11 @@ func readRvalue(br *bufio.Reader, max, depth int) (rvalue, error) {
 			return rvalue{}, errRedisReply
 		}
 		return rvalue{kind: '$', text: string(buf[:n])}, nil
+	case '-':
+		if errInArray && depth > 0 { // the text of the error is dropped
+			return rvalue{kind: '-'}, nil
+		}
+		return rvalue{}, errRedisReply
 	case '*':
 		n, err := strconv.Atoi(body)
 		if err != nil || n < -1 || n > redisMaxArray || depth >= redisMaxDepth {
@@ -284,7 +301,7 @@ func readRvalue(br *bufio.Reader, max, depth int) (rvalue, error) {
 		}
 		v := rvalue{kind: '*', arr: make([]rvalue, 0, n)}
 		for i := 0; i < n; i++ {
-			e, err := readRvalue(br, max, depth+1)
+			e, err := readRvalue(br, max, depth+1, errInArray)
 			if err != nil {
 				return rvalue{}, err
 			}

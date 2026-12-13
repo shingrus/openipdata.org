@@ -15,7 +15,22 @@ asked into Redis. The website reads it. Setup of Knot, Redis, the unit and the z
 Redis hash `beacon:<token>` with ONE field `resolver_ip` (canonical text, IPv4-mapped IPv6 shown as
 IPv4). Written with `HSETNX`, so the first query wins, and `EXPIRE` is set only when the key was
 created (one atomic Lua script), so repeated queries cannot extend the life. Default life 120
-seconds. Nothing else is stored: no EDNS client subnet, no query type, no name.
+seconds. Nothing else is stored per beacon: no EDNS client subnet, no query type, no name.
+
+One more key, a count only: the hash `stats:beacon`, field `unique`, no expiry, the number of unique
+beacons (a token seen for the first time: the `HSETNX` created the field; a repeat of a live token is
+not counted) since the key was made. The script returns 1 for a new token and 0 for a repeat. The count
+is kept in memory and only the difference is added with `HINCRBY` every 8 to 12 minutes (drawn anew each
+time) and once at shutdown, after the workers have finished, so two processes add up and the loop that
+reads the frames never waits for it. A failed write puts the difference back (one warning line, no text
+of the error). A crash loses everything since the last successful write (normally at most 12 minutes)
+plus what Redis has not snapshotted yet (`save 900 1`: up to 15 minutes). The website's status page shows it.
+
+The write has a Redis client of its own with 2 s timeouts, closed after the last write: go-redis ignores a
+context deadline when it reads the answer and only uses the client's read timeout, which is 300 ms for the
+main client, so a slow Redis would run the command after the write gave up and the put-back difference
+would be counted twice. A rare double count remains: when the answer is lost after Redis ran the command
+(a 2 s timeout, a cut connection) the difference is put back and sent again. A count is information only.
 
 Ignored: any message that is not an authoritative query (`AUTH_QUERY`), a first label that is not
 32 hex characters (upper case is folded: resolvers may randomise case), a name with more labels

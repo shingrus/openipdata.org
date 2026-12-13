@@ -113,18 +113,19 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`class="acc"`, ".acc{"},
 		{`<div class="cells">`, ".cells{display:grid"}, // the ASN pages (band and cells) and the Network panel of the home and lookup page
 		{`class="apip"`, ".apip{"},
-		{`<div class="place`, ".place{position:relative"}, // place.css: a page with a place block
-		{`<dl>`, "dl{min-width:0"},                        // rows.css: label/value rows (home, lookup, report panels; the status page)
-		{`<div class="pf">`, ".pf{display:grid"},          // pf.css: the prefix lists
-		{`class="tag"`, ".tag{"},                          // db.css: the heading of the visitor page
-		{`class="dbp"`, ".dbp{"},                          // db.css: the Database panel
-		{`class="pb"`, ".pb{"},                            // blog.css: a post page
-		{`class="bl"`, ".bl{"},                            // blog.css: the list
-		{`<div class="chart">`, ".pw svg{"},               // chart.css: the score history of the status page
-		{`class="tl"`, ".tl{"},                            // risk.css: the Risk panel; tabs.css: the labels of a tab group
-		{`class="tabs"`, ".tabs{position:relative"},       // tabs.css: /mcp, /api, /download
-		{`<div class="cols">`, ".cols{display:grid"},      // apiref.css: the request and answer of /api
-		{`class="ep"`, ".ep{padding"},                     // apiref.css: the endpoints of /api
+		{`<div class="place`, ".place{position:relative"},       // place.css: a page with a place block
+		{`<div class="w band">`, ".w.band .place{min-height:0"}, // band.css: the name band of the network, organization and prefix pages (not in asn.css, which every ASN-type page carries)
+		{`<dl>`, "dl{min-width:0"},                              // rows.css: label/value rows (home, lookup, report panels; the status page)
+		{`<div class="pf">`, ".pf{display:grid"},                // pf.css: the prefix lists
+		{`class="tag"`, ".tag{"},                                // db.css: the heading of the visitor page
+		{`class="dbp"`, ".dbp{"},                                // db.css: the Database panel
+		{`class="pb"`, ".pb{"},                                  // blog.css: a post page
+		{`class="bl"`, ".bl{"},                                  // blog.css: the list
+		{`<div class="chart">`, ".pw svg{"},                     // chart.css: the score history of the status page
+		{`class="tl"`, ".tl{"},                                  // risk.css: the Risk panel; tabs.css: the labels of a tab group
+		{`class="tabs"`, ".tabs{position:relative"},             // tabs.css: /mcp, /api, /download
+		{`<div class="cols">`, ".cols{display:grid"},            // apiref.css: the request and answer of /api
+		{`class="ep"`, ".ep{padding"},                           // apiref.css: the endpoints of /api
 	}
 	rs := fixtureServer(t)
 	rs.useRisk("testdata/lookup-risk.mmdb")

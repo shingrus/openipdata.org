@@ -19,8 +19,9 @@ import (
 // panel has an address), visitor.css (the Share and Headers buttons, the
 // Browser, other-family and DNS rows: the visitor's own page), acc.css (the
 // Accuracy panel: home and lookup pages), net.css and api.css (the Network and
-// API panels, where they are) and asn.css (tables and lists: ASN, prefix,
-// search and status pages). cssText drops comments and line breaks once at start.
+// API panels, where they are), asn.css (tables and lists: ASN, prefix,
+// search and status pages) and band.css (the name band and its cells: only a
+// page with a place block, after asn.css and before place.css and net.css). cssText drops comments and line breaks once at start.
 //
 //go:embed static/style.css
 var styleSrc string
@@ -63,6 +64,7 @@ var (
 	liveCSS    = cssText(liveSrc)
 	accCSS     = cssText(accSrc)
 	asnCSS     = cssText(asnSrc)
+	bandCSS    = cssText(bandSrc)
 	mapCSS     = cssText(mapSrc)
 	visitorCSS = cssText(visitorSrc)
 	netCSS     = cssText(netSrc)
@@ -133,6 +135,9 @@ func cssText(src string) string {
 //
 //go:embed static/asn.css
 var asnSrc string
+
+//go:embed static/band.css
+var bandSrc string
 
 //go:embed static/head.js
 var headSrc string

@@ -131,7 +131,25 @@ func mcpPreflight(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// serveMCP answers the endpoint.
+// acceptsPageOnly reports whether an Accept header lists text/html and does not
+// list text/event-stream: a browser, not an MCP client (which gets the 405 that
+// tells it there is no SSE stream).
+func acceptsPageOnly(accept string) bool {
+	html, sse := false, false
+	for _, part := range strings.Split(accept, ",") {
+		mt, _, _ := strings.Cut(part, ";")
+		switch strings.ToLower(strings.TrimSpace(mt)) {
+		case "text/html":
+			html = true
+		case "text/event-stream":
+			sse = true
+		}
+	}
+	return html && !sse
+}
+
+// serveMCP answers the endpoint. A browser that opens it (GET or HEAD whose
+// Accept lists text/html and not text/event-stream) goes to the setup page.
 func (s *server) serveMCP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -143,6 +161,14 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	case http.MethodPost:
 	default:
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && acceptsPageOnly(r.Header.Get("Accept")) {
+			if to := s.canon(mcpPath); s.origin != "" && to != s.mcpURL { // never to the endpoint itself
+				h.Set("Vary", "Accept")
+				h.Set("Location", to)
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+		}
 		h.Set("Allow", "POST")
 		plain(w, http.StatusMethodNotAllowed, "method not allowed\n")
 		return
@@ -274,6 +300,9 @@ func mcpOK(v any) map[string]any {
 
 // mcpCall runs a tool. ok is false for an unknown tool.
 func (s *server) mcpCall(r *http.Request, p rpcParams) (map[string]any, bool) {
+	if !mcpBot(r.UserAgent()) { // directory bots and probes are not counted; a name that is not a tool is ignored
+		s.stats.add(p.Name)
+	}
 	args := p.Arguments
 	if len(args) == 0 || string(args) == "null" {
 		args = json.RawMessage("{}")

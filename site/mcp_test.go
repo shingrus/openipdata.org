@@ -806,3 +806,61 @@ func TestMcpListPrefixes(t *testing.T) {
 	mcpIsError(t, mcpCallTool(t, fixtureServer(t), "list_prefixes", `{"asn":64500}`), "not loaded")
 	mcpIsError(t, mcpCallTool(t, fixtureServer(t), "list_prefixes", `{"organization":"example-net"}`), "not loaded")
 }
+
+// A browser that opens the endpoint goes to the setup page; every other GET or
+// HEAD keeps the 405 that tells MCP clients there is no SSE stream.
+func TestMcpBrowserRedirect(t *testing.T) {
+	s := mcpServer(t)
+	const url = "https://mcp.openipdata.org/mcp"
+	for _, c := range []struct {
+		accept   string
+		redirect bool
+	}{
+		{"text/html", true},
+		{"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", true},
+		{"Text/HTML; q=0.9", true},
+		{"application/json, text/html", true},
+		{"", false},
+		{"*/*", false},
+		{"text/*", false},
+		{"application/json", false},
+		{"text/event-stream", false},
+		{"application/json, text/event-stream", false},
+		{"text/html, text/event-stream", false},
+		{"text/event-stream;q=0.5, text/html", false},
+		{"text/htmlx", false},
+	} {
+		for _, m := range []string{"GET", "HEAD"} {
+			var w *httptest.ResponseRecorder
+			if c.accept == "" {
+				w = get(s, m, url)
+			} else {
+				w = get(s, m, url, "Accept", c.accept)
+			}
+			h := w.Header()
+			if c.redirect {
+				if w.Code != 302 || h.Get("Location") != "https://openipdata.org/mcp" || h.Get("Cache-Control") != "no-store" || h.Get("Vary") != "Accept" || h.Get("Allow") != "" {
+					t.Errorf("%s %q: %d %v", m, c.accept, w.Code, h)
+				}
+			} else if w.Code != 405 || h.Get("Allow") != "POST" || h.Get("Cache-Control") != "no-store" || h.Get("Location") != "" {
+				t.Errorf("%s %q: %d %v", m, c.accept, w.Code, h)
+			}
+		}
+	}
+	// POST with a browser Accept still answers JSON-RPC; OPTIONS and DELETE are unchanged.
+	w := mcpPost(s, `{"jsonrpc":"2.0","id":1,"method":"ping"}`, "Accept", "text/html")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"result"`) || w.Header().Get("Location") != "" {
+		t.Errorf("POST: %d %s", w.Code, w.Body)
+	}
+	if w := get(s, "DELETE", url, "Accept", "text/html"); w.Code != 405 || w.Header().Get("Allow") != "POST" {
+		t.Errorf("DELETE: %d %v", w.Code, w.Header())
+	}
+	if w := get(s, "OPTIONS", url, "Accept", "text/html"); w.Code != 204 {
+		t.Errorf("OPTIONS: %d", w.Code)
+	}
+	// Never to the endpoint itself: a page URL equal to MCP_URL keeps the 405.
+	s.mcpURL = s.canon(mcpPath)
+	if w := get(s, "GET", url, "Accept", "text/html"); w.Code != 405 {
+		t.Errorf("same URL: %d %v", w.Code, w.Header())
+	}
+}

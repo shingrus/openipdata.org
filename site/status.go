@@ -1,8 +1,10 @@
 package main
 
 // GET /ss: a page for the owner with the state of this process and of the
-// data it uses. No visitor statistics exist or are collected; nothing from the
-// request is used, no address, token or secret is shown.
+// data it uses, and the lifetime number of calls of each MCP tool (stats.go;
+// counts only, read from Redis when the page is drawn, a dash when unknown) and of unique DNS beacons.
+// No visitor statistics exist or are collected; nothing from the request is
+// used, no address, token or secret is shown.
 
 import (
 	"html/template"
@@ -88,6 +90,25 @@ func (s *server) statusFacts() []fact {
 		{K: "Started", V: timeAge(s.started, now)},
 		{K: "Version", V: version},
 	}}}
+	// One read of the hash per page. Unknown stays unknown: no Redis, a Redis error or a bad value is a dash.
+	// Once a Redis call of the page has failed, the others are skipped (the page must stay fast).
+	var stored map[string]int64
+	storedOK, redisDown := false, false
+	if s.statsOn() {
+		var reachable bool
+		stored, storedOK, reachable = s.stats.lifetime(s.redis)
+		redisDown = !reachable
+	}
+	calls := make([]kv, 0, len(mcpTools))
+	for _, t := range mcpTools {
+		name := t["name"].(string)
+		row := kv{K: name, V: dash, None: true}
+		if storedOK {
+			row = kv{K: name, V: fmtInt(stored[name] + s.stats.unstored(name))}
+		}
+		calls = append(calls, row)
+	}
+	facts = append(facts, fact{Title: "MCP tool calls", Rows: calls})
 
 	facts = append(facts,
 		fact{Title: baseName(s.geo.path, "ip2geo MMDB"), Rows: fileRows(s.geo.status(), now)},
@@ -132,10 +153,18 @@ func (s *server) statusFacts() []fact {
 	dns := []kv{{K: "Row", V: "off", None: true}}
 	if s.zone != "" {
 		red := kv{K: "Redis", V: "unreachable", None: true}
-		if s.redis != nil && s.redis.ping() {
+		uniq := kv{K: "Unique beacons", V: dash, None: true} // a Redis error: unknown
+		if s.redis != nil && !redisDown && s.redis.ping() {
 			red = kv{K: "Redis", V: "ok"}
+			if v, found, err := s.redis.hget(beaconStatsKey, "unique"); err == nil {
+				if n, ok := parseCount(v); ok && found {
+					uniq = kv{K: "Unique beacons", V: fmtInt(n)}
+				} else if !found {
+					uniq = kv{K: "Unique beacons", V: "0"}
+				}
+			}
 		}
-		dns = []kv{{K: "Row", V: "on"}, {K: "Zone", V: s.zone}, red}
+		dns = []kv{{K: "Row", V: "on"}, {K: "Zone", V: s.zone}, red, uniq}
 	}
 	facts = append(facts, fact{Title: "DNS beacon", Rows: dns})
 	sh := kv{K: "Share", V: "off", None: true}

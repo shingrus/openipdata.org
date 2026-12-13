@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"io"
 	"net"
 	"path/filepath"
 	"strings"
@@ -67,6 +69,15 @@ func TestStatusPage(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
+	if !strings.Contains(body, "<h2>MCP tool calls</h2>") || strings.Index(body, "<h2>MCP tool calls</h2>") < strings.Index(body, "<h2>Server</h2>") ||
+		strings.Index(body, "<h2>MCP tool calls</h2>") > strings.Index(body, "<h2>lookup-geo.mmdb</h2>") {
+		t.Error("MCP tool calls panel missing or not after Server")
+	}
+	for _, tl := range mcpTools {
+		if !strings.Contains(body, "<dt>"+tl["name"].(string)+"</dt>") {
+			t.Errorf("tool %v missing on the page", tl["name"])
+		}
+	}
 	if strings.Contains(body, "testdata") || strings.Contains(body, "1.2.3.4") {
 		t.Error("path or request data on the page")
 	}
@@ -110,7 +121,12 @@ func TestStatusRedirectAndFooter(t *testing.T) {
 
 func TestStatusBeacon(t *testing.T) {
 	s := statusServer(t)
-	addr, _ := fakeRedis(t, "$-1\r\n", nil)
+	addr, _ := fakeRedis(t, "", func(c net.Conn) { // a null answer to every command (HGETALL has two arguments, the others three)
+		br := bufio.NewReader(c)
+		for readCmd(br) != nil {
+			io.WriteString(c, "$-1\r\n")
+		}
+	})
 	s.useBeacon("r.example.org", addr)
 	body := get(s, "GET", "/ss").Body.String()
 	for _, want := range []string{"<dt>Row</dt><dd>on</dd>", "<dt>Zone</dt><dd>r.example.org</dd>", "<dt>Redis</dt><dd>ok</dd>"} {

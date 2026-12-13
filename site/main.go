@@ -31,8 +31,8 @@
 //	          up (<token>.<zone>, e.g. r.openipdata.org); empty (the default) = no DNS row,
 //	          no script, /resolver answers 404.
 //	REDIS_ADDR  loopback address of the Redis where our DNS server records the
-//	          resolver of each name, and where shared reports are kept (default
-//	          127.0.0.1:6379).
+//	          resolver of each name, where shared reports are kept and where the
+//	          lifetime counts of the MCP tool calls are kept (default 127.0.0.1:6379).
 //	SHARE     on (default) or off: POST /share (the Share button) saves a report
 //	          for 30 days and /report/<id> serves it; a page view never writes.
 //	          Needs Redis; with it off /share and /report/... answer 404.
@@ -196,6 +196,7 @@ type server struct {
 	world      *world           // country outlines for the map, decoded once at start
 	placeLimit int              // most MMDB records read for the places of a prefix page
 	started    time.Time        // when this process started (the status page)
+	stats      *toolStats       // lifetime counts of the MCP tool calls (stats.go)
 	now        func() time.Time // the clock of the status page; time.Now
 }
 
@@ -302,7 +303,7 @@ func newServer(geoPath, asnPath, realIP string) (*server, error) {
 		geo: &mmdbFile{path: geoPath}, asn: &mmdbFile{path: asnPath}, risk: &mmdbFile{wantType: riskDBType, setting: "RISK_MMDB"}, asnf: &asnFile{},
 		realIP: realIP, public: isPublic, share: true, origin: defaultOrigin,
 		apiEx:   netip.MustParseAddr(apiExampleIP),
-		started: time.Now(), now: time.Now,
+		started: time.Now(), now: time.Now, stats: newToolStats(),
 	}
 	for _, name := range []string{"geist-latin.woff2", "geist-mono-latin.woff2"} {
 		b, err := fontFiles.ReadFile("static/fonts/" + name)
@@ -794,6 +795,12 @@ func main() {
 		go s.hp.run(hctx, s.redis) // stopped only after Shutdown, so the last flush has every hit
 	}
 
+	if s.statsOn() {
+		go s.stats.run(hctx, s.redis) // like the honeypot: stopped only after Shutdown
+	} else {
+		close(s.stats.done)
+	}
+
 	srv := &http.Server{
 		Addr:              listen,
 		Handler:           s,
@@ -825,4 +832,5 @@ func main() {
 	if s.hp != nil {
 		<-s.hp.done // the last flush
 	}
+	<-s.stats.done
 }

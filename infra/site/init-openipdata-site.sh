@@ -263,10 +263,15 @@ beacon_prepare() {
     # rejects the configuration: unknown module 'mod-dnstap').
     apt-get install -y -qq knot knot-module-dnstap redis-server python3-certbot-dns-rfc2136 openssl >/dev/null
 
-    # Redis: loopback only. It holds two kinds of keys: the beacon keys of the DNS row (short lived, a
-    # flood of random names must not fill the memory) and the shared reports of the website (30 days,
+    # Redis: loopback only. It holds three kinds of keys: the beacon keys of the DNS row (short lived, a
+    # flood of random names must not fill the memory), the shared reports of the website (30 days,
     # visitor addresses included; see AGENTS.md, "Share"), which must survive a restart and must not be
-    # pushed out by beacon keys. So: RDB snapshots on (appendonly stays off), and a memory limit with
+    # pushed out by beacon keys, and the counts stats:mcp (MCP tool calls, written by the site) and
+    # stats:beacon (unique beacons, written by openipdata-beacon): plain hashes of numbers, no visitor
+    # data, no expiry, so volatile-ttl never evicts them. Both are flushed every 8 to 12 minutes, so a
+    # crash loses everything since the last successful flush (normally at most 12 minutes), plus what
+    # Redis has not snapshotted yet (save 900 1: up to 15 minutes).
+    # So: RDB snapshots on (appendonly stays off), and a memory limit with
     # volatile-ttl, which drops the keys that expire soonest first (beacons, an hour or less, before
     # reports, 30 days). (save lines add up, so the empty save first clears the distribution's own list.)
     # A marked block at the end of the file (the last setting wins); rewritten on every run.

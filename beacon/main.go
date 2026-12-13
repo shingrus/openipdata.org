@@ -27,16 +27,28 @@ var version = "dev"
 
 type job struct{ token, resolver string }
 
-// Counts of what was dropped; only these numbers are ever logged.
-var queued, written, dropFull, dropRedis atomic.Int64
+// Counts of what was dropped; only these numbers are ever logged. unique counts the tokens seen
+// for the first time (the HSETNX created the field).
+var queued, written, dropFull, dropRedis, unique atomic.Int64
+
+// toStore is the part of unique not yet added to Redis (stats.go).
+var toStore uniqueStats
 
 // Writes the address only if the key is new (first query wins) and sets the lifetime only then,
-// so repeated queries cannot extend it. One round trip, atomic.
+// so repeated queries cannot extend it. One round trip, atomic. Returns 1 for a new token, 0 for
+// a repeat.
 var setScript = redis.NewScript(`
-if redis.call('HSETNX', KEYS[1], 'resolver_ip', ARGV[1]) == 1 then
+local new = redis.call('HSETNX', KEYS[1], 'resolver_ip', ARGV[1])
+if new == 1 then
   redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
-return 1`)
+return new`)
+
+// store writes one beacon; isNew is true when the token was not there yet.
+func store(ctx context.Context, rdb *redis.Client, j job, ttl int) (isNew bool, err error) {
+	n, err := setScript.Run(ctx, rdb, []string{"beacon:" + j.token}, j.resolver, ttl).Int()
+	return n == 1, err
+}
 
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -107,7 +119,7 @@ func run(logger *log.Logger) int {
 			defer wg.Done()
 			for j := range jobs {
 				cctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
-				err := setScript.Run(cctx, rdb, []string{"beacon:" + j.token}, j.resolver, ttl).Err()
+				isNew, err := store(cctx, rdb, j, ttl)
 				cancel()
 				if err != nil {
 					dropRedis.Add(1)
@@ -119,14 +131,23 @@ func run(logger *log.Logger) int {
 					continue
 				}
 				written.Add(1)
+				if isNew {
+					unique.Add(1)
+					toStore.add(1)
+				}
 			}
 		}()
 	}
 
+	// The count of new tokens goes to Redis every 8 to 12 minutes and once at the end, off the loop below.
+	statsCtx, statsStop := context.WithCancel(context.Background())
+	statsDone := make(chan struct{})
+	go toStore.run(statsCtx, newFlushClient(redisAddr), logger, statsDone) // own client, closed after the last flush
+
 	logger.Printf("started: version %s, socket %s, zone %s, redis %s, ttl %ds", version, socket, zone, redisAddr, ttl)
 	summary := time.NewTicker(10 * time.Minute)
 	defer summary.Stop()
-	var lastWritten, lastFull, lastRedis int64
+	var lastWritten, lastFull, lastRedis, lastUnique int64
 loop:
 	for {
 		select {
@@ -144,14 +165,16 @@ loop:
 				dropFull.Add(1)
 			}
 		case <-summary.C:
-			w, f, r := written.Load(), dropFull.Load(), dropRedis.Load()
-			logger.Printf("summary: written %d, dropped queue-full %d, dropped redis-error %d (last 10 minutes)",
-				w-lastWritten, f-lastFull, r-lastRedis)
-			lastWritten, lastFull, lastRedis = w, f, r
+			w, f, r, u := written.Load(), dropFull.Load(), dropRedis.Load(), unique.Load()
+			logger.Printf("summary: written %d, unique %d, dropped queue-full %d, dropped redis-error %d (last 10 minutes)",
+				w-lastWritten, u-lastUnique, f-lastFull, r-lastRedis)
+			lastWritten, lastFull, lastRedis, lastUnique = w, f, r, u
 		}
 	}
 	close(jobs)
 	wg.Wait()
+	statsStop() // the last flush, with the workers finished; run closes its own client, rdb is closed on return
+	<-statsDone
 	logger.Printf("stopped")
 	return 0
 }

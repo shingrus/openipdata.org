@@ -133,7 +133,7 @@ func (s *server) asnBase(title string, noindex bool) pageBase {
 
 func (s *server) renderASN(v *asnView) ([]byte, error) {
 	if v.Place != nil {
-		v.CSS += template.CSS(placeCSS + netCSS) // the band and the cells of the head (network, organization and prefix pages)
+		v.CSS += template.CSS(bandCSS + placeCSS + netCSS) // the band and the cells of the head (network, organization and prefix pages)
 	}
 	if len(v.Facts) > 0 {
 		v.CSS += template.CSS(rowsCSS) // label/value rows (the status page)

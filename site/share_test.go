@@ -846,7 +846,7 @@ func TestLinkColourRule(t *testing.T) {
 		}
 	}
 	for _, old := range []string{".lnk", "a.as", "dd .as", "a.dn", ".foot a", "dd a"} {
-		if strings.Contains(styleCSS+mapCSS+liveCSS+visitorCSS+accCSS+netCSS+apiCSS+asnCSS, old) {
+		if strings.Contains(styleCSS+mapCSS+liveCSS+visitorCSS+accCSS+netCSS+apiCSS+asnCSS+bandCSS, old) {
 			t.Errorf("per-class link rule left: %s", old)
 		}
 	}
