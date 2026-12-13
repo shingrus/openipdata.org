@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
-	"strings"
+
+	"openipdata.org/hatchet/ipdata"
 )
 
 // The scopes of public.rdns_geo_layer (written by resolve-ips), one per layer.
@@ -83,76 +84,21 @@ func writeRDNSRows(ctx context.Context, dsn, scope string, w *csv.Writer) (int, 
 	return n, nil
 }
 
-// rdnsRow writes one row. In the named scope a US city gets the region of the CLLI-like
-// code in its PTR name, so the builder does not place it in the most populous namesake
-// (Mission TX for Mission KS). On the 7 Dec 2026 bench layers this gave RIPE Atlas
-// +3 right / -0 lost (Mission KS, Fayetteville AR, Greenville SC); the layer had 235,330
-// US rows, none with a region. Other scopes and rows without such a name are unchanged.
+// rdnsRow writes one row. In the named scope a US city gets the region of the state that its
+// PTR name writes next to the city (a CLLI-like code "brlnvt", or "burlington.vt"; see
+// ipdata.USStateInName), so the builder does not place it in the most populous namesake
+// (Mission TX for Mission KS). The first version of the rule, limited to the AT&T and
+// Verizon domains, gave on the 7 Dec 2026 bench layers RIPE Atlas +3 right / -0 lost
+// (Mission KS, Fayetteville AR, Greenville SC); the layer had 235,330 US rows, none with a
+// region. The rule is no longer limited to those domains: on the same bench 8 more of the
+// probe /24s' rows got a region (106, were 98) and no probe changed. Other scopes (the traced
+// scope has not been measured) and rows whose name gives no single state are unchanged.
 func rdnsRow(w *csv.Writer, scope, prefix, country, city, ptr string) {
 	if scope == rdnsNamed && country == "US" {
-		if st := clliState(city, ptr); st != "" {
+		if st := ipdata.USStateInName(city, ptr); st != "" {
 			layerRowRegion(w, prefix, country, "US-"+st, city)
 			return
 		}
 	}
 	layerRow(w, prefix, country, city)
-}
-
-// clliDomains are the customer-name domains of AT&T and Verizon whose host names carry a
-// 6-letter CLLI-like code (4 letters of the city, 2 of the state) just before the domain.
-var clliDomains = []string{".sbcglobal.net", ".swbell.net", ".pacbell.net", ".bellsouth.net", ".ameritech.net", ".fios.verizon.net"}
-
-var usStates = func() map[string]bool {
-	m := map[string]bool{}
-	for _, s := range strings.Fields("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY") {
-		m[s] = true
-	}
-	return m
-}()
-
-// clliState returns the US state (or DC) in the PTR name's CLLI-like label when the
-// label's first 4 letters are an in-order part of the city name and the city starts with
-// the label's first letter. It returns "" otherwise.
-func clliState(city, ptr string) string {
-	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(ptr)), ".")
-	for _, d := range clliDomains {
-		rest, ok := strings.CutSuffix(name, d)
-		if !ok {
-			continue
-		}
-		code := rest[strings.LastIndexByte(rest, '.')+1:]
-		if len(code) != 6 {
-			return ""
-		}
-		for i := 0; i < 6; i++ {
-			if code[i] < 'a' || code[i] > 'z' {
-				return ""
-			}
-		}
-		state := strings.ToUpper(code[4:])
-		if !usStates[state] {
-			return ""
-		}
-		var letters []byte
-		for _, r := range strings.ToLower(city) {
-			if r >= 'a' && r <= 'z' {
-				letters = append(letters, byte(r))
-			}
-		}
-		// A label that is just the city's own name (austin, IN) is a word, not a code.
-		if len(letters) == 0 || letters[0] != code[0] || string(letters) == code {
-			return ""
-		}
-		j := 0
-		for _, c := range letters {
-			if j < 4 && c == code[j] {
-				j++
-			}
-		}
-		if j < 4 {
-			return ""
-		}
-		return state
-	}
-	return ""
 }

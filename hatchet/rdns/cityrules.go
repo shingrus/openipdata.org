@@ -146,8 +146,11 @@ func (r *cityRule) match(ptr string) (cityKey, bool) {
 // written. It is part of the locate fingerprint (codeFixesHash). To add a fix: one line here.
 // sntcca is the CLLI code of Santa Clara, CA (RIPE Atlas, 2026-11-27: 18 probes carry it, Santa Clara
 // right for 10, Santa Clarita for 0); the AI rule and the Hoiho CLLI guess read Santa Clarita.
+// mtryca is the CLLI code of Monterey, CA; the rules read Monterey Park (Los Angeles), 480 km away
+// (on the 7 Dec 2026 bench layers 503 /24s carried it; the fix gave RIPE Atlas +3 right / -0 lost).
 var codeFixes = map[string][2]string{
 	"sbcglobal.net sntcca": {"US", "Santa Clara"},
+	"sbcglobal.net mtryca": {"US", "Monterey"},
 }
 
 // codeFixesHash is a short hash of codeFixes (sorted keys and values).

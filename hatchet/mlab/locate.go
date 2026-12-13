@@ -130,6 +130,7 @@ type layerRow struct {
 	Client  uint32 // first three octets
 	Country string
 	City    string
+	Region  string // "" or "US-XX": the state, for a US city (only the vote sets it)
 }
 
 // voteStats counts what vote found.
@@ -138,6 +139,7 @@ type voteStats struct {
 	NoCountry int // of them, no country in our MMDB (only counted when the MMDB is used): not voted
 	NoCity    int // of them, no hop has a city (in the client's country)
 	Located   int // rows
+	Regions   int // of them, rows with a US state
 	ByRule    int // winners with at least one hop whose rule gave the city
 	ByMMDB    int // winners whose hops all got the city from the MMDB
 	Ties      int // client /24s skipped: two cities with the same largest weight
@@ -182,8 +184,10 @@ func (c *cities) spelling(id uint32) string {
 // client /24 itself (its own record holds the /24: no evidence). When countries (the client /24's
 // country in our MMDB) is not nil, only a city in the client's country votes and a client with no
 // country does not vote: the layer adds cities, never changes a country. pairs must be sorted by
-// client /24.
-func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byte) ([]layerRow, voteStats) {
+// client /24. When names (the PTR names of the hops) is not nil, a US winner also gets the state
+// that the hop names write next to it (winnerState), so the builder does not place it in the most
+// populous namesake; which city wins never depends on names.
+func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byte, names map[uint32]string) ([]layerRow, voteStats) {
 	var st voteStats
 	c := &cities{ids: map[place]uint32{}}
 	ruleID := make(map[uint32]uint32, len(rule))
@@ -265,7 +269,14 @@ func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byt
 		}
 		switch {
 		case win != 0:
-			rows = append(rows, layerRow{Client: client, Country: c.keys[win-1].Country, City: c.spelling(win)})
+			row := layerRow{Client: client, Country: c.keys[win-1].Country, City: c.spelling(win)}
+			if names != nil && row.Country == "US" {
+				if state := winnerState(group, row.City, names); state != "" {
+					row.Region = "US-" + state
+					st.Regions++
+				}
+			}
+			rows = append(rows, row)
 			st.Located++
 			if byRule {
 				st.ByRule++
@@ -279,6 +290,31 @@ func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byt
 		}
 	}
 	return rows, st
+}
+
+// winnerState returns the US state that most of the client's hop names write next to the city, or
+// "". Every pair whose hop has a name that gives exactly one state (ipdata.USStateInName) adds its
+// traces to that state; the state needs more than half of the weight of all states found, so two
+// states in an even split (or a clear disagreement) give no state at all.
+func winnerState(group []pair, city string, names map[uint32]string) string {
+	weights := map[string]uint64{}
+	var total uint64
+	for _, pr := range group {
+		name := names[pr.hop]
+		if name == "" {
+			continue
+		}
+		if state := ipdata.USStateInName(city, name); state != "" {
+			weights[state] += uint64(pr.traces)
+			total += uint64(pr.traces)
+		}
+	}
+	for state, w := range weights {
+		if w*2 > total {
+			return state
+		}
+	}
+	return ""
 }
 
 // writeLayer writes the layer file (gzipped CSV in the geofeed layout) through a temporary file
@@ -297,7 +333,7 @@ func writeLayer(path string, rows []layerRow, source string) (int64, error) {
 	for _, r := range rows {
 		prefix = appendClient(prefix[:0], r.Client)
 		prefix = append(prefix, ".0/24"...)
-		w.Write([]string{string(prefix), r.Country, "", r.City, source})
+		w.Write([]string{string(prefix), r.Country, r.Region, r.City, source})
 	}
 	w.Flush()
 	if err := errors.Join(w.Error(), gz.Close(), f.Close()); err != nil {
@@ -318,6 +354,7 @@ type LocateOutput struct {
 	RuleHops   int    `json:"rule_hops"`    // hops whose name a rule decodes to a city
 	MMDBHops   int    `json:"mmdb_hops"`    // hops with a city in a strong-source MMDB record
 	Located    int    `json:"located"`      // client /24s given a city: rows of the layer
+	WithState  int    `json:"with_state"`   // of them, rows with a US state (region US-XX)
 	ByRule     int    `json:"by_rule"`      // of them, won in round R (rule cities)
 	ByMMDB     int    `json:"by_mmdb"`      // of them, won in round M (MMDB cities)
 	Ties       int    `json:"ties"`         // client /24s with no city: two cities with the same largest weight in the last round that had votes
@@ -390,7 +427,8 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 		return out, err
 	}
 
-	rows, st := vote(pairs, rule, mmdb, countries)
+	rows, st := vote(pairs, rule, mmdb, countries, named)
+	out.WithState = st.Regions
 	out.Clients, out.Located, out.ByRule, out.ByMMDB, out.Ties, out.NoCity, out.NoCountry = st.Clients, st.Located, st.ByRule, st.ByMMDB, st.Ties, st.NoCity, st.NoCountry
 	minRows := p.minLayerRows
 	if minRows == 0 {
@@ -406,8 +444,8 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 		return out, fmt.Errorf("write %s: %w", LayerFile, err)
 	}
 	p.writeRouterLayer(pairs, ev, countries, &out)
-	p.log("locate: %d client /24s, %d hops, %d named, %d with a rule city, %d with an MMDB city (mmdb %s); %d /24s located (%d by rule, %d by MMDB), %d ties, %d without a city",
-		out.Clients, out.Hops, out.Named, out.RuleHops, out.MMDBHops, out.MMDB, out.Located, out.ByRule, out.ByMMDB, out.Ties, out.NoCity)
+	p.log("locate: %d client /24s, %d hops, %d named, %d with a rule city, %d with an MMDB city (mmdb %s); %d /24s located (%d by rule, %d by MMDB, %d with a state), %d ties, %d without a city",
+		out.Clients, out.Hops, out.Named, out.RuleHops, out.MMDBHops, out.MMDB, out.Located, out.ByRule, out.ByMMDB, out.WithState, out.Ties, out.NoCity)
 	return out, nil
 }
 

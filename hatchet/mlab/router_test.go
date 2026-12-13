@@ -63,7 +63,7 @@ func TestRouterServesCity(t *testing.T) {
 	allDE(f, 0, 5)
 	f.behind("1.1.1.1", 2, 0, 1, 2, 3, 4)
 	rows, st := f.run()
-	want := []layerRow{{rc(3), "DE", "Berlin"}, {rc(4), "DE", "Berlin"}}
+	want := []layerRow{{rc(3), "DE", "Berlin", ""}, {rc(4), "DE", "Berlin", ""}}
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("rows = %+v", rows)
 	}
@@ -209,7 +209,7 @@ func TestRouterCountry(t *testing.T) {
 		t.Errorf("no country: %+v %+v", rows, st)
 	}
 	rows, st = setup("DE").run()
-	if len(rows) != 1 || rows[0] != (layerRow{rc(6), "DE", "Berlin"}) || st.OtherCountry != 0 {
+	if len(rows) != 1 || rows[0] != (layerRow{rc(6), "DE", "Berlin", ""}) || st.OtherCountry != 0 {
 		t.Errorf("same country: %+v %+v", rows, st)
 	}
 }
