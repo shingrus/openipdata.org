@@ -161,13 +161,42 @@ and runs no DDL.
   against 79 datacentre probes, 3+ rate 1.83); a PeeringDB `info_types` list containing `Cable/DSL/ISP` (adds 31
   networks whose main type is NSP, mostly small hosters, for 28 more home probes).
 - Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
-  two big reads in the worker process between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB
-  read per run) are read again only when `max(seen_at)` of `public.asn` or the UTC day changes. The connection result of
-  `customer_name_networks` (about 145 MB per run) is read at most once per 6-hour UTC slot (00, 06, 12, 18; `connEvery`,
-  owner's choice of 4 a day): sample-names adds rows every 30 minutes, so a change check would still read it every hour,
-  and the connection type is information only, so a newly sampled /24 gets it up to 6 hours later. Only derived results
-  are kept (no PTR name), the `kinds` map is copied because `collect` adds to it, a failed read or a failed key query is
-  never stored, and a restart (every deploy) starts empty. Output: `networks_cached`, `connection_cached`.
+  two big reads between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB read per run) are read
+  again only when `max(seen_at)` of `public.asn` or the UTC day changes (held in the worker process; only derived results,
+  a failed read is never stored, a restart starts empty). The connection kinds come from `customer_name_networks`, at most
+  once per 6-hour UTC slot (00, 06, 12, 18; `connEvery`, owner's choice of 4 a day: the kind is information only, so a
+  newly sampled /24 gets it up to 6 hours later).
+- Saved connection names (2026-12-14; on 2026-12-13 the one statement that read the whole table, 1.84 million /24s and
+  growing, hit the statement timeout, and because the error was returned three hourly builds in a row made no risk file).
+  `collect` keeps what it derives from the table in `/var/lib/openipdata/risk/connection-names.gob.gz` (`hatchet/risk/connfile.go`;
+  only `collect` writes it, nothing else prunes that dir). It holds NO PTR name and no host address: per /24 the prefix,
+  `sampled_at`, the kind by words, the kinds its names gave per registered domain, and the counts of names without a kind
+  per domain, plus the table of registered domains. `connResultOf` computes the result from these entries and only from
+  them, so the result equals the old whole-table read (`TestConnEntriesEqualOldRead`, `TestConnIncrementalEqualsFullRead`).
+  Memory and time on 1.9 million synthetic /24s of 3 names: read, save and compute 7.7 s and 0.86 GB peak resident memory
+  from nothing; 1.9 s for an incremental run; the file is 26 MB.
+  - Read order: pages of 20,000 rows by `(sampled_at, prefix)` (the index on `sampled_at`, keyset paging), so everything up
+    to the last complete page is progress. An empty state reads from the start of the window (200 days); otherwise from one
+    hour before the newest `sampled_at` read. A read row replaces the entry of its prefix (the newest wins); entries at or
+    before the window start are dropped; `ReadUntil` is the newest `sampled_at` read, never moved back, never later than the
+    run's time. There is no separate full read and no periodic one.
+  - Failure: a failed read of the table, or one that takes longer than `connReadBudget` = 6 minutes (a slow database must
+    not use up the 20-minute limit of `collect`), is never an error of `collect`. The pages read so far are merged and saved, the
+    failure is logged with its Postgres code only, and the result is: the saved state when a read has ever reached the end
+    of the table (`stale`; the slot is not marked done, so the next hourly run tries again from where it stopped), else
+    the result of an earlier slot kept in the process (`stale`), else the `connection` flag is skipped. A cancelled context
+    saves the progress and is the one error. A missing table or no row in the window skips the flag as before.
+  - Not usable file (missing, damaged, truncated, another magic, version or fingerprint, entries not in order): no file,
+    the read starts from the beginning. The fingerprint is a hash of the kinds and the three word lists; a change of the
+    logic of `nameKind`, `eduDomain` or `rdnsrules.RegisteredDomain` must bump `connFileVersion` by hand.
+  - What the incremental read can miss: a row committed more than 1 hour after its own `sampled_at`, when a row sampled
+    later has been read already. sample-names sets `sampled_at = now()` in short batches, so this does not happen in normal
+    work; such a row would wait until the file is deleted (that forces a read from the start) or its /24 is sampled again
+    (every 180 days). For that reason no periodic full read is needed: the loss is bounded, the flag is information only,
+    and a full read is what failed.
+  - Outputs: `connection_cached`, `connection_read` (rows read from Postgres in the run), `connection_stale` (only when
+    true) and `connection_read_age_hours` (now minus the newest row read, when known); one log line, counts only.
+  Output of the networks read: `networks_cached`.
 - `run-risk` runs the three tasks once locally (needs `PGSQL` and `mmdbbuilder` next to the worker; `-skip-upload` builds
   without uploading).
 

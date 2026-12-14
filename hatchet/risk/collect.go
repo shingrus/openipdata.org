@@ -23,6 +23,9 @@ import (
 type CollectOutput struct {
 	NetworksCached      bool           `json:"networks_cached"`
 	ConnectionCached    bool           `json:"connection_cached"`
+	ConnectionRead      int            `json:"connection_read"`                     // rows read from Postgres in this run
+	ConnectionStale     bool           `json:"connection_stale,omitempty"`          // the read failed; the last good result is used
+	ConnectionAgeHours  *int           `json:"connection_read_age_hours,omitempty"` // now minus the newest row read, when known
 	Networks            int            `json:"networks"`
 	Prefixes            int            `json:"prefixes"`
 	HostingNetworks     int            `json:"hosting_networks"` // after the PeeringDB ISP rule
@@ -709,18 +712,27 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	}
 
 	connStart := len(rows)
-	connRes, connBad, ok, connCached, err := readConnectionCached(ctx, conn, p.now())
+	// A failed read of the table is never an error (the kind is information only): see readConnectionCached.
+	now := p.now()
+	conRead, err := readConnectionCached(ctx, pgConnSource{conn: conn, log: p.log}, filepath.Join(p.dir(), connFileName), now, p.log)
 	if err != nil {
 		return out, fmt.Errorf("read customer names: %w", err)
 	}
-	if ok {
-		out.ConnectionCached = connCached
+	out.ConnectionRead, out.ConnectionStale = conRead.read, conRead.stale
+	if !conRead.readUntil.IsZero() {
+		age := int(max(now.Sub(conRead.readUntil), 0) / time.Hour)
+		out.ConnectionAgeHours = &age
+	}
+	if conRead.ok {
+		connRes := conRead.res
+		out.ConnectionCached = conRead.cached
 		rows = append(rows, connRes.rows...)
 		out.ConnectionNets, out.ConnByWords, out.ConnByDomain = len(connRes.rows), connRes.byWords, connRes.byDomain
-		out.ConnDomains, out.ConnKinds, out.ConnBad = connRes.domainsLearned, connRes.kinds, connBad
+		out.ConnDomains, out.ConnKinds, out.ConnBad = connRes.domainsLearned, connRes.kinds, conRead.bad
+		p.log("collect: connection: %d /24s (%d by words, %d by domain), %d read from Postgres, cached %t, stale %t", out.ConnectionNets, out.ConnByWords, out.ConnByDomain, conRead.read, conRead.cached, conRead.stale)
 	} else {
 		out.SkippedFlags = append(out.SkippedFlags, "connection")
-		p.log("collect: connection: no recent customer names, the connection type is skipped")
+		p.log("collect: connection: no usable customer names (no table, no recent row, or the read failed), the connection type is skipped")
 	}
 
 	// The network names of the registries' dumps add the mobile /24s the customer names did not

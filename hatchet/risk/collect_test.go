@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -244,7 +245,7 @@ func TestCollect(t *testing.T) {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,spam,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,scanner,spam,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 
@@ -562,6 +563,53 @@ func TestCollect(t *testing.T) {
 		t.Error("known_bot listed as skipped with a usable source")
 	}
 	p.BotURLs = map[string]string{}
+
+	// customer names: a read of the table that fails never fails collect (the connection type is
+	// information only): the saved file, read to the end before, stands in; then the result of the
+	// earlier slot in the process; then the flag is skipped
+	if err := schema.EnsureRDNS(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.customer_name_networks (prefix, country, hosts, names, sampled_at) VALUES
+		('8.8.8.0/24', 'US', ARRAY['8.8.8.2']::inet[], ARRAY['dyn-1.x.net'], $1), ('8.8.9.0/24', 'US', ARRAY['8.8.9.2']::inet[], ARRAY['lte-1.x.net'], $1)`, testNow.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p.Now = func() time.Time { return testNow }
+	if out, err = p.Collect(ctx); err != nil || out.ConnectionNets != 2 || out.ConnectionRead != 2 || out.ConnectionStale || out.ConnectionCached || slices.Contains(out.SkippedFlags, "connection") ||
+		out.ConnectionAgeHours == nil || *out.ConnectionAgeHours != 1 {
+		t.Fatalf("connection: %+v %v", out, err)
+	}
+	connPath := filepath.Join(p.dir(), connFileName)
+	if _, err := os.Stat(connPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE public.customer_name_networks RENAME TO customer_name_networks_real`,
+		`CREATE VIEW public.customer_name_networks AS SELECT prefix, country, hosts,
+			names || ARRAY[(1 / (length(prefix::text) - length(prefix::text)))::text] AS names, sampled_at FROM public.customer_name_networks_real`,
+	} {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Now = func() time.Time { return testNow.Add(6 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.ConnectionNets != 2 || !out.ConnectionStale || out.ConnectionRead != 0 || slices.Contains(out.SkippedFlags, "connection") {
+		t.Fatalf("connection, failed read with a file: %+v %v", out, err)
+	}
+	os.Remove(connPath)
+	if out, err = p.Collect(ctx); err != nil || out.ConnectionNets != 2 || !out.ConnectionStale {
+		t.Fatalf("connection, failed read, earlier slot: %+v %v", out, err)
+	}
+	resetCaches()
+	if out, err = p.Collect(ctx); err != nil || out.ConnectionNets != 0 || out.ConnectionStale || !slices.Contains(out.SkippedFlags, "connection") {
+		t.Fatalf("connection, failed read, nothing: %+v %v", out, err)
+	}
+	for _, q := range []string{`DROP VIEW public.customer_name_networks`, `ALTER TABLE public.customer_name_networks_real RENAME TO customer_name_networks`} {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Now = func() time.Time { return testNow }
 
 	// too few announced prefixes: not the data, the old input stays
 	before, _ := os.ReadFile(p.inputPath())

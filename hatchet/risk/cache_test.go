@@ -2,6 +2,8 @@ package risk
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -114,48 +116,85 @@ func TestConnectionCache(t *testing.T) {
 	t.Cleanup(resetCaches)
 	conn, _ := testConn(t)
 	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), connFileName)
+	rcc := func(c context.Context, now time.Time) (connOutcome, error) {
+		return readConnectionCached(c, pgConnSource{conn: conn}, path, now, nil)
+	}
 	// the missing table is not cached
-	if _, _, ok, cached, err := readConnectionCached(ctx, conn, testNow); err != nil || ok || cached {
-		t.Fatalf("missing table: ok %v cached %v err %v", ok, cached, err)
+	if out, err := rcc(ctx, testNow); err != nil || out.ok || out.cached {
+		t.Fatalf("missing table: %+v err %v", out, err)
 	}
 	if err := schema.EnsureRDNS(ctx, conn); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok, cached, err := readConnectionCached(ctx, conn, testNow); err != nil || ok || cached {
-		t.Fatalf("no rows: ok %v cached %v err %v", ok, cached, err)
+	if out, err := rcc(ctx, testNow); err != nil || out.ok || out.cached || out.stale {
+		t.Fatalf("no rows: %+v err %v", out, err)
 	}
 	ins := `INSERT INTO public.customer_name_networks (prefix, country, hosts, names, sampled_at) VALUES ($1, 'US', ARRAY['8.8.8.2']::inet[], $2, $3)`
 	if _, err := conn.Exec(ctx, ins, "8.8.8.0/24", []string{"dyn-1.x.net"}, testNow.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	r1, bad1, ok, cached, err := readConnectionCached(ctx, conn, testNow)
-	if err != nil || !ok || cached || len(r1.rows) != 1 {
-		t.Fatalf("first run: ok %v cached %v err %v", ok, cached, err)
+	r1, err := rcc(ctx, testNow)
+	if err != nil || !r1.ok || r1.cached || r1.stale || len(r1.res.rows) != 1 || r1.read != 1 || !r1.readUntil.Equal(testNow.Add(-time.Hour)) {
+		t.Fatalf("first run: %+v err %v", r1, err)
 	}
 	// the caller changes the kinds map (Collect does); the cache must not follow
-	r1.kinds["mobile"] += 5
-	r2, bad2, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(time.Hour))
-	if err != nil || !ok || !cached || len(r2.rows) != 1 || bad2 != bad1 || r2.kinds["mobile"] != 0 || r2.kinds["residential"] != 1 {
-		t.Fatalf("second run: ok %v cached %v err %v res %+v", ok, cached, err, r2)
+	r1.res.kinds["mobile"] += 5
+	r2, err := rcc(ctx, testNow.Add(time.Hour))
+	if err != nil || !r2.ok || !r2.cached || len(r2.res.rows) != 1 || r2.bad != r1.bad || r2.res.kinds["mobile"] != 0 || r2.res.kinds["residential"] != 1 || r2.read != 0 {
+		t.Fatalf("second run: %+v err %v", r2, err)
 	}
 	// a new row within the same 6-hour slot waits for the next slot
 	if _, err := conn.Exec(ctx, ins, "8.8.10.0/24", []string{"mobile-1.x.net"}, testNow); err != nil {
 		t.Fatal(err)
 	}
-	r3, _, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(3*time.Hour+59*time.Minute))
-	if err != nil || !ok || !cached || len(r3.rows) != 1 {
-		t.Fatalf("same slot: ok %v cached %v err %v res %+v", ok, cached, err, r3)
+	r3, err := rcc(ctx, testNow.Add(3*time.Hour+59*time.Minute))
+	if err != nil || !r3.ok || !r3.cached || len(r3.res.rows) != 1 {
+		t.Fatalf("same slot: %+v err %v", r3, err)
 	}
-	// the next slot (00 UTC of the next day) reads again and the result has it
-	r4, _, ok, cached, err := readConnectionCached(ctx, conn, testNow.Add(4*time.Hour))
-	if err != nil || !ok || cached || len(r4.rows) != 2 || r4.kinds["mobile"] != 1 {
-		t.Fatalf("next slot: ok %v cached %v err %v res %+v", ok, cached, err, r4)
+	// the next slot (00 UTC of the next day) reads only what is new (the overlap included) and has it
+	r4, err := rcc(ctx, testNow.Add(4*time.Hour))
+	if err != nil || !r4.ok || r4.cached || r4.stale || len(r4.res.rows) != 2 || r4.res.kinds["mobile"] != 1 || r4.read != 2 {
+		t.Fatalf("next slot: %+v err %v", r4, err)
 	}
-	// an error never stores
+
+	// The table fails to be read (a view in its place that raises an error): the saved file, read to
+	// the end before, stands in as stale and the slot is not marked done; without the file the
+	// result of the earlier slot in the process does; with neither the flag is skipped. Never an error.
+	for _, q := range []string{
+		`ALTER TABLE public.customer_name_networks RENAME TO customer_name_networks_real`,
+		`CREATE VIEW public.customer_name_networks AS SELECT prefix, country, hosts,
+			names || ARRAY[(1 / (length(prefix::text) - length(prefix::text)))::text] AS names, sampled_at FROM public.customer_name_networks_real`,
+	} {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := connCache.key
+	next := testNow.Add(10 * time.Hour)
+	f1, err := rcc(ctx, next)
+	if err != nil || !f1.ok || !f1.stale || f1.cached || len(f1.res.rows) != 2 || connCache.key != key {
+		t.Fatalf("failed read with a file: %+v err %v key %q", f1, err, connCache.key)
+	}
+	os.Remove(path)
+	f2, err := rcc(ctx, next)
+	if err != nil || !f2.ok || !f2.stale || len(f2.res.rows) != 2 || connCache.key != key {
+		t.Fatalf("failed read, earlier slot: %+v err %v", f2, err)
+	}
+	resetCaches()
+	f3, err := rcc(ctx, next)
+	if err != nil || f3.ok || f3.stale {
+		t.Fatalf("failed read, nothing: %+v err %v", f3, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("a read that got nothing wrote a file")
+	}
+
+	// a cancelled context is an error and stores nothing
 	resetCaches()
 	dead, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, _, _, _, err = readConnectionCached(dead, conn, testNow); err == nil {
+	if _, err = rcc(dead, testNow); err == nil {
 		t.Fatal("cancelled read must fail")
 	}
 	if connCache.key != "" {
