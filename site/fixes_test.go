@@ -513,7 +513,7 @@ func TestFixBrowserLimits(t *testing.T) {
 }
 
 func TestFixLimiterFull(t *testing.T) {
-	s, _, clock := fixServer(t, fxTok)
+	s, _, _ := fixServer(t, fxTok)
 	f := s.fx
 	f.mu.Lock()
 	f.roll(f.now())
@@ -521,36 +521,56 @@ func TestFixLimiterFull(t *testing.T) {
 		f.reps["r"+strconv.Itoa(i)] = &fxRep{}
 	}
 	f.mu.Unlock()
-	if f.admitBrowser("new", 1) || f.refused != 1 {
-		t.Error("a new reporter was taken by a full limiter")
+	// a full limiter forgets one entry and takes the new reporter: many
+	// addresses can never shut new visitors out
+	if !f.admitBrowser("new", 1) || f.refused != 1 || len(f.reps) != fxMaxReps {
+		t.Errorf("browser: refused %d, %d entries", f.refused, len(f.reps))
 	}
-	if f.admitForm("new2") || f.refused != 2 {
-		t.Error("a new form reporter was taken by a full limiter")
+	if !f.admitForm("new2") || f.refused != 2 || len(f.reps) != fxMaxReps {
+		t.Errorf("form: refused %d, %d entries", f.refused, len(f.reps))
 	}
-	// one that is in is still served
-	f.mu.Lock()
-	f.minuteN = 0
-	f.mu.Unlock()
-	if !f.admitBrowser("r5", 2) {
-		t.Error("a known reporter refused")
-	}
-	// the day change makes room
-	*clock = clock.Add(24 * time.Hour)
-	if !f.admitBrowser("new", 1) {
-		t.Error("still full on the next day")
-	}
-	// the page answers 429 when full
-	f.mu.Lock()
-	for i := 0; len(f.reps) < fxMaxReps; i++ {
-		f.reps["x"+strconv.Itoa(i)] = &fxRep{}
-	}
-	f.mu.Unlock()
-	w := fxReq(s, "POST", "/fix", "ip=203.0.113.9&country=PT", "198.51.100.7")
-	if w.Code != 429 {
+	if w := fxReq(s, "POST", "/fix", "ip=203.0.113.9&country=PT", "198.51.100.7"); w.Code != 303 {
 		t.Errorf("full limiter: form %d", w.Code)
 	}
-	if w := fxLoc(s, "lat=1&lon=2&acc=5", "198.51.100.8"); w.Code != 204 {
-		t.Errorf("full limiter: browser %d", w.Code)
+}
+
+// Requests that are refused (repeats, reporters over their limits) never use
+// up the global per-minute cap.
+func TestFixMinuteCapOnlyForTakenRows(t *testing.T) {
+	s, _, _ := fixServer(t, fxTok)
+	f := s.fx
+	if !f.admitBrowser("a", 7) {
+		t.Fatal("first report refused")
+	}
+	for i := 0; i < 2*fxPerMinute; i++ {
+		f.admitBrowser("a", 7) // the same report again
+	}
+	for i := 0; i < 2*fxPerMinute; i++ {
+		f.admitForm("b") // far over its 5 an hour
+	}
+	if f.minuteN != 1+fxFormPerHour {
+		t.Errorf("minute count %d, want %d", f.minuteN, 1+fxFormPerHour)
+	}
+	if !f.admitBrowser("c", 1) {
+		t.Error("a real report refused after refused requests")
+	}
+}
+
+func TestFixTextDropsReplacementChar(t *testing.T) {
+	if got := fxText("Li\ufffdsbon", 80); got != "Lisbon" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// A 6to4 visitor is offered neither the button nor the link: nothing would be kept.
+func TestFix6to4NoButton(t *testing.T) {
+	s, _, _ := fixServer(t, fxTok)
+	if body := fxReq(s, "GET", "/", "", "2001:db8:1::5").Body.String(); !strings.Contains(body, `id="geo"`) {
+		t.Fatal("control: a normal IPv6 visitor gets no button")
+	}
+	body := fxReq(s, "GET", "/", "", "2002:c000:204::1").Body.String()
+	if strings.Contains(body, `id="geo"`) || strings.Contains(body, "Wrong location?") {
+		t.Error("6to4 visitor offered the location report")
 	}
 }
 

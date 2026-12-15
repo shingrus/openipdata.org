@@ -27,7 +27,7 @@ Never the full address of anybody. Fields (JSON names of the collector API; colu
 - `own`: browser always true; form: the reporter's address is inside `prefix`.
 - `lat`, `lon`: browser only, rounded to 2 decimals (about 1 km); latitude -90..90, longitude -180..180; exactly 0,0 is dropped.
 - `acc` (`accuracy_m`): browser only, the accuracy in whole metres (rounded up), 1..100000; a reading worse than 100 km is dropped.
-- `country`, `city`, `note`: form only. `country` is an ISO code from the site's country list; `city` and `note` are trimmed, control characters removed, cut to the lengths above, and anything that is or looks like an IP address in them is replaced by `[ip]` (so nobody can store a full address through the note); empty = absent. The country list of the form is the countries of the loaded ASN data, by name (no ASN data: `/fix` answers 503).
+- `country`, `city`, `note`: form only. `country` is an ISO code from the site's country list; `city` and `note` are trimmed, control characters, format characters and U+FFFD removed (the worker refuses U+FFFD), cut to the lengths above, and anything that is or looks like an IP address in them is replaced by `[ip]` (so nobody can store a full address through the note); empty = absent. The country list of the form is the countries of the loaded ASN data, by name (no ASN data: `/fix` answers 503).
 - `geo_country`, `geo_city`: the site's own answer at that time (ISO code; English city name), for the reporter's address (browser) or the first address of `prefix` (form); absent when unknown.
 - `asn`: the network of that same address, absent when unknown.
 - `risk`: the true flags of the risk file for that address (sorted; names as the risk file has them, for example `tor`, `vpn`, `relay`, `hosting`, `cloud`); absent when none or when the risk file is not loaded.
@@ -38,10 +38,11 @@ Never the full address of anybody. Fields (JSON names of the collector API; colu
 - The reporter's address (IPv4, or the IPv6 /48) is held only in memory for these limits and never written anywhere.
 - `POST /fix` and `POST /fix/location` need `Sec-Fetch-Site: same-origin` when the browser sends it, otherwise an `Origin` equal to the site's origin or the request's own host; else 403.
 - 6to4 (`2002::/16`) is refused (its /48 holds a whole IPv4 address): browser 204 dropped, form 400.
-- At most 1,000 rows a minute are taken in all; more are dropped and counted (browser 204, form 429).
+- At most 1,000 rows a minute are taken in all; more are dropped and counted (browser 204, form 429). Only a row that is taken counts: a repeat or a reporter over its own limits never uses up the minute.
+- A 6to4 visitor gets neither the button nor the link.
 - Browser: one row per reporter, `prefix` and rounded position per UTC day (a repeat answers 204 and is dropped); at most 10 browser rows per reporter per UTC day.
 - Form: at most 5 rows per reporter per hour and 20 per UTC day; over that the page answers 429 with one short message.
-- The limiter holds at most 50,000 reporters and is cleared at the UTC day change; when full, new reporters are refused (browser 204 dropped, form 429) and counted.
+- The limiter holds at most 50,000 reporters and is cleared at the UTC day change; when full, one other entry is forgotten (counted), so many addresses can never shut new visitors out.
 - nginx: `/fix` and `/fix/location` have their own zone `openipdata_fix`, 1 request per second per address, burst 5, body at most 4 KB.
 
 ## Memory, Redis and the collector API

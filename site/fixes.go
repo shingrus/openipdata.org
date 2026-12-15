@@ -12,7 +12,7 @@ package main
 //
 // No full address is ever stored, logged or sent on: a row holds the /24 (IPv4)
 // or /48 (IPv6) only. The reporter's own address is used in memory to look up
-// our answer for it and to key the limits (the IPv4 address, or the IPv6 /64),
+// our answer for it and to key the limits (the IPv4 address, or the IPv6 /48),
 // and is dropped with the day. Nothing here puts an address, a position or a
 // text into a log line or an error: counts only.
 
@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -188,14 +189,18 @@ func (f *fixes) roll(now time.Time) {
 	}
 }
 
-// rep returns the entry of a reporter, made when it is new; nil when the
-// limiter is full (counted). The caller holds mu.
+// rep returns the entry of a reporter, made when it is new. When the limiter
+// is full one other entry is forgotten (counted), so that many addresses can
+// never shut new visitors out until the next day. The caller holds mu.
 func (f *fixes) rep(key string) *fxRep {
 	r := f.reps[key]
 	if r == nil {
 		if len(f.reps) >= fxMaxReps {
+			for k := range f.reps {
+				delete(f.reps, k)
+				break
+			}
 			f.refused++
-			return nil
 		}
 		r = &fxRep{}
 		f.reps[key] = r
@@ -234,17 +239,14 @@ func (f *fixes) admitBrowser(key string, h uint64) bool {
 	defer f.mu.Unlock()
 	now := f.now()
 	f.roll(now)
-	if !f.perMinute(now) {
-		return false
-	}
 	r := f.rep(key)
 	switch {
-	case r == nil:
-		return false
 	case slices.Contains(r.seen, h):
 		return false // a repeat: not counted as lost
 	case r.browser >= fxBrowserPerDay:
 		f.dropped++
+		return false
+	case !f.perMinute(now): // last, so a refused request never takes a slot
 		return false
 	}
 	r.seen = append(r.seen, h)
@@ -259,17 +261,11 @@ func (f *fixes) admitForm(key string) bool {
 	defer f.mu.Unlock()
 	now := f.now()
 	f.roll(now)
-	if !f.perMinute(now) {
-		return false
-	}
 	r := f.rep(key)
-	if r == nil {
-		return false
-	}
 	if hr := now.Unix() / 3600; r.hour != hr {
 		r.hour, r.formHr = hr, 0
 	}
-	if r.formHr >= fxFormPerHour || r.form >= fxFormPerDay {
+	if r.formHr >= fxFormPerHour || r.form >= fxFormPerDay || !f.perMinute(now) {
 		return false
 	}
 	r.formHr++
@@ -394,7 +390,8 @@ func fxText(s string, max int) string {
 		switch {
 		case r == '\t' || r == '\n' || r == '\r':
 			return ' '
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029':
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' || r == utf8.RuneError:
+			// U+FFFD too: the worker refuses it (textOrAbsent)
 			return -1
 		}
 		return r

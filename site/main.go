@@ -588,8 +588,8 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 				p.Hdr = s.requestHeaders(r) // the visitor's own headers, only back to the visitor
 				p.Br = browserRowFor(r.UserAgent(), r.Header.Get("Sec-CH-UA"))
 			}
-			p.Share = s.shareOn() && p.Msg == "" // a page view stores nothing; the button makes the report
-			if p.Msg == "" && s.fixesOn() {
+			p.Share = s.shareOn() && p.Msg == ""             // a page view stores nothing; the button makes the report
+			if p.Msg == "" && s.fixesOn() && s.fxPublic(a) { // not 6to4: nothing would be kept
 				p.Fix = fxPath // the form starts with the visitor's own address: it is not put in a URL
 				p.Geo = true
 			}
