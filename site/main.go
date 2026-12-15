@@ -43,6 +43,12 @@
 //	          it set, hits on the trap paths are counted and flushed to Redis every
 //	          minute, and GET /api/honeypot answers a bearer of the token; empty
 //	          (the default) = off, the trap paths and the endpoint are plain 404s.
+//	FIXES_TOKEN  secret of the location reports (16 to 200 printable characters, like
+//	          HONEYPOT_TOKEN): with it set (and Redis), the "Use my location" button,
+//	          the "Wrong location?" links and the /fix page are on, new reports are
+//	          flushed to the Redis stream fx:rows every minute, and GET /api/fixes and
+//	          POST /api/fixes/ack answer a bearer of the token; empty (the default) =
+//	          off, /fix, /fix/location and the endpoints are plain 404s.
 //
 // The MMDBs are opened again when their file changes; a missing file only
 // means unknown values on the page. The ASN SQLite file is loaded again when
@@ -172,6 +178,7 @@ type server struct {
 	zone       string    // names of the DNS row are <token>.<zone>; empty = no DNS row
 	redis      *redisClient
 	hp         *honeypot                  // the trap paths; nil = off (HONEYPOT_TOKEN)
+	fx         *fixes                     // the location reports; nil = off (FIXES_TOKEN, and Redis)
 	share      bool                       // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
 	origin     string                     // SITE_ORIGIN: the origin of the share links
 	seo        atomic.Pointer[seoStatic]  // robots.txt, llms.txt, openapi.json and the fixed sitemaps for s.origin
@@ -191,7 +198,7 @@ type server struct {
 	cmp        cmpCache                   // the rendered /geolite2-alternative page
 	blog       blogCache                  // the rendered /blog pages
 	shareMu    [64]sync.Mutex             // updates of one report run one after another (see updateReport)
-	cspPnl     [8]string                  // csp of a page that has panel.js, by fill (1), res (2) and the Share button (4)
+	cspPnl     [16]string                 // csp of a page that has panel.js, by fill (1), res (2), the Share button (4) and the "Use my location" button (8)
 	public     func(netip.Addr) bool
 	world      *world           // country outlines for the map, decoded once at start
 	placeLimit int              // most MMDB records read for the places of a prefix page
@@ -230,7 +237,8 @@ func (s *server) buildCSP() {
 		s.cspBoth = cspWith(s.origins, s.zone)
 	}
 	// The same four with panel.js, and the four again for the page with the Share button
-	// (its POST goes to the same origin).
+	// (its POST goes to the same origin), and all eight again for the page with the
+	// "Use my location" button (same).
 	for i := range s.cspPnl {
 		var o []string
 		if i&1 != 0 {
@@ -240,13 +248,19 @@ func (s *server) buildCSP() {
 		if i&2 != 0 {
 			z = s.zone
 		}
-		s.cspPnl[i] = cspFor(o, z, true, i&4 != 0)
+		s.cspPnl[i] = cspFor(o, z, true, i&4 != 0, i&8 != 0)
 	}
 }
 
 // pageCSP is the policy of a page with the fill script, the DNS row script
 // and/or the panel script (copy and share buttons).
 func (s *server) pageCSP(fill, res, pnl, share bool) string {
+	return s.pageCSPGeo(fill, res, pnl, share, false)
+}
+
+// pageCSPGeo is pageCSP for a page that may also have the "Use my location"
+// button (geo is only ever set together with pnl).
+func (s *server) pageCSPGeo(fill, res, pnl, share, geo bool) string {
 	if pnl {
 		i := 0
 		if share {
@@ -257,6 +271,9 @@ func (s *server) pageCSP(fill, res, pnl, share bool) string {
 		}
 		if res {
 			i |= 2
+		}
+		if geo {
+			i |= 8
 		}
 		return s.cspPnl[i]
 	}
@@ -371,10 +388,11 @@ func (s *server) watch(ctx context.Context) {
 // Sent on every answer of the site (and so of the v4, v6 and r hosts, which
 // nginx proxies here). HSTS covers the subdomains: every host we serve has
 // HTTPS. The policy turns off browser features no page uses; the clipboard
-// is not listed, since the copy buttons need it.
+// is not listed, since the copy buttons need it, and geolocation is left to
+// the site's own pages (the "Use my location" button).
 const (
 	hstsValue      = "max-age=31536000; includeSubDomains"
-	permissionsVal = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"
+	permissionsVal = "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), browsing-topics=()"
 )
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +411,14 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/share": // takes POST only
 		s.serveShare(w, r)
 		return
+	case p == fxLocPath && s.fixesOn(): // takes POST only; off, it is an unknown path
+		s.serveFixLocation(w, r)
+		return
+	case post && p == fxAckPath && s.serveFixAck(w, r):
+		return
+	case post && p == fxPath && s.fixesOn():
+		s.serveFix(w, r)
+		return
 	case post && p == "/":
 		s.servePostHome(w, r)
 		return
@@ -405,7 +431,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 	default:
 		allow := "GET, HEAD"
-		if p == "/" || p == bulkPath || p == "/json" {
+		if p == "/" || p == bulkPath || p == "/json" || (p == fxPath && s.fixesOn()) {
 			allow = "GET, HEAD, POST"
 		}
 		w.Header().Set("Allow", allow)
@@ -433,6 +459,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveDownload(w, r)
 	case p == bulkPath:
 		s.serveBulk(w, r)
+	case p == fxPath && s.fixesOn():
+		s.serveFix(w, r)
 	case p == apiPath:
 		s.serveAPIPage(w, r)
 	case p == comparePath:
@@ -455,6 +483,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.serveRobots(w, r)
 	case strings.HasPrefix(p, "/sitemap") && s.serveSitemap(w, r):
 	case p == "/api/honeypot" && s.serveHoneypot(w, r):
+	case p == fxAPIPath && s.serveFixes(w, r):
 	case s.serveRanges(w, r):
 	case s.serveASN(w, r):
 	case p == "/healthz":
@@ -539,6 +568,9 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 		input = q.addr.String()
 		title = input + " · openipdata.org"
 		p = s.panelFor("Lookup", q.addr)
+		if p.Msg == "" && s.fixesOn() {
+			p.Fix = fxPath + "?ip=" + url.QueryEscape(input)
+		}
 	default: // the visitor: private data
 		cache = "private, no-store"
 		title, desc, canon = homeTitle, homeDesc, s.canon("/")
@@ -557,6 +589,10 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 				p.Br = browserRowFor(r.UserAgent(), r.Header.Get("Sec-CH-UA"))
 			}
 			p.Share = s.shareOn() && p.Msg == "" // a page view stores nothing; the button makes the report
+			if p.Msg == "" && s.fixesOn() {
+				p.Fix = fxPath // the form starts with the visitor's own address: it is not put in a URL
+				p.Geo = true
+			}
 		} else {
 			p = panel{Title: "Your connection", Msg: "Address unknown"}
 		}
@@ -592,11 +628,11 @@ func (s *server) serveHome(w http.ResponseWriter, r *http.Request) {
 	}
 	p.H2 = v.Home // the heading in the header is the page's h1
 	share := p.Share
-	v.Share = share
+	v.Share, v.Geo = share, p.Geo
 	v.Desc, v.Canon, v.LD = desc, canon, ld
 	v.NoIndex = q.kind == "bad" || q.kind == "lookup"
 	if fill || res || v.Pnl {
-		h.Set("Content-Security-Policy", s.pageCSP(fill, res, v.Pnl, share))
+		h.Set("Content-Security-Policy", s.pageCSPGeo(fill, res, v.Pnl, share, v.Geo))
 	}
 	v.CSS = v.homeCSS()
 	body, err := render(s.tmpl, "home.html", v)
@@ -786,6 +822,7 @@ func main() {
 	s.useRisk(riskDB)
 	s.startRanges() // not in newServer, so a test builds the ranges itself and no goroutine races it
 	s.useHoneypot(os.Getenv("HONEYPOT_TOKEN"))
+	s.useFixes(os.Getenv("FIXES_TOKEN"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.watch(ctx)
@@ -793,6 +830,9 @@ func main() {
 	defer hstop()
 	if s.hp != nil {
 		go s.hp.run(hctx, s.redis) // stopped only after Shutdown, so the last flush has every hit
+	}
+	if s.fx != nil {
+		go s.fx.run(hctx, s.redis) // same: the last flush has every row
 	}
 
 	if s.statsOn() {
@@ -833,4 +873,7 @@ func main() {
 		<-s.hp.done // the last flush
 	}
 	<-s.stats.done
+	if s.fx != nil {
+		<-s.fx.done
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,7 @@ func TestLightBlocksIdentical(t *testing.T) {
 // drop a rule a page needs nor send one it does not use.
 func TestStylePartsFollowThePage(t *testing.T) {
 	s := fixtureServer(t)
+	// A mark may list alternatives split by "|": the part belongs to a page with any of them.
 	parts := []struct{ mark, rule string }{
 		{`<svg class="map"`, ".place svg.map{position:absolute"},
 		{`class="cp"`, ".cp{"},
@@ -113,25 +115,29 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`class="acc"`, ".acc{"},
 		{`<div class="cells">`, ".cells{display:grid"}, // the ASN pages (band and cells) and the Network panel of the home and lookup page
 		{`class="apip"`, ".apip{"},
-		{`<div class="place`, ".place{position:relative"},       // place.css: a page with a place block
-		{`<div class="w band">`, ".w.band .place{min-height:0"}, // band.css: the name band of the network, organization and prefix pages (not in asn.css, which every ASN-type page carries)
-		{`<div class="conn">`, ".conn{display:grid"},            // rows.css: the two halves and the label/value rows (home, lookup, report panels; not the status page)
-		{`<div class="bento">`, ".bento{display:grid"},          // bento.css: the tiles of the status page (and so not the tables of asn.css, nor the rows)
-		{`<table class="tbl">`, ".tbl{width:100%"},              // asn.css: the tables of the ASN, ranking and search pages (not the status page)
-		{`<div class="pf">`, ".pf{display:grid"},                // pf.css: the prefix lists
-		{`class="tag"`, ".tag{"},                                // db.css: the heading of the visitor page
-		{`class="dbp"`, ".dbp{"},                                // db.css: the Database panel
-		{`class="pb"`, ".pb{"},                                  // blog.css: a post page
-		{`class="bl"`, ".bl{"},                                  // blog.css: the list
-		{`<div class="chart">`, ".pw svg{"},                     // chart.css: the score history of the status page
-		{`class="tl"`, ".tl{"},                                  // risk.css: the Risk panel; tabs.css: the labels of a tab group
-		{`class="tabs"`, ".tabs{position:relative"},             // tabs.css: /mcp, /api, /download
-		{`<div class="cols">`, ".cols{display:grid"},            // apiref.css: the request and answer of /api
-		{`class="ep"`, ".ep{padding"},                           // apiref.css: the endpoints of /api
+		{`<div class="place`, ".place{position:relative"},                                // place.css: a page with a place block
+		{`<div class="w band">`, ".w.band .place{min-height:0"},                          // band.css: the name band of the network, organization and prefix pages (not in asn.css, which every ASN-type page carries)
+		{`<div class="conn">`, ".conn{display:grid"},                                     // conn.css: the two halves (home, lookup, report panels)
+		{`<div class="conn">|<form method="post" action="/fix">`, "dl div{display:grid"}, // rows.css: the label/value rows (the panels above and the /fix form; not the status page)
+		{`<div class="bento">`, ".bento{display:grid"},                                   // bento.css: the tiles of the status page (and so not the tables of asn.css, nor the rows)
+		{`<table class="tbl">`, ".tbl{width:100%"},                                       // asn.css: the tables of the ASN, ranking and search pages (not the status page)
+		{`<div class="pf">`, ".pf{display:grid"},                                         // pf.css: the prefix lists
+		{`class="tag"`, ".tag{"},                                                         // db.css: the heading of the visitor page
+		{`class="dbp"`, ".dbp{"},                                                         // db.css: the Database panel
+		{`class="pb"`, ".pb{"},                                                           // blog.css: a post page
+		{`class="bl"`, ".bl{"},                                                           // blog.css: the list
+		{`<div class="chart">`, ".pw svg{"},                                              // chart.css: the score history of the status page
+		{`class="tl"`, ".tl{"},                                                           // risk.css: the Risk panel; tabs.css: the labels of a tab group
+		{`class="tabs"`, ".tabs{position:relative"},                                      // tabs.css: /mcp, /api, /download
+		{`<div class="cols">`, ".cols{display:grid"},                                     // apiref.css: the request and answer of /api
+		{`class="ep"`, ".ep{padding"},                                                    // apiref.css: the endpoints of /api
+		{`<p class="fx">`, ".place .fx{"},                                                // fixlink.css: the Wrong location? link of a home or lookup page (location reports on)
+		{`class="bf"`, ".bf{padding"},                                                    // form.css: the bulk lookup page and the /fix page
 	}
 	rs := fixtureServer(t)
 	rs.useRisk("testdata/lookup-risk.mmdb")
-	as, _ := asnServer(t) // the network, organization and prefix pages are real pages only with ASN data
+	fs, _, _ := fixServer(t, fxTok) // the location reports are on: the link and the /fix page
+	as, _ := asnServer(t)           // the network, organization and prefix pages are real pages only with ASN data
 	as.public = func(a netip.Addr) bool { return true }
 	as.buildRanges()
 	pages := map[string]string{
@@ -157,6 +163,10 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		"compare, hist": get(historyServer(t), "GET", "/geolite2-alternative").Body.String(),
 		"blog":          get(s, "GET", "/blog").Body.String(),
 		"blog post":     get(s, "GET", "/blog/"+blogPosts[0].Slug).Body.String(),
+		"fix link":      fxReq(fs, "GET", "/", "", "203.0.113.9").Body.String(),
+		"fix lookup":    fxReq(fs, "GET", "/?203.0.113.9", "", "").Body.String(),
+		"fix page":      fxReq(fs, "GET", "/fix", "", "203.0.113.9").Body.String(),
+		"fix thanks":    fxReq(fs, "GET", "/fix?sent=1", "", "").Body.String(),
 		"bulk results":  post(s, "/bulk-ip-lookup", "ips=203.0.113.9+203.0.113.10").Body.String(),
 	}
 	seen := map[string]bool{}
@@ -167,7 +177,7 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		}
 		css, body := b[i:j], b[j:]
 		for _, p := range parts {
-			has, styled := strings.Contains(body, p.mark), strings.Contains(css, p.rule)
+			has, styled := slices.ContainsFunc(strings.Split(p.mark, "|"), func(m string) bool { return strings.Contains(body, m) }), strings.Contains(css, p.rule)
 			if has {
 				seen[p.mark] = true
 			}

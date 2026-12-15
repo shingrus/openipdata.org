@@ -325,7 +325,7 @@ func (s *server) serveReport(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.reportPanel(&sn, created)
 	base := s.asnBase("Shared report · openipdata.org", true)
-	css := styleCSS + placeCSS + rowsCSS
+	css := styleCSS + placeCSS + connCSS + rowsCSS
 	if p.Map != "" {
 		css += mapCSS
 	}

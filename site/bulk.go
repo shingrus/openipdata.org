@@ -22,7 +22,7 @@ import (
 var bulkSrc string
 
 // bulkCSS is the whole style of the page, joined once.
-var bulkCSS = template.CSS(styleCSS + cssText(bulkSrc))
+var bulkCSS = template.CSS(styleCSS + formCSS + cssText(bulkSrc))
 
 const (
 	bulkPath   = "/bulk-ip-lookup"

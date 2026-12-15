@@ -1,0 +1,2 @@
+/* The "Wrong location?" link and the "Use my location" button under the place name (home and lookup page). */
+.place .fx{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:13px}

@@ -331,13 +331,17 @@ func (h *honeypot) run(ctx context.Context, c *redisClient) {
 }
 
 // authorized checks "Authorization: Bearer <token>" in constant time.
-func (h *honeypot) authorized(r *http.Request) bool {
+func (h *honeypot) authorized(r *http.Request) bool { return bearer(r, &h.token) }
+
+// bearer checks "Authorization: Bearer <token>" against the hash of the token,
+// in constant time (the honeypot and the location reports).
+func bearer(r *http.Request, want *[sha256.Size]byte) bool {
 	v := r.Header.Get("Authorization")
 	if len(v) < 8 || !strings.EqualFold(v[:7], "Bearer ") {
 		return false
 	}
 	got := sha256.Sum256([]byte(v[7:]))
-	return subtle.ConstantTimeCompare(got[:], h.token[:]) == 1
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1
 }
 
 type hpCount struct {

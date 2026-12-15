@@ -1,0 +1,18 @@
+{{template "top" .}}<section class="panel">
+<div class="head"><h1>Wrong location?</h1></div>
+{{if .Sent}}<p class="msg">Thanks</p>
+{{else}}{{if .Msg}}<p class="msg">{{.Msg}}</p>
+{{end}}<form method="post" action="/fix">
+<dl>
+<div><dt><label for="fx-ip">Network</label></dt><dd><input id="fx-ip" name="ip" value="{{.IP}}" maxlength="64" placeholder="IP address or prefix" autocomplete="off" autocapitalize="off" spellcheck="false" required></dd></div>
+<div><dt><label for="fx-cc">Country</label></dt><dd><select id="fx-cc" name="country" required><option value="">Choose</option>
+{{range .Countries}}<option value="{{.Code}}"{{if eq .Code $.Country}} selected{{end}}>{{.Name}}</option>
+{{end}}</select></dd></div>
+<div><dt><label for="fx-city">City</label></dt><dd><input id="fx-city" name="city" value="{{.City}}" maxlength="80" autocomplete="off"></dd></div>
+<div><dt><label for="fx-note">Note</label></dt><dd><input id="fx-note" name="note" value="{{.Note}}" maxlength="200" autocomplete="off"></dd></div>
+</dl>
+<div class="bf"><div class="bb"><button type="submit">Send</button></div></div>
+</form>
+<p class="note">Kept: the network, not the address. A shared position is rounded to about 1 km.</p>
+{{end}}</section>
+{{template "bottom" .}}

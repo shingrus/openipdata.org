@@ -45,7 +45,7 @@
 <div class="head{{if .Share}} hs{{end}}">{{if .H2}}<h2>{{.Title}}</h2>{{else if .Msg}}<h1>{{.Title}}</h1>{{else}}<span class="t">{{.Title}}</span>{{end}}{{if .Share}}<button class="sh" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l4 4m-4-4L8 7m4-4v10M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg><span>Share</span></button>{{end}}{{if .Right}}<span class="r">{{.Right}}</span>{{end}}</div>
 {{if .Msg}}<p class="msg">{{if .Addr}}<span class="mono">{{.Addr}}</span>{{end}}{{.Msg}}</p>
 {{else}}<div class="conn">
-<div class="place{{if .None}} none{{end}}{{if .Map}} mapped{{end}}">{{.Map}}{{if .H2}}<h2>{{if .BigHref}}<a href="{{.BigHref}}">{{.Big}}</a>{{else}}{{.Big}}{{end}}</h2>{{else}}<h1>{{if .BigHref}}<a href="{{.BigHref}}">{{.Big}}</a>{{else}}{{.Big}}{{end}}</h1>{{end}}{{if .Sub}}<p>{{if .SubHref}}<a href="{{.SubHref}}">{{.Sub}}</a>{{else}}{{.Sub}}{{end}}</p>{{end}}</div>
+<div class="place{{if .None}} none{{end}}{{if .Map}} mapped{{end}}">{{.Map}}{{if .H2}}<h2>{{if .BigHref}}<a href="{{.BigHref}}">{{.Big}}</a>{{else}}{{.Big}}{{end}}</h2>{{else}}<h1>{{if .BigHref}}<a href="{{.BigHref}}">{{.Big}}</a>{{else}}{{.Big}}{{end}}</h1>{{end}}{{if .Sub}}<p>{{if .SubHref}}<a href="{{.SubHref}}">{{.Sub}}</a>{{else}}{{.Sub}}{{end}}</p>{{end}}{{if .Fix}}<p class="fx"><a href="{{.Fix}}">Wrong location?</a>{{if .Geo}}<button class="sh" id="geo" type="button" hidden>Use my location</button><span id="geo-n" hidden>Kept: your network and position to ~1 km</span>{{end}}</p>{{end}}</div>
 <dl>
 {{range .Rows}}<div><dt>{{.K}}</dt><dd{{if .Fam}} id="other" class="c o{{.Fam}}" data-fam="{{.Fam}}" data-from="{{.From}}"{{else if .Zone}} id="dns" class="od" data-zone="{{.Zone}}"{{else if .Copy}} class="c"{{else if .VHref}}{{if .Parts}} class="od"{{end}}{{end}}>{{if .Copy}}<span class="w"><span class="v">{{if .Look}}<a href="{{.Look}}">{{.V}}</a>{{else}}{{.V}}{{end}}</span><button class="cp" type="button" hidden aria-label="Copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use class="u1" href="#i-cp"/><use class="u2" href="#i-ck"/></svg></button></span>{{else if .VHref}}<a href="{{.VHref}}">{{.V}}</a>{{if .Parts}}<small>{{template "parts" .Parts}}</small>{{end}}{{else if .Parts}}{{template "parts" .Parts}}{{else}}{{.V}}{{if .Small}} <small>{{.Small}}</small>{{end}}{{end}}</dd></div>
 {{end}}{{with .Br}}<div><dt>Browser</dt><dd class="br">{{if .OSIcon}}<span class="os" role="img" aria-label="{{.OS}}" title="{{.OS}}">{{.OSIcon}}</span><span class="sep">·</span>{{end}}{{.Icon}}<span>{{.Text}}</span>{{if $.Hdr}}<button class="hd" type="button" hidden>Headers</button>{{end}}</dd></div>
@@ -63,6 +63,7 @@
 {{end}}{{if .Res}}<script>{{.ResJS}}</script>
 {{end}}{{if .Pnl}}<script>{{.PnlJS}}</script>
 {{end}}{{if .Share}}<script>{{.ShareJS}}</script>
+{{end}}{{if .Geo}}<script>{{.GeoJS}}</script>
 {{end}}{{if .ChartJS}}<script>{{.ChartJS}}</script>
 {{end}}{{if not .NoIndex}}{{with cfBeacon}}<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.}}"}'></script>
 {{end}}{{end}}</body>

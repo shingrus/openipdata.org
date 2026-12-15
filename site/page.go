@@ -50,6 +50,9 @@ var dbSrc string
 //go:embed static/place.css
 var placeSrc string
 
+//go:embed static/conn.css
+var connSrc string
+
 //go:embed static/rows.css
 var rowsSrc string
 
@@ -58,6 +61,12 @@ var pfSrc string
 
 //go:embed static/risk.css
 var riskSrc string
+
+//go:embed static/fixlink.css
+var fixLinkSrc string
+
+//go:embed static/form.css
+var formSrc string
 
 var (
 	styleCSS   = cssText(styleSrc)
@@ -71,9 +80,12 @@ var (
 	apiCSS     = cssText(apiSrc)
 	dbCSS      = cssText(dbSrc)
 	placeCSS   = cssText(placeSrc)
+	connCSS    = cssText(connSrc)
 	rowsCSS    = cssText(rowsSrc)
 	pfCSS      = cssText(pfSrc)
 	riskCSS    = cssText(riskSrc)
+	fixLinkCSS = cssText(fixLinkSrc)
+	formCSS    = cssText(formSrc)
 )
 
 // homeCSS is the style of a home or lookup page: only the parts this view
@@ -82,7 +94,7 @@ func (v *view) homeCSS() template.CSS {
 	css := styleCSS
 	if p := v.Panel; p != nil {
 		if p.Msg == "" { // a full panel: the place block and the rows
-			css += placeCSS + rowsCSS
+			css += placeCSS + connCSS + rowsCSS
 		}
 		if p.Map != "" {
 			css += mapCSS
@@ -90,8 +102,11 @@ func (v *view) homeCSS() template.CSS {
 		if p.Copy {
 			css += liveCSS
 		}
-		if p.Share || p.Br != nil || v.Fill || v.Res {
+		if p.Share || p.Br != nil || p.Geo || v.Fill || v.Res {
 			css += visitorCSS
+		}
+		if p.Fix != "" {
+			css += fixLinkCSS
 		}
 	}
 	css += accCSS
@@ -128,7 +143,8 @@ func cssText(src string) string {
 // row of the other address family, see home.html; it sits at the end of the
 // body), static/resolver.js (fills the DNS row, after fill.js), static/panel.js
 // (the copy buttons, last but one; only on a page that has them) and
-// static/share.js (the Share button, last; only on the visitor's own page).
+// static/share.js (the Share button; only on the visitor's own page) and
+// static/geo.js (the "Use my location" button, last; only on the visitor's own page, when the location reports are on).
 // They are put into the page inline, and their sha256 goes into the CSP, so
 // both use the very same string from scriptText(). Never built from request
 // data.
@@ -160,7 +176,13 @@ var shareSrc string
 //go:embed static/chart.js
 var chartSrcJS string
 
+//go:embed static/geo.js
+var geoSrc string
+
 var headJS, themeJS, fillJS, resolverJS, panelJS, shareJS = scriptText("head.js", headSrc), scriptText("theme.js", themeSrc), scriptText("fill.js", fillSrc), scriptText("resolver.js", resolverSrc), scriptText("panel.js", panelSrc), scriptText("share.js", shareSrc)
+
+// geoJS is the script of the "Use my location" button (static/geo.js).
+var geoJS = scriptText("geo.js", geoSrc)
 
 // chartJS is the hover cursor of the score history chart (static/chart.js); a
 // page puts it in only when it shows the chart, and withChartCSP adds its hash.
@@ -218,6 +240,8 @@ type pageBase struct {
 	PnlJS           template.JS
 	Share           bool // the page has the Share button for shareJS (after panelJS)
 	ShareJS         template.JS
+	Geo             bool // the page has the "Use my location" button for geoJS (the visitor's own page, location reports on)
+	GeoJS           template.JS
 	ChartJS         template.JS // hover cursor of the score history chart; empty = no script
 	CSS             template.CSS
 	Title           string      // the page title
@@ -274,7 +298,7 @@ func makeCard(label string, v float64) card {
 
 func makeView(s scores) view {
 	v := view{
-		pageBase: pageBase{HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), FillJS: template.JS(fillJS), ResJS: template.JS(resolverJS), PnlJS: template.JS(panelJS), ShareJS: template.JS(shareJS)},
+		pageBase: pageBase{HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), FillJS: template.JS(fillJS), ResJS: template.JS(resolverJS), PnlJS: template.JS(panelJS), ShareJS: template.JS(shareJS), GeoJS: template.JS(geoJS)},
 		Cards: []card{
 			makeCard("of addresses have a city", s.Coverage),
 			makeCard("right country", s.Country),
@@ -403,13 +427,14 @@ func csp(origins ...string) string { return cspWith(origins, "") }
 
 // cspWith is csp for a page that may also have the DNS row: with a zone the
 // hash of resolver.js and connect-src for the names under the zone.
-func cspWith(origins []string, zone string) string { return cspFor(origins, zone, false, false) }
+func cspWith(origins []string, zone string) string { return cspFor(origins, zone, false, false, false) }
 
 // cspFor is cspWith for a page that may also have the copy and share buttons
 // (pnl): the hash of panel.js. With share (the Share button, whose script
 // share.js posts to POST /share) the hash of share.js and connect-src also
-// allows the page's own origin.
-func cspFor(origins []string, zone string, pnl, share bool) string {
+// allows the page's own origin. With geo (the "Use my location" button, whose
+// script geo.js posts to POST /fix/location) the hash of geo.js and the same.
+func cspFor(origins []string, zone string, pnl, share, geo bool) string {
 	script := scriptHash(headJS) + " " + scriptHash(themeJS)
 	var connect []string
 	if cfToken != "" {
@@ -422,6 +447,12 @@ func cspFor(origins []string, zone string, pnl, share bool) string {
 	if share {
 		script += " " + scriptHash(shareJS)
 		connect = append(connect, "'self'")
+	}
+	if geo {
+		script += " " + scriptHash(geoJS)
+		if !share {
+			connect = append(connect, "'self'")
+		}
 	}
 	connect = append(connect, origins...)
 	if len(origins) > 0 {

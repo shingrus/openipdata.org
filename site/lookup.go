@@ -558,6 +558,8 @@ type panel struct {
 	Rows             []row
 	Right            string      // right side of the head (the time of a shared report)
 	Share            bool        // the visitor's own page has the (hidden) Share button, which makes a report on demand (POST /share)
+	Fix              string      // link of "Wrong location?" (/fix?ip=<ip>); empty = the location reports are off
+	Geo              bool        // the visitor's own page has the (hidden) "Use my location" button for geo.js
 	Copy             bool        // a row has a copy button: the page has panel.js
 	Hdr              template.JS // the visitor's own page only: the request headers as JSON for the Headers button (never on a lookup or report page)
 

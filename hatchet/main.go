@@ -15,6 +15,7 @@
 //	openipdata-worker run-c2-feeds               # sync-c2-feeds (ViriBack and C2IntelFeeds botnet C2 addresses -> public.c2_feed_servers)
 //	openipdata-worker run-threatfox [-force]     # sync-threatfox (abuse.ch ThreatFox botnet C2 addresses -> public.botnet_c2_servers)
 //	openipdata-worker run-honeypots              # sync-honeypots (honeypot feeds of HONEYPOT_FEEDS -> public.honeypot_hits)
+//	openipdata-worker run-location-fixes         # sync-location-fixes (visitors' location reports of LOCATION_FIXES_FEED -> public.location_fixes)
 //	openipdata-worker run-risk [-skip-upload]    # build-risk-data (collect, mmdbbuilder risk, upload to private R2; not published)
 //	openipdata-worker run-mlab [-sites] [-file path] [-skip-upload | -force-upload] # import-mlab (-file: any local CSV instead of the newest in the inbox); -sites: import-mlab-sites instead (layer 35-speedtest-site, from the sites inbox or -file)
 //	openipdata-worker run-hosting-ping [-skip-upload | -force-upload] # sync-hosting-ping (the tasks targets, ping and publish in order; needs GCP_PING_KEY)
@@ -32,7 +33,7 @@
 // resolve-ips reads public.generated_rules, public.rdns_city_rules and public.asn, reads and deletes rows of
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
-// sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-forum-spam writes public.forum_spam_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.forum_spam_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
+// sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-forum-spam writes public.forum_spam_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; sync-location-fixes writes public.location_fixes; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.forum_spam_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
 // import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
@@ -46,6 +47,7 @@
 // GITHUB_REPO (default shingrus/openipdata.org), HC_PING_ASN and
 // ABUSE_CH_KEY (optional secret: the abuse.ch key of sync-threatfox, part of its download URL; absent = the workflow does nothing),
 // HONEYPOT_FEEDS (optional secret: the honeypot feeds of sync-honeypots, comma-separated "URL" or "URL|token"; empty = the workflow does nothing),
+// LOCATION_FIXES_FEED (optional secret: "URL|token" of the website's /api/fixes, https only, read by sync-location-fixes; empty = the workflow does nothing),
 // HC_PING_GEO, HC_PING_BGP and HC_PING_HOSTING (optional), GCP_PING_KEY (a secret: a Google Cloud service-account JSON key,
 // base64; without it sync-hosting-ping does nothing) and GCP_PING_PROJECT (optional, default the project of the key), MAXMIND_LICENSE_KEY (optional secret: the
 // MaxMind GeoLite2 City reference of build-geo-data's evaluate task), OPENIPDATA_DATA_DIR (default /var/lib/openipdata).
@@ -79,6 +81,7 @@ import (
 	"openipdata.org/hatchet/geofeeds"
 	"openipdata.org/hatchet/honeypot"
 	"openipdata.org/hatchet/ipsum"
+	"openipdata.org/hatchet/locationfixes"
 	"openipdata.org/hatchet/mlab"
 	"openipdata.org/hatchet/pdb"
 	"openipdata.org/hatchet/ping"
@@ -132,6 +135,9 @@ type SyncForumSpamInput struct {
 
 // The honeypot workflow takes no input options.
 type SyncHoneypotsInput struct{}
+
+// The sync-location-fixes workflow takes no input options.
+type SyncLocationFixesInput struct{}
 
 // BuildRiskDataInput is the build-risk-data input; cron runs use the zero value.
 type BuildRiskDataInput struct {
@@ -290,6 +296,8 @@ func main() {
 		err = runThreatFox(ctx, os.Args[2:])
 	case "run-honeypots":
 		err = runHoneypots(ctx, os.Args[2:])
+	case "run-location-fixes":
+		err = runLocationFixes(ctx, os.Args[2:])
 	case "run-risk":
 		err = runRisk(ctx, os.Args[2:])
 	case "run-mlab":
@@ -305,7 +313,7 @@ func main() {
 	case "run-rdns-rules":
 		err = runRDNSRules(ctx, os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-vpn, run-ipsum, run-forum-spam, run-c2-feeds, run-threatfox, run-honeypots, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
+		err = fmt.Errorf("unknown command %q (want serve, version, run-asn, run-pdb, run-domains, run-geofeeds, run-bgp, run-tor, run-vpn, run-ipsum, run-forum-spam, run-c2-feeds, run-threatfox, run-honeypots, run-location-fixes, run-risk, run-mlab, run-hosting-ping, run-arin, run-geo, run-rdns, or run-rdns-rules)", command)
 	}
 	if err != nil {
 		slog.Error("openipdata-worker failed", "err", err)
@@ -359,6 +367,11 @@ func newForumSpamPipeline(progress func(string)) *forumspam.Pipeline {
 // newC2FeedsPipeline reads the environment; progress receives log lines.
 func newC2FeedsPipeline(progress func(string)) *c2feeds.Pipeline {
 	return &c2feeds.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress}
+}
+
+// newLocationFixesPipeline reads the environment; progress receives log lines. The feed setting holds a URL and a token.
+func newLocationFixesPipeline(progress func(string)) *locationfixes.Pipeline {
+	return &locationfixes.Pipeline{PGSQL: pgsql(), Feed: env("LOCATION_FIXES_FEED"), Progress: progress}
 }
 
 // newHoneypotPipeline reads the environment; progress receives log lines. The feed list holds URLs and tokens.
@@ -521,6 +534,7 @@ func serve(ctx context.Context) error {
 			syncC2FeedsWorkflow(client),
 			syncThreatFoxWorkflow(client),
 			syncHoneypotsWorkflow(client),
+			syncLocationFixesWorkflow(client),
 			buildRiskDataWorkflow(client),
 			importMLabWorkflow(client),
 			importMLabSitesWorkflow(client),
@@ -956,6 +970,21 @@ func syncHoneypotsWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	)
 	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncHoneypotsInput) (honeypot.SyncOutput, error) {
 		return newHoneypotPipeline(taskLog(ctx)).Sync(ctx)
+	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
+	return wf
+}
+
+// syncLocationFixesWorkflow pulls the visitors' own location reports from the website's collector
+// API into public.location_fixes (collected only, no layer reads them yet). The setting (URL and
+// token) is a secret.
+func syncLocationFixesWorkflow(client *hatchet.Client) *hatchet.Workflow {
+	wf := client.NewWorkflow("sync-location-fixes",
+		hatchet.WithWorkflowDescription("website collector API (LOCATION_FIXES_FEED) -> public.location_fixes (network, position or correction, the site's own answer), then the site deletes what was stored"),
+		hatchet.WithWorkflowCron("27 * * * *"),
+		hatchet.WithWorkflowConcurrency(oneRunLimit("location-fixes")),
+	)
+	wf.NewTask("sync", func(ctx hatchet.Context, _ SyncLocationFixesInput) (locationfixes.SyncOutput, error) {
+		return newLocationFixesPipeline(taskLog(ctx)).Sync(ctx)
 	}, taskRetry(hatchet.WithExecutionTimeout(20*time.Minute))...)
 	return wf
 }
@@ -1623,6 +1652,15 @@ func runHoneypots(ctx context.Context, args []string) error {
 		return fmt.Errorf("run-honeypots: unexpected argument %q", args[0])
 	}
 	_, err := newHoneypotPipeline(cliLog).Sync(ctx)
+	return err
+}
+
+// runLocationFixes runs the sync-location-fixes task once, without Hatchet.
+func runLocationFixes(ctx context.Context, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("run-location-fixes: unexpected argument %q", args[0])
+	}
+	_, err := newLocationFixesPipeline(cliLog).Sync(ctx)
 	return err
 }
 

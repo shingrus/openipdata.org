@@ -1,0 +1,11 @@
+/* The form parts the bulk lookup page and the /fix page share: the look of a field, the padding of a form, the row of buttons and the accent button. */
+form:not(.lookup) :is(textarea,input,select){display:block;width:100%;padding:8px 12px;background:var(--bg);color:var(--text);border:1px solid var(--line-2);border-radius:8px;font:inherit;outline:0}
+form:not(.lookup) :is(textarea,input,select):focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
+form:not(.lookup) :is(textarea,input)::placeholder{color:var(--faint)}
+.bf{padding:16px 20px}
+.bb{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.bb button{height:42px;padding:0 20px;border:0;border-radius:7px;cursor:pointer;background:var(--accent);color:var(--accent-ink);font:600 14px/1 Geist,system-ui,sans-serif;white-space:nowrap}
+@media (max-width:700px){
+  .bf{padding:14px 16px}
+  .bb button{flex:1 1 auto}
+}
