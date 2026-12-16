@@ -43,16 +43,21 @@
 //	          (16 to 200 printable characters, no blank): GET /api/honeypot, GET
 //	          /api/fixes and POST /api/fixes/ack answer a bearer of it. Empty (the
 //	          default) or invalid (one log line) = those features are off. When it is
-//	          empty, HONEYPOT_TOKEN (its old name) is read instead, with one log line.
+//	          empty, HONEYPOT_TOKEN (its old name) is read instead, with one log line;
+//	          when both are set (valid or not) HONEYPOT_TOKEN is ignored (one log line)
+//	          and an invalid MAINTENANCE_TOKEN is never replaced by it.
 //	HONEYPOT  on (default) or off: the honeypot trap. On, with a valid token: hits on
 //	          the trap paths are counted and flushed to Redis every minute and
 //	          /api/honeypot is served; otherwise the trap paths and the endpoint are
-//	          plain 404s.
+//	          plain 404s. A value other than on or off logs one line and leaves
+//	          the honeypot off (it never stops the start).
 //	FIXES     on or off (default off): the location reports. On, with a valid token
 //	          and Redis: the "Use my location" button, the "Wrong location?" links and
 //	          the /fix page are on, new reports are flushed to the Redis stream
 //	          fx:rows every minute and /api/fixes and /api/fixes/ack are served;
-//	          otherwise /fix, /fix/location and the endpoints are plain 404s.
+//	          otherwise /fix, /fix/location and the endpoints are plain 404s. A value
+//	          other than on or off logs one line and leaves it off. FIXES_TOKEN is no
+//	          longer read (a leftover one logs one line).
 //
 // The MMDBs are opened again when their file changes; a missing file only
 // means unknown values on the page. The ASN SQLite file is loaded again when
@@ -810,14 +815,6 @@ func main() {
 	if err != nil {
 		fatal("SHARE", err)
 	}
-	honeypotOn, err := onOff(os.Getenv("HONEYPOT"), true)
-	if err != nil {
-		fatal("HONEYPOT", err)
-	}
-	fixesOn, err := onOff(os.Getenv("FIXES"), false)
-	if err != nil {
-		fatal("FIXES", err)
-	}
 	origin := defaultOrigin
 	if v := os.Getenv("SITE_ORIGIN"); v != "" {
 		o, err := checkOrigin(v)
@@ -842,7 +839,7 @@ func main() {
 	s.useASN(asnSQLite)
 	s.useRisk(riskDB)
 	s.startRanges() // not in newServer, so a test builds the ranges itself and no goroutine races it
-	s.useMaintenance(maintenance{Token: os.Getenv("MAINTENANCE_TOKEN"), OldToken: os.Getenv("HONEYPOT_TOKEN"), Honeypot: honeypotOn, Fixes: fixesOn})
+	s.useMaintenance(maintenanceFromEnv(os.Getenv))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.watch(ctx)

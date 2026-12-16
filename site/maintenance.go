@@ -5,16 +5,43 @@ package main
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
 // maintenance holds the settings of the worker-facing features.
 type maintenance struct {
-	Token    string // MAINTENANCE_TOKEN
-	OldToken string // HONEYPOT_TOKEN, the old name of Token; read only when Token is empty
-	Honeypot bool   // HONEYPOT
-	Fixes    bool   // FIXES
+	Token            string // MAINTENANCE_TOKEN
+	OldToken         string // HONEYPOT_TOKEN, the old name of Token; read only when Token is empty
+	Honeypot         bool   // HONEYPOT
+	HoneypotExplicit bool   // HONEYPOT was set to on (not just the default)
+	Fixes            bool   // FIXES
+}
+
+// maintenanceFromEnv reads the settings. A bad HONEYPOT or FIXES value never
+// stops the start (a restart of the live instance would loop and the updater
+// would mark a good build bad): one log line names the variable, never the
+// value, and the feature is OFF (a mistyped "Off" must never switch a
+// recording feature on). A leftover FIXES_TOKEN is only reported.
+func maintenanceFromEnv(getenv func(string) string) maintenance {
+	m := maintenance{Token: getenv("MAINTENANCE_TOKEN"), OldToken: getenv("HONEYPOT_TOKEN")}
+	if getenv("FIXES_TOKEN") != "" {
+		log.Printf("FIXES_TOKEN is no longer read: remove it (the location reports use MAINTENANCE_TOKEN and FIXES=on)")
+	}
+	var err error
+	if m.Honeypot, err = onOff(getenv("HONEYPOT"), true); err != nil {
+		log.Printf("HONEYPOT is not on or off: honeypot off")
+		m.Honeypot = false
+	} else {
+		m.HoneypotExplicit = getenv("HONEYPOT") == "on"
+	}
+	if m.Fixes, err = onOff(getenv("FIXES"), false); err != nil {
+		log.Printf("FIXES is not on or off: location reports off")
+		m.Fixes = false
+	}
+	return m
 }
 
 // validMaintenanceToken says the token is a usable secret: long enough, printable, no blank.
@@ -36,15 +63,37 @@ func validMaintenanceToken(v string) bool {
 func (s *server) useMaintenance(m maintenance) {
 	s.hp, s.fx = nil, nil
 	name, token := "MAINTENANCE_TOKEN", m.Token
-	if token == "" && m.OldToken != "" {
+	switch {
+	case token == "" && m.OldToken != "":
 		name, token = "HONEYPOT_TOKEN", m.OldToken
 		log.Printf("HONEYPOT_TOKEN is the old name of MAINTENANCE_TOKEN: rename it in the env file")
+	case token != "" && m.OldToken != "":
+		// never a fallback when MAINTENANCE_TOKEN is set, even invalid: the old
+		// secret must not keep opening the endpoints after a rotation
+		log.Printf("HONEYPOT_TOKEN is ignored (MAINTENANCE_TOKEN is set): remove it")
 	}
 	if token == "" {
+		if m.Fixes {
+			log.Printf("FIXES is on but MAINTENANCE_TOKEN is empty: no location reports")
+		}
+		if m.HoneypotExplicit {
+			log.Printf("HONEYPOT is on but MAINTENANCE_TOKEN is empty: no honeypot")
+		}
 		return
 	}
 	if !validMaintenanceToken(token) {
-		log.Printf("%s is not %d to %d printable characters without blanks: no honeypot, no location reports", name, hpMinToken, hpMaxToken)
+		var off []string
+		if m.HoneypotExplicit {
+			off = append(off, "no honeypot")
+		}
+		if m.Fixes {
+			off = append(off, "no location reports")
+		}
+		msg := fmt.Sprintf("%s is not %d to %d printable characters without blanks", name, hpMinToken, hpMaxToken)
+		if len(off) > 0 {
+			msg += ": " + strings.Join(off, ", ")
+		}
+		log.Print(msg)
 		return
 	}
 	hash := sha256.Sum256([]byte(token))
