@@ -6,7 +6,7 @@ package main
 // COLLECTS. The flow is the honeypot's: new rows wait in memory, every minute
 // they go to the Redis stream fx:rows in one pipelined batch, and the worker
 // pulls them through GET /api/fixes and tells us to delete what it has stored
-// (POST /api/fixes/ack). Off unless FIXES_TOKEN is valid and Redis is set; off
+// (POST /api/fixes/ack). Off unless FIXES is on, MAINTENANCE_TOKEN is valid and Redis is set; off
 // means no button, no link, and /fix, /fix/location and the endpoints answer
 // as an unknown path.
 //
@@ -101,7 +101,7 @@ type fxRep struct {
 }
 
 type fixes struct {
-	token [sha256.Size]byte // hash of FIXES_TOKEN, compared in constant time
+	token [sha256.Size]byte // hash of the maintenance token, compared in constant time
 	now   func() time.Time
 
 	mu      sync.Mutex
@@ -114,23 +114,6 @@ type fixes struct {
 	minuteN int   // rows admitted in that minute
 
 	done chan struct{} // closed when run has made its last flush
-}
-
-// useFixes turns the location reports on (a valid token and Redis) or leaves them off.
-func (s *server) useFixes(token string) {
-	s.fx = nil
-	if token == "" {
-		return
-	}
-	if !validHoneypotToken(token) {
-		log.Printf("FIXES_TOKEN is not %d to %d printable characters without blanks: no location reports", hpMinToken, hpMaxToken)
-		return
-	}
-	if s.redis == nil {
-		log.Printf("FIXES_TOKEN is set but there is no Redis: no location reports")
-		return
-	}
-	s.fx = &fixes{token: sha256.Sum256([]byte(token)), now: func() time.Time { return s.now() }, reps: map[string]*fxRep{}, done: make(chan struct{})}
 }
 
 // fixesOn reports whether the location reports are on.

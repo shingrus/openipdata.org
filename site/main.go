@@ -39,16 +39,20 @@
 //	SITE_ORIGIN  origin of the share links, the canonical URLs, robots.txt and the
 //	          sitemaps (default https://openipdata.org; an absolute https URL
 //	          without path).
-//	HONEYPOT_TOKEN  secret of the honeypot trap (16 to 200 printable characters): with
-//	          it set, hits on the trap paths are counted and flushed to Redis every
-//	          minute, and GET /api/honeypot answers a bearer of the token; empty
-//	          (the default) = off, the trap paths and the endpoint are plain 404s.
-//	FIXES_TOKEN  secret of the location reports (16 to 200 printable characters, like
-//	          HONEYPOT_TOKEN): with it set (and Redis), the "Use my location" button,
-//	          the "Wrong location?" links and the /fix page are on, new reports are
-//	          flushed to the Redis stream fx:rows every minute, and GET /api/fixes and
-//	          POST /api/fixes/ack answer a bearer of the token; empty (the default) =
-//	          off, /fix, /fix/location and the endpoints are plain 404s.
+//	MAINTENANCE_TOKEN  the one secret of every endpoint the worker calls on the site
+//	          (16 to 200 printable characters, no blank): GET /api/honeypot, GET
+//	          /api/fixes and POST /api/fixes/ack answer a bearer of it. Empty (the
+//	          default) or invalid (one log line) = those features are off. When it is
+//	          empty, HONEYPOT_TOKEN (its old name) is read instead, with one log line.
+//	HONEYPOT  on (default) or off: the honeypot trap. On, with a valid token: hits on
+//	          the trap paths are counted and flushed to Redis every minute and
+//	          /api/honeypot is served; otherwise the trap paths and the endpoint are
+//	          plain 404s.
+//	FIXES     on or off (default off): the location reports. On, with a valid token
+//	          and Redis: the "Use my location" button, the "Wrong location?" links and
+//	          the /fix page are on, new reports are flushed to the Redis stream
+//	          fx:rows every minute and /api/fixes and /api/fixes/ack are served;
+//	          otherwise /fix, /fix/location and the endpoints are plain 404s.
 //
 // The MMDBs are opened again when their file changes; a missing file only
 // means unknown values on the page. The ASN SQLite file is loaded again when
@@ -177,8 +181,8 @@ type server struct {
 	origins    []string  // origins of V4_URL and V6_URL
 	zone       string    // names of the DNS row are <token>.<zone>; empty = no DNS row
 	redis      *redisClient
-	hp         *honeypot                  // the trap paths; nil = off (HONEYPOT_TOKEN)
-	fx         *fixes                     // the location reports; nil = off (FIXES_TOKEN, and Redis)
+	hp         *honeypot                  // the trap paths; nil = off (HONEYPOT, MAINTENANCE_TOKEN)
+	fx         *fixes                     // the location reports; nil = off (FIXES, MAINTENANCE_TOKEN, and Redis)
 	share      bool                       // SHARE: save a snapshot of every visit and serve /report/<id> (needs Redis)
 	origin     string                     // SITE_ORIGIN: the origin of the share links
 	seo        atomic.Pointer[seoStatic]  // robots.txt, llms.txt, openapi.json and the fixed sitemaps for s.origin
@@ -690,6 +694,19 @@ func validHeaderName(n string) bool {
 	return true
 }
 
+// onOff reads an on/off setting: empty is the default, anything but on or off is an error.
+func onOff(v string, def bool) (bool, error) {
+	switch v {
+	case "":
+		return def, nil
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, errors.New("must be on or off")
+}
+
 func fatal(name string, err error) {
 	fmt.Fprintf(os.Stderr, "openipdata-site: %s: %v\n", name, err)
 	os.Exit(2)
@@ -789,13 +806,17 @@ func main() {
 		log.Printf("CF_ANALYTICS_TOKEN is not 32 lower-case hex characters: no analytics beacon")
 	}
 
-	shareOn := true
-	switch os.Getenv("SHARE") {
-	case "", "on":
-	case "off":
-		shareOn = false
-	default:
-		fatal("SHARE", errors.New("must be on or off"))
+	shareOn, err := onOff(os.Getenv("SHARE"), true)
+	if err != nil {
+		fatal("SHARE", err)
+	}
+	honeypotOn, err := onOff(os.Getenv("HONEYPOT"), true)
+	if err != nil {
+		fatal("HONEYPOT", err)
+	}
+	fixesOn, err := onOff(os.Getenv("FIXES"), false)
+	if err != nil {
+		fatal("FIXES", err)
 	}
 	origin := defaultOrigin
 	if v := os.Getenv("SITE_ORIGIN"); v != "" {
@@ -821,8 +842,7 @@ func main() {
 	s.useASN(asnSQLite)
 	s.useRisk(riskDB)
 	s.startRanges() // not in newServer, so a test builds the ranges itself and no goroutine races it
-	s.useHoneypot(os.Getenv("HONEYPOT_TOKEN"))
-	s.useFixes(os.Getenv("FIXES_TOKEN"))
+	s.useMaintenance(maintenance{Token: os.Getenv("MAINTENANCE_TOKEN"), OldToken: os.Getenv("HONEYPOT_TOKEN"), Honeypot: honeypotOn, Fixes: fixesOn})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.watch(ctx)

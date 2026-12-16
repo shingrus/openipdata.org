@@ -259,10 +259,10 @@ func TestScriptTextRejectsEmpty(t *testing.T) {
 // (19849 and 17967, 7212 and 6314 gzipped, before).
 func TestVisitorPageSize(t *testing.T) {
 	s := fillServer(t, u4, u6)
-	s.useRisk("testdata/lookup-risk.mmdb")     // the Risk panel is on the page
-	s.useBeacon("", "127.0.0.1:1")             // the location reports are on: the Wrong location? link, the Use my location button and geo.js
-	s.useFixes("a-long-random-token-for-size") // (Redis is never asked: a page view writes nothing)
-	s.share = false                            // the limits below are for the page without the Share button (it needs Redis, which this server did not have)
+	s.useRisk("testdata/lookup-risk.mmdb")                                            // the Risk panel is on the page
+	s.useBeacon("", "127.0.0.1:1")                                                    // the location reports are on: the Wrong location? link, the Use my location button and geo.js
+	s.useMaintenance(maintenance{Token: "a-long-random-token-for-size", Fixes: true}) // (Redis is never asked: a page view writes nothing)
+	s.share = false                                                                   // the limits below are for the page without the Share button (it needs Redis, which this server did not have)
 	for _, c := range []struct {
 		addr     string
 		max, gzm int

@@ -3,7 +3,7 @@ package main
 // The honeypot trap: a few paths that only scanners ask for. A hit from a public
 // address is counted in memory (no write per request); every minute the counts
 // go to Redis in one pipelined batch and are forgotten here. The worker's
-// collector reads them back through GET /api/honeypot. Off unless HONEYPOT_TOKEN
+// collector reads them back through GET /api/honeypot. Off unless HONEYPOT is on and MAINTENANCE_TOKEN
 // is set. A trap path answers exactly like any unknown path, and no address is
 // ever logged.
 
@@ -55,7 +55,7 @@ type hpEntry struct {
 }
 
 type honeypot struct {
-	token [sha256.Size]byte // hash of HONEYPOT_TOKEN, compared in constant time
+	token [sha256.Size]byte // hash of the maintenance token, compared in constant time
 	now   func() time.Time
 
 	mu      sync.Mutex
@@ -63,33 +63,6 @@ type honeypot struct {
 	dropped uint64 // hits of new addresses over the cap
 
 	done chan struct{} // closed when run has made its last flush
-}
-
-// validHoneypotToken says the token is a usable secret: long enough, printable, no blank.
-func validHoneypotToken(v string) bool {
-	if len(v) < hpMinToken || len(v) > hpMaxToken {
-		return false
-	}
-	for i := 0; i < len(v); i++ {
-		if v[i] <= ' ' || v[i] > '~' {
-			return false
-		}
-	}
-	return true
-}
-
-// useHoneypot turns the trap on (a valid token) or leaves it off.
-func (s *server) useHoneypot(token string) {
-	if token == "" {
-		s.hp = nil
-		return
-	}
-	if !validHoneypotToken(token) {
-		log.Printf("HONEYPOT_TOKEN is not %d to %d printable characters without blanks: no honeypot", hpMinToken, hpMaxToken)
-		s.hp = nil
-		return
-	}
-	s.hp = &honeypot{token: sha256.Sum256([]byte(token)), now: s.now, m: map[string]*hpEntry{}, done: make(chan struct{})}
 }
 
 func hasAnyPrefix(p string, l ...string) bool {

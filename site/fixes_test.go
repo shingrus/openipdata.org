@@ -195,7 +195,7 @@ func fixServer(t *testing.T, token string) (*server, *fxRedis, *time.Time) {
 	clock := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return clock }
 	s.useBeacon("", m.addr)
-	s.useFixes(token)
+	s.useMaintenance(maintenance{Token: token, Fixes: true})
 	return s, m, &clock
 }
 
@@ -252,7 +252,7 @@ func TestFixValidToken(t *testing.T) {
 	}
 	// no Redis: off
 	s := fixtureServer(t)
-	s.useFixes(fxTok)
+	s.useMaintenance(maintenance{Token: fxTok, Fixes: true})
 	if s.fixesOn() {
 		t.Error("on without Redis")
 	}

@@ -211,7 +211,7 @@ func hpServer(t *testing.T, token string) (*server, *hpRedis, *time.Time) {
 	clock := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return clock }
 	s.useBeacon("", m.addr)
-	s.useHoneypot(token)
+	s.useMaintenance(maintenance{Token: token, Honeypot: true})
 	return s, m, &clock
 }
 
