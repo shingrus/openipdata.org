@@ -1,5 +1,5 @@
 {{template "top" .}}<section class="panel">
-<div class="head"><h1>Wrong location?</h1></div>
+<div class="head{{if .Geo}} hs{{end}}"><h1>Wrong location?</h1>{{if .Geo}}<button class="sh" id="geo" type="button" hidden>Use my location</button>{{end}}</div>
 {{if .Sent}}<p class="msg">Thanks</p>
 {{else}}{{if .Msg}}<p class="msg">{{.Msg}}</p>
 {{end}}<form method="post" action="/fix">
@@ -13,6 +13,6 @@
 </dl>
 <div class="bf"><div class="bb"><button type="submit">Send</button></div></div>
 </form>
-<p class="note">Kept: the network, not the address. A shared position is rounded to about 1 km.</p>
+<p class="note">Kept: the network, not the address.{{if .Geo}}<span id="geo-n" hidden> Your location: your own network, to ~1 km.</span>{{end}}</p>
 {{end}}</section>
 {{template "bottom" .}}

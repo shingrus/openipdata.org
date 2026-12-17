@@ -112,6 +112,7 @@ func TestStylePartsFollowThePage(t *testing.T) {
 		{`<svg class="map"`, ".place svg.map{position:absolute"},
 		{`class="cp"`, ".cp{"},
 		{`<dd class="br"`, "dd.br{"},
+		{`class="sh"|<dd class="br"`, ".sh,.hd{height:26px"}, // btn.css: the Share, Headers and Use my location buttons (the visitor's own page and the /fix page)
 		{`class="acc"`, ".acc{"},
 		{`<div class="cells">`, ".cells{display:grid"}, // the ASN pages (band and cells) and the Network panel of the home and lookup page
 		{`class="apip"`, ".apip{"},

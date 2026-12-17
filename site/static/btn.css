@@ -1,0 +1,7 @@
+/* The buttons the visitor's own page and the /fix page share: Share, Headers and "Use my location" (the script shows them later). */
+.head.hs{min-height:48px} /* room for the button, which the script shows later */
+.sh,.hd{height:26px;min-width:92px;padding:0 10px;border:1px solid var(--line-2);border-radius:6px;background:var(--raised);color:var(--muted);cursor:pointer;
+  font:500 12px/1 Geist,system-ui,sans-serif;letter-spacing:0;text-transform:none;white-space:nowrap}
+.sh:hover,.hd:hover{color:var(--text)}
+.sh{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.sh[hidden],.hd[hidden]{display:none}

@@ -68,6 +68,9 @@ var fixLinkSrc string
 //go:embed static/form.css
 var formSrc string
 
+//go:embed static/btn.css
+var btnSrc string
+
 var (
 	styleCSS   = cssText(styleSrc)
 	liveCSS    = cssText(liveSrc)
@@ -86,6 +89,7 @@ var (
 	riskCSS    = cssText(riskSrc)
 	fixLinkCSS = cssText(fixLinkSrc)
 	formCSS    = cssText(formSrc)
+	btnCSS     = cssText(btnSrc)
 )
 
 // homeCSS is the style of a home or lookup page: only the parts this view
@@ -103,7 +107,7 @@ func (v *view) homeCSS() template.CSS {
 			css += liveCSS
 		}
 		if p.Share || p.Br != nil || p.Geo || v.Fill || v.Res {
-			css += visitorCSS
+			css += btnCSS + visitorCSS
 		}
 		if p.Fix != "" {
 			css += fixLinkCSS
@@ -144,7 +148,7 @@ func cssText(src string) string {
 // body), static/resolver.js (fills the DNS row, after fill.js), static/panel.js
 // (the copy buttons, last but one; only on a page that has them) and
 // static/share.js (the Share button; only on the visitor's own page) and
-// static/geo.js (the "Use my location" button, last; only on the visitor's own page, when the location reports are on).
+// static/geo.js (the "Use my location" button, last; only on the visitor's own page and the /fix form page, when the location reports are on and the visitor's own address is public).
 // They are put into the page inline, and their sha256 goes into the CSP, so
 // both use the very same string from scriptText(). Never built from request
 // data.
@@ -240,7 +244,7 @@ type pageBase struct {
 	PnlJS           template.JS
 	Share           bool // the page has the Share button for shareJS (after panelJS)
 	ShareJS         template.JS
-	Geo             bool // the page has the "Use my location" button for geoJS (the visitor's own page, location reports on)
+	Geo             bool // the page has the "Use my location" button for geoJS (the visitor's own page and the /fix form page, location reports on, own public address)
 	GeoJS           template.JS
 	ChartJS         template.JS // hover cursor of the score history chart; empty = no script
 	CSS             template.CSS

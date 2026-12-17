@@ -207,6 +207,7 @@ type server struct {
 	cmp        cmpCache                   // the rendered /geolite2-alternative page
 	blog       blogCache                  // the rendered /blog pages
 	shareMu    [64]sync.Mutex             // updates of one report run one after another (see updateReport)
+	cspGeo     string                     // csp of the /fix page with the "Use my location" button: geo.js and connect-src 'self' only
 	cspPnl     [16]string                 // csp of a page that has panel.js, by fill (1), res (2), the Share button (4) and the "Use my location" button (8)
 	public     func(netip.Addr) bool
 	world      *world           // country outlines for the map, decoded once at start
@@ -245,6 +246,8 @@ func (s *server) buildCSP() {
 		s.cspRes = cspWith(nil, s.zone)
 		s.cspBoth = cspWith(s.origins, s.zone)
 	}
+	// The /fix page with the "Use my location" button: geo.js and connect-src 'self' only.
+	s.cspGeo = cspFor(nil, "", false, false, true)
 	// The same four with panel.js, and the four again for the page with the Share button
 	// (its POST goes to the same origin), and all eight again for the page with the
 	// "Use my location" button (same).
@@ -268,7 +271,7 @@ func (s *server) pageCSP(fill, res, pnl, share bool) string {
 }
 
 // pageCSPGeo is pageCSP for a page that may also have the "Use my location"
-// button (geo is only ever set together with pnl).
+// button (here geo is only ever set together with pnl: the /fix page uses s.cspGeo).
 func (s *server) pageCSPGeo(fill, res, pnl, share, geo bool) string {
 	if pnl {
 		i := 0

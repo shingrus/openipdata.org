@@ -719,7 +719,7 @@ func TestFixPage(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	for _, not := range []string{`rel="canonical"`, `name="description"`, `og:`, "Thanks"} {
+	for _, not := range []string{`rel="canonical"`, `name="description"`, `og:`, `<p class="msg">Thanks`} {
 		if strings.Contains(b, not) {
 			t.Errorf("page has %q", not)
 		}
@@ -760,6 +760,53 @@ func TestFixPage(t *testing.T) {
 	for _, p := range []string{"/sitemap.xml", "/sitemap-index.xml", "/sitemap-pages.xml", "/robots.txt", "/llms.txt"} {
 		if strings.Contains(fxReq(s, "GET", p, "", "").Body.String(), "/fix") {
 			t.Errorf("%s names /fix", p)
+		}
+	}
+}
+
+// The /fix form has the "Use my location" button of the visitor's own page, for the
+// visitor's own public address only, and never on the thanks.
+func TestFixPageGeoButton(t *testing.T) {
+	s, _, _ := fixServer(t, fxTok)
+	w := fxReq(s, "GET", "/fix?ip=198.51.100.7", "", "203.0.113.9") // the ip field names another network: the button still reports the visitor's own
+	b := w.Body.String()
+	for _, want := range []string{`<div class="head hs"><h1>Wrong location?</h1><button class="sh" id="geo" type="button" hidden>Use my location</button></div>`,
+		`<span id="geo-n" hidden>`, "<script>" + geoJS + "</script>", ".sh,.hd{height:26px", ".head.hs{min-height:48px}"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("/fix lacks %q", want)
+		}
+	}
+	for _, not := range []string{"dd.br{", "#dns{", ".place .fx{", ".sh svg", shareJS, panelJS} {
+		if strings.Contains(b, not) {
+			t.Errorf("/fix carries %.30q", not)
+		}
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, scriptHash(geoJS)) || !strings.Contains(csp, "connect-src 'self'") || csp != s.cspGeo || csp != cspFor(nil, "", false, false, true) || strings.Contains(csp, scriptHash(panelJS)) || strings.Count(csp, "sha256-") != 3 {
+		t.Errorf("csp %s", csp)
+	}
+	hashes := regexp.MustCompile(`'sha256-[^']+'`).FindAllString(csp, -1)
+	for _, sc := range regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindAllStringSubmatch(b, -1) {
+		if !strings.Contains(strings.Join(hashes, " "), scriptHash(sc[1])) {
+			t.Errorf("script not in the policy: %.40s", sc[1])
+		}
+	}
+	// a form shown again after a bad field has it too
+	if w := fxReq(s, "POST", "/fix", "ip=nope&country=PT", "203.0.113.9"); w.Code != 400 || !strings.Contains(w.Body.String(), `id="geo"`) {
+		t.Errorf("bad post: %d", w.Code)
+	}
+	if a := netip.MustParseAddr("2002:cb00:7109::1"); !s.public(a) || s.fxPublic(a) { // the server's own check accepts it: only fx6to4 refuses it
+		t.Fatal("the 6to4 test address must be public for s.public and refused by fxPublic")
+	}
+	// no button and no script: the thanks, a 6to4, a private and an unknown visitor
+	for _, c := range []struct{ name, target, ip string }{
+		{"thanks", "/fix?sent=1", "203.0.113.9"}, {"6to4", "/fix", "2002:cb00:7109::1"}, {"private", "/fix", "10.1.2.3"}, {"unknown", "/fix", ""},
+	} {
+		w := fxReq(s, "GET", c.target, "", c.ip)
+		b, csp := w.Body.String(), w.Header().Get("Content-Security-Policy")
+		if w.Code != 200 || strings.Contains(b, `id="geo"`) || strings.Contains(b, `id="geo-n"`) || strings.Contains(b, geoJS) || strings.Contains(b, ".hd") ||
+			strings.Contains(csp, scriptHash(geoJS)) || strings.Contains(csp, "connect-src") || csp != s.csp {
+			t.Errorf("%s: the page offers the button: %d %s", c.name, w.Code, csp)
 		}
 	}
 }

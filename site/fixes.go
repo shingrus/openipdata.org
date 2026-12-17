@@ -504,6 +504,10 @@ type fixView struct {
 
 var fixPageCSS = template.CSS(styleCSS + rowsCSS + formCSS)
 
+// fixGeoCSS is the style of the /fix page with the "Use my location" button:
+// the button parts the visitor's own page shares (btnCSS).
+var fixGeoCSS = template.CSS(styleCSS + rowsCSS + formCSS + btnCSS)
+
 // fixCountries is the country list of the site (the countries of the ASN
 // data), by name.
 func fixCountries(d *asnData) []fixCountry {
@@ -522,15 +526,19 @@ func fixCountries(d *asnData) []fixCountry {
 
 func (s *server) renderFix(w http.ResponseWriter, r *http.Request, code int, v *fixView) {
 	v.pageBase = pageBase{HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: fixPageCSS, Title: fxTitle, NoIndex: true}
+	csp := s.csp
 	if v.Sent {
 		v.CSS = template.CSS(styleCSS) // the thanks has no rows and no form
+	} else if a, ok := clientAddr(r, s.realIP); ok && s.fxPublic(a) { // the visitor's own network, whatever the ip field says; not 6to4: nothing would be kept
+		v.Geo, v.GeoJS, v.CSS = true, template.JS(geoJS), fixGeoCSS
+		csp = s.cspGeo
 	}
 	body, err := render(s.tmpl, "fix.html", v)
 	if err != nil {
 		plain(w, http.StatusInternalServerError, "error\n")
 		return
 	}
-	pageHeaders(w.Header(), s.csp)
+	pageHeaders(w.Header(), csp)
 	w.Header().Set("Cache-Control", "no-store")
 	writeBody(w, r, code, "text/html; charset=utf-8", body)
 }
