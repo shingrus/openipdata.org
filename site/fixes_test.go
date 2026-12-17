@@ -1383,3 +1383,30 @@ func TestFixCollectorOddEntries(t *testing.T) {
 		t.Errorf("15 digits: %d", w.Code)
 	}
 }
+
+// The flag "unknown" says the risk answer is not a complete "no": no risk file, or a file whose
+// skipped list holds a collector behind tor, vpn, relay, hosting or cloud. The real flags stay.
+// A clean lookup with every collector present gives none.
+func TestFixRiskUnknown(t *testing.T) {
+	s, _, _ := fixServer(t, fxTok)
+	hit := netip.MustParseAddr("203.0.113.9")      // hosting and tor in lookup-risk.mmdb
+	clean := netip.MustParseAddr("198.51.100.200") // not in lookup-risk.mmdb
+	if got := s.fixRisk(hit); !reflect.DeepEqual(got, []string{"unknown"}) {
+		t.Errorf("no risk file: %v", got)
+	}
+	s.useRisk("testdata/lookup-risk.mmdb")
+	if got := s.fixRisk(hit); !reflect.DeepEqual(got, []string{"hosting", "tor"}) {
+		t.Errorf("complete file, flags: %v", got)
+	}
+	if got := s.fixRisk(clean); got != nil {
+		t.Errorf("complete file, clean address: %v", got)
+	}
+	s.useRisk("testdata/lookup-risk-skipped.mmdb") // skipped: botnet, tor, vpn
+	if got := s.fixRisk(clean); !reflect.DeepEqual(got, []string{"unknown"}) {
+		t.Errorf("skipped file, clean address: %v", got)
+	}
+	// The real flags are kept, sorted, with unknown in its place.
+	if got := s.fixRisk(hit); !reflect.DeepEqual(got, []string{"hosting", "unknown"}) {
+		t.Errorf("skipped file, flagged address: %v", got)
+	}
+}

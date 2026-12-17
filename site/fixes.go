@@ -2,8 +2,8 @@ package main
 
 // Location reports (decided 2026-12-15, docs/decisions/location-fixes.md): a
 // visitor can tell us where an address really is, from the browser's position
-// (POST /fix/location, sent by geo.js) or by the form on /fix. This only
-// COLLECTS. The flow is the honeypot's: new rows wait in memory, every minute
+// (POST /fix/location, sent by geo.js) or by the form on /fix. The site only
+// COLLECTS; the worker's build-geo-data reads the browser rows (layer 75-location-fixes). The flow is the honeypot's: new rows wait in memory, every minute
 // they go to the Redis stream fx:rows in one pipelined batch, and the worker
 // pulls them through GET /api/fixes and tells us to delete what it has stored
 // (POST /api/fixes/ack). Off unless FIXES is on, MAINTENANCE_TOKEN is valid and Redis is set; off
@@ -384,12 +384,27 @@ func fxText(s string, max int) string {
 	return clip(strings.Join(strings.Fields(s), " "), max)
 }
 
-// fixRisk are the flags the risk file says are true for the address, sorted;
-// none for an address with no flag or when the file is not loaded.
+// fixRiskCollectors are the names of the risk file's "skipped" list (the flags the collector could
+// not read) behind the flags tor, vpn and relay, which the location layer of the build filters on.
+// hosting never appears there (the collect fails instead) and a cloud provider that failed is not
+// written to the file at all, so a cloud address can then come out clean (a known gap).
+var fixRiskCollectors = []string{"relay", "tor", "vpn"}
+
+// fixRisk are the flags the risk file says are true for the address, sorted. The flag "unknown"
+// is added (among the real ones) when the answer is not a complete "no": the risk file is not
+// loaded, the lookup failed, or the file's skipped list holds tor, vpn or relay. A clean lookup with every one of those collectors present gives none, so no
+// flag means clean for a row written from now on. The names tor, vpn, relay, hosting, cloud and
+// unknown are read by hatchet/geo/locationfixes.go (fixRiskSkip, fixRiskUnknown); keep them equal.
 func (s *server) fixRisk(a netip.Addr) []string {
 	rec, st := s.riskCheck(a)
-	if st == riskUnknown {
-		return nil
+	unknown := st == riskUnknown
+	if !unknown {
+		skipped := s.risk.skipped()
+		for _, name := range fixRiskCollectors {
+			if skipped[name] {
+				unknown = true
+			}
+		}
 	}
 	var f []string
 	for _, c := range []struct {
@@ -398,7 +413,7 @@ func (s *server) fixRisk(a netip.Addr) []string {
 	}{
 		{"abuse", rec.Abuse}, {"attacker", rec.Attacker}, {"botnet", rec.Botnet || rec.BotnetFamily != ""},
 		{"cloud", rec.CloudProvider != ""}, {"hosting", rec.Hosting}, {"relay", rec.Relay}, {"spam", rec.Spam},
-		{"tor", rec.Tor || rec.TorExit}, {"unannounced", rec.Unannounced}, {"vpn", rec.VPN},
+		{"tor", rec.Tor || rec.TorExit}, {"unannounced", rec.Unannounced}, {"unknown", unknown}, {"vpn", rec.VPN},
 	} {
 		if c.on {
 			f = append(f, c.name)

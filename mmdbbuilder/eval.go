@@ -1127,6 +1127,9 @@ func regionalKey(country, admin1, city string) string {
 // full-list place, and settles a name that is ambiguous country-wide. In every other case (no
 // region, an unknown region, no place of that name in that admin1, or the regional place is
 // the default) usedRegion is "".
+//
+// hatchet/geo readFixPlaces repeats which place this function gives a name (the owner of the
+// name in the country, for the US in the state); change one, change the other.
 func (g geoNames) placeIn(country, region, city string) (p gnPlace, usedRegion string, ok bool) {
 	def, defOK := g.placeFull(country, city)
 	if admin1 := g.admin1Of(country, region); admin1 != "" {
@@ -1175,6 +1178,9 @@ func loadGeoNamesFolded(path string, withFold bool) (geoNames, foldedNames, erro
 // withRegions also indexes the places of the countries of regionAdmin1 by their admin1 code
 // (GeoNames field 10) in the same pass, with the same names and the same collision rule
 // (only "geo" and "convert" ask for it).
+//
+// hatchet/geo readFixPlaces repeats the name index and the owner rule of this function (the
+// 75-location-fixes layer uses only places that own their name); change one, change the other.
 func loadGeoNamesOpts(path string, withFold, withRegions bool) (geoNames, foldedNames, error) {
 	f, err := os.Open(path)
 	if err != nil {

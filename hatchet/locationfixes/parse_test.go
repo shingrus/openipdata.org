@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,21 @@ func TestGoodRows(t *testing.T) {
 	}
 	if p.Rows[2].City != nil || p.Rows[2].Note != nil || p.Rows[3].Prefix.Bits() != 32 || p.Rows[4].GeoCountry != nil || p.Rows[4].ASN != nil || p.Rows[4].Risk != nil {
 		t.Errorf("optional fields %+v %+v %+v", p.Rows[2], p.Rows[3], p.Rows[4])
+	}
+}
+
+// The site's flag "unknown" (the risk answer was not a complete "no") is a flag like the others: it
+// is accepted, alone or with real flags, in sorted order, and stored as it is.
+func TestUnknownRiskFlag(t *testing.T) {
+	p, err := parsePage(strings.NewReader(pageJSON(false,
+		with(browserRow(), "risk", []string{"unknown"}),
+		with(browserRow(), "id", "1765800000001-0", "risk", []string{"hosting", "unknown", "vpn"}),
+		with(browserRow(), "id", "1765800000002-0", "risk", []string{"vpn", "unknown"}))), testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Rows) != 2 || len(p.Bad) != 1 || p.Bad[badRisk] != 1 || !slices.Equal(p.Rows[0].Risk, []string{"unknown"}) || !slices.Equal(p.Rows[1].Risk, []string{"hosting", "unknown", "vpn"}) {
+		t.Errorf("%+v", p)
 	}
 }
 

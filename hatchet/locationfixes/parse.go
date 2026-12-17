@@ -39,7 +39,9 @@ const (
 )
 
 var (
-	idPattern   = regexp.MustCompile(`^[0-9]{1,15}-[0-9]{1,10}$`)
+	idPattern = regexp.MustCompile(`^[0-9]{1,15}-[0-9]{1,10}$`)
+	// flagPattern is a risk flag name; any such name is kept, "unknown" (the site could not
+	// read a collector behind tor, vpn, relay, hosting or cloud) included.
 	flagPattern = regexp.MustCompile(`^[a-z_]{1,32}$`)
 	// A coordinate has at most 2 decimals and no exponent.
 	coordPattern = regexp.MustCompile(`^-?[0-9]{1,3}(\.[0-9]{1,2})?$`)

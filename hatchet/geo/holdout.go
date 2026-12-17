@@ -313,6 +313,12 @@ func (p *Pipeline) prepareHoldout(ctx context.Context, dir string) (mmdbPath, tr
 		replace[GitHubFeedsLayer] = ""
 		summary += "; " + GitHubFeedsLayer + " left out: a copy of a held-out feed could be in it"
 	}
+	// The location fixes layer is left out: a browser city replaces a geofeed city of the same
+	// country, so it would change the answer for the held-out feeds the score is measured on.
+	if _, err := os.Stat(filepath.Join(p.layersDir(), LocationFixesLayer)); err == nil {
+		replace[LocationFixesLayer] = ""
+		summary += "; " + LocationFixesLayer + " left out: a browser city would replace the held-out geofeed city"
+	}
 	mmdbPath = filepath.Join(dir, "holdout.mmdb")
 	// The ASN main city fill is recomputed by the builder from this build's own merged
 	// result, so the held-out feeds never reach it.

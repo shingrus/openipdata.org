@@ -81,6 +81,14 @@
 //	              may change a country (-within-first); skipped while none qualifies
 //	70-geofeeds   geofeed rows from sync-geofeeds (private R2); a row broader than one
 //	              RIR block is skipped
+//	75-location-fixes  build-geo-data reads public.location_fixes (sync-location-fixes' table, never
+//	              written here): the nearest GeoNames place (at most 30 km, in the country our
+//	              database showed the visitor, owning its name the way the builder places it) of
+//	              each browser location report (accuracy at most 2 km, at most 180 days old, not
+//	              from a tor, vpn, relay, hosting or cloud address) of a /24 or /48, the city most
+//	              reports of a prefix name; applied only where the earlier layers give the same
+//	              country, so it replaces a geofeed city of that country; skipped while the
+//	              table or GeoNames is missing or no report gives a city; internal, never uploaded
 //
 // The layers directory is emptied at the start of each Download and the build
 // passes whatever files are in it: the file name is the order, and layerRules
@@ -193,13 +201,16 @@ var layerRules = map[string]string{
 	ASNFeedLayer:      "-same-country",
 	GitHubFeedsLayer:  "-same-country",
 	BGPLayer:          "-same-country",
+	// the owner's choice (2026-12-17): a browser location report changes the city only where
+	// the earlier layers give the same country, and it comes after 70-geofeeds
+	LocationFixesLayer: "-same-country",
 }
 
 // optionalLayers may be missing: a run without one is reported in
 // Source.SkippedLayers. Every other layer is required: a run without it fails.
 // Only this list and r2Layers know about layers, and only for reporting;
 // the build takes whatever files the directory holds.
-var optionalLayers = []string{BGPLayer, RDNSWideLayer, MLabSitesLayer, MLabLayer, MLabRouterLayer, ARINLayer, WhoisTextLayer, ASNFeedLayer, GitHubFeedsLayer, HostingLayer, IXLayer, WhoisLayer, RDNSLayer, RDNSNamesLayer, CloudRegionsLayer}
+var optionalLayers = []string{BGPLayer, RDNSWideLayer, MLabSitesLayer, MLabLayer, MLabRouterLayer, ARINLayer, WhoisTextLayer, ASNFeedLayer, GitHubFeedsLayer, HostingLayer, IXLayer, WhoisLayer, RDNSLayer, RDNSNamesLayer, CloudRegionsLayer, LocationFixesLayer}
 
 // r2Layers are the layer files that sync-geofeeds uploads; Download fetches
 // them as they are. One that is missing or older than rowsMaxAge also skips
@@ -235,6 +246,8 @@ type Pipeline struct {
 	readAnnounced    func(ctx context.Context) ([]asnPrefix, error)
 	readOrgCities    func(ctx context.Context) ([]orgCityRow, bool, error)
 	heldOutURLs      func(ctx context.Context) (map[string]int64, error)
+	readFixes        func(ctx context.Context) ([]fixReport, error)
+	fixesTimeout     time.Duration
 }
 
 // Source is what Download prepared for the run.
@@ -279,6 +292,13 @@ type Source struct {
 	BGPCut          string `json:"bgp_cut,omitempty"`
 	BGPCutSmallCity int    `json:"bgp_cut_small_city"`
 	BGPCutBigASN    int    `json:"bgp_cut_big_asn"`
+	// LocationFixesRead is the number of browser location reports the 75-location-fixes layer read,
+	// LocationFixesUsed those that gave a place and LocationFixesSkipped the rest by reason (counts only).
+	LocationFixesRead    int            `json:"location_fixes_read,omitempty"`
+	LocationFixesUsed    int            `json:"location_fixes_used,omitempty"`
+	LocationFixesSkipped map[string]int `json:"location_fixes_skipped,omitempty"`
+	// LocationFixesCapped is true when the read stopped at its row cap (only the newest reports are used).
+	LocationFixesCapped bool `json:"location_fixes_capped,omitempty"`
 	// R2Uploaded tells when sync-geofeeds uploaded each R2 layer in the build.
 	R2Uploaded map[string]string `json:"r2_layers_uploaded"`
 	// R2Reused lists the R2 layers that were not downloaded because the copy saved by
@@ -564,6 +584,11 @@ func (p *Pipeline) Download(ctx context.Context, now time.Time) (Source, error) 
 
 	// 16. The geofeed files found in GitHub repositories (sync-geofeeds' layer file in R2), put in as it is.
 	if err := p.downloadGitHubFeeds(ctx, r2.DownloadIfChanged, downloads, layers, now, &src); err != nil {
+		return src, err
+	}
+
+	// 17. The cities of the browser location reports (public.location_fixes), placed with GeoNames.
+	if err := p.downloadLocationFixes(ctx, client, layers, now, &src); err != nil {
 		return src, err
 	}
 	return src, nil

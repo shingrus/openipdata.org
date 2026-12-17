@@ -1,7 +1,7 @@
 // Package locationfixes implements the sync-location-fixes workflow: it pulls the visitors' own
 // location reports (the browser's position of a visitor, or a correction typed in the form) from
 // the website's token-protected collector API into public.location_fixes, and then tells the site
-// to delete what it has stored. The rows are only collected; no layer reads them yet.
+// to delete what it has stored. This package only collects: the browser rows are read by build-geo-data for the layer 75-location-fixes (hatchet/geo/locationfixes.go), never written there.
 //
 // The setting (LOCATION_FIXES_FEED) holds a URL and a token: no log line, task output or error of
 // this package may contain a URL, a host, a token, a prefix or a row.

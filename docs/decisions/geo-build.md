@@ -99,13 +99,13 @@ ping file: +14 right, -2 lost probes, right city 61.49% -> 61.57%, right country
 Every layer is one file in one format: gzipped CSV in the geofeed (RFC 8805) layout with the header
 `prefix,country,region,city,source` (`source` is free text: the feed URL, `whois:<registry>`, or empty).
 The file name carries the order: `10-rir.csv.gz`, `20-ipverse.csv.gz`, `25-bgp.csv.gz`, `30-pdb.csv.gz`,
-`35-speedtest-site.csv.gz`, `36-mlab.csv.gz`, `36-same-router.csv.gz`, `37-whois-arin.csv.gz`, `37-whois-text.csv.gz`, `38-asn-geofeed.csv.gz`, `39-github-geofeeds.csv.gz`, `40-hosting.csv.gz`, `50-ix.csv.gz`, `60-whois.csv.gz`, `68-cloud-regions.csv.gz`, `70-geofeeds.csv.gz`. `download` empties
+`35-speedtest-site.csv.gz`, `36-mlab.csv.gz`, `36-same-router.csv.gz`, `37-whois-arin.csv.gz`, `37-whois-text.csv.gz`, `38-asn-geofeed.csv.gz`, `39-github-geofeeds.csv.gz`, `40-hosting.csv.gz`, `50-ix.csv.gz`, `60-whois.csv.gz`, `68-cloud-regions.csv.gz`, `70-geofeeds.csv.gz`, `75-location-fixes.csv.gz`. `download` empties
 `/var/lib/openipdata/geo/layers/` and writes each source's file there through one shared writer (via a
 `.tmp` file); the two R2 layers are downloaded as they are. The build passes every `*.csv.gz` in the
 directory, sorted by name, to `mmdbbuilder geo`, which has one reader for the format (columns found by
 header). There is no list of layers in the build: the only per-layer rules are in one table keyed by
 layer name (`layerRules`): `25-bgp`, `30-pdb`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed` and `39-github-geofeeds` `-same-country`, `40-hosting` `-first-country`, `60-whois`, `68-cloud-regions` and
-`70-geofeeds` `-within-first`; a rule for a file that is not there is not passed. One rule holds for every layer and needs no flag: an IPv4 row
+`70-geofeeds` `-within-first`, `75-location-fixes` `-same-country`; a rule for a file that is not there is not passed. One rule holds for every layer and needs no flag: an IPv4 row
 with a country and no city leaves a network as it is when the network has the same country and a city that another layer wrote, so a
 geofeed row that only names the country does not erase the city of a layer below it (it still replaces a record of another country and a
 city of its own layer's broader row; IPv6 rows replace as before: the rule was measured on IPv4 only). Measured with the real builder on the layer files of the build of 2026-11-20 (id 62): the records of 419 RIPE Atlas probes change from a guess to a layer's city (187 `36-mlab`, 91 `30-pdb`, 39 `60-whois`, 33 `37-whois-text`, 26 `35-rdns-wide`), +37 right and -9 lost probes (right city 59.56% -> 59.75%, precision 60.70% -> 60.89%); 21.2M addresses go from a guess to a layer's city and 0.56M more addresses have a city.
@@ -261,7 +261,7 @@ output has `stamp` (`stamped` or `failed: <reason>`) and the unstamped file is c
   Each operator is handled on its own: no geofeed layer (Amazon only), no usable file or copy, or no region with a city leaves that operator out (one log line, its name in `cloud_regions_left_out`); only with no row at all is the layer skipped (`skipped_layers`, a warning). It never skips the `HC_PING_GEO` ping. The task output has `cloud_regions`, `cloud_regions_seen` and `cloud_regions_states` (regions whose rows carry a state), summed over the operators. The holdout build takes only the operators that have a row in this run's layer file.
   The holdout build recomputes the layer from the kept feeds and the saved region file (it never fetches) and leaves it out when that gives no rows. Measured on the build of 2026-11-18 by a script, not by the builder: the file holds 102.1M IPv4 addresses, 79.9M already
   have a geofeed city and 20.6M none; the geofeed rows put 97 to 100% of their addresses in one city in each of the 42 regions; the layer gives a place to 16.5M addresses and corrects the country of 14.1M.
-- The optional layers are `25-bgp`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed`, `39-github-geofeeds`, `40-hosting`, `50-ix`, `60-whois`, `65-rdns`, `67-rdns-names` and `68-cloud-regions`. One that is not in the build this run (no rows,
+- The optional layers are `25-bgp`, `35-rdns-wide`, `35-speedtest-site`, `36-mlab`, `36-same-router`, `37-whois-arin`, `37-whois-text`, `38-asn-geofeed`, `39-github-geofeeds`, `40-hosting`, `50-ix`, `60-whois`, `65-rdns`, `67-rdns-names`, `68-cloud-regions` and `75-location-fixes`. One that is not in the build this run (no rows,
   no R2 object, or named in `skip_layers`) has no file, is listed in `skipped_layers` in the task output with a
   warning in the log, and is not passed to `mmdbbuilder` in the real build or the holdout build (both
   list the same directory). The rest of the sources are required and fail the run as before.

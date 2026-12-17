@@ -212,7 +212,7 @@ type BuildGeoInput struct {
 	ForcePublish bool `json:"force_publish"`
 	// SkipLayers leaves these optional layer files out of the build and the holdout build,
 	// e.g. ["40-hosting.csv.gz"]; the optional layers are 25-bgp, 35-rdns-wide, 35-speedtest-site, 36-mlab, 36-same-router, 37-whois-arin, 37-whois-text, 38-asn-geofeed, 39-github-geofeeds, 40-hosting, 50-ix, 60-whois,
-	// 65-rdns, 67-rdns-names and 68-cloud-regions (for manual test runs).
+	// 65-rdns, 67-rdns-names, 68-cloud-regions and 75-location-fixes (for manual test runs).
 	SkipLayers []string `json:"skip_layers"`
 }
 
@@ -975,7 +975,7 @@ func syncHoneypotsWorkflow(client *hatchet.Client) *hatchet.Workflow {
 }
 
 // syncLocationFixesWorkflow pulls the visitors' own location reports from the website's collector
-// API into public.location_fixes (collected only, no layer reads them yet). The setting (URL and
+// API into public.location_fixes (`build-geo-data` reads the browser rows for the layer 75-location-fixes). The setting (URL and
 // token) is a secret.
 func syncLocationFixesWorkflow(client *hatchet.Client) *hatchet.Workflow {
 	wf := client.NewWorkflow("sync-location-fixes",
