@@ -211,6 +211,22 @@ and runs no DDL.
   Vultr). The cleared hosting space, without Hurricane Electric, has about 0.8 addresses per 100,000 on 3 or more
   blocklists against 1.6 for the hosting that stays.
 
+- Hosting the category misses (2026-12-18; an outside review of one day of web traffic named hosting networks that the
+  file did not flag). Two rules in `netData.add` (`hatchet/risk/networks.go`), tried before the PeeringDB ISP rule and
+  the users rule; the first that fits decides:
+  - Hand table `alwaysHosting`: these networks are hosting whatever their category, PeeringDB type or users say (G-Core
+    Labs AS199524, GSL Networks AS137409, IPXO AS834, five Hytron networks, five Akari networks, Podaon AS211381). They
+    rent servers or addresses and no open source says so (ipverse: isp or business; PeeringDB: Cable/DSL/ISP, NSP,
+    Enterprise or nothing). The table also works when the PeeringDB set or the user estimates are skipped.
+  - A network of category `business` whose PeeringDB main type is `Content` is hosting (not when the PeeringDB set is
+    skipped). Measured: 933 networks with announced IPv4, 73,882 /24s, 8 home and 18 data-centre RIPE Atlas probes inside
+    them, 4.0 addresses per 100,000 on 3 or more blocklists (hosting category: 1.6; business: 1.4).
+  - Outputs: `content_hosting_networks`, `hand_hosting_networks`.
+  - Measured and NOT used (same data): category isp with PeeringDB type Content (113 networks, 15 home and 4 data-centre
+    probes: access networks); hosting words in the organization name (too few networks, mixed); networks with few or no
+    APNIC users (0.1 per 100,000: quiet access networks and old allocations); users spread over many countries inside
+    isp and business (global transit networks and a satellite operator with 52 home probes).
+
 - Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
   two big reads between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB read per run) are read
   again only when `max(seen_at)` of `public.asn` or the UTC day changes (held in the worker process; only derived results,

@@ -21,77 +21,79 @@ import (
 
 // CollectOutput is the task output: counts only.
 type CollectOutput struct {
-	NetworksCached       bool           `json:"networks_cached"`
-	ConnectionCached     bool           `json:"connection_cached"`
-	ConnectionRead       int            `json:"connection_read"`                     // rows read from Postgres in this run
-	ConnectionStale      bool           `json:"connection_stale,omitempty"`          // the read failed; the last good result is used
-	ConnectionAgeHours   *int           `json:"connection_read_age_hours,omitempty"` // now minus the newest row read, when known
-	Networks             int            `json:"networks"`
-	Prefixes             int            `json:"prefixes"`
-	HostingNetworks      int            `json:"hosting_networks"` // after the PeeringDB ISP rule and the users rule
-	PDBISPNetworks       int            `json:"pdb_isp_networks"` // hosting networks cleared by the PeeringDB ISP rule
-	PDBISPSkipped        bool           `json:"pdb_isp_skipped,omitempty"`
-	UsersStatus          string         `json:"users_status"`   // downloaded, cached, recent, saved copy or skipped
-	UsersNetworks        int            `json:"users_networks"` // ASNs with a good user estimate
-	UsersBad             int            `json:"users_bad"`
-	UsersHostingCleared  int            `json:"users_hosting_cleared"`  // hosting networks made isp by the users rule
-	UsersBusinessCleared int            `json:"users_business_cleared"` // business networks made isp by the users rule
-	HostingPrefixes      int            `json:"hosting_prefixes"`
-	NetworkTypes         map[string]int `json:"network_types"` // prefixes per network type; the unknown ones are not counted
-	BadPrefixes          int            `json:"bad_prefixes"`
-	Categories           map[string]int `json:"categories"`
-	TorAddresses         int            `json:"tor_addresses"`
-	TorExits             int            `json:"tor_exits"`
-	TorNewestAgeHours    int            `json:"tor_newest_age_hours"`
-	BotnetNewestAgeDays  int            `json:"botnet_newest_age_days"`
-	BotnetCDNDropped     int            `json:"botnet_cdn_dropped"`
-	AttackerAddresses    int            `json:"attacker_addresses"`
-	AttackerNewestAge    int            `json:"attacker_newest_age_hours"`
-	SpamAddresses        int            `json:"spam_addresses"`     // spam rows: IPv4 addresses and IPv6 /64s
-	SpamIPv6Networks     int            `json:"spam_ipv6_networks"` // the IPv6 /64 rows among them
-	SpamNewestAge        int            `json:"spam_newest_age_hours"`
-	C2FeedAddresses      int            `json:"c2_feed_addresses"`
-	C2FeedSources        map[string]int `json:"c2_feed_sources,omitempty"`
-	C2FeedNewestAge      map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
-	VPNPrefixes          int            `json:"vpn_prefixes"`
-	VPNProviders         map[string]int `json:"vpn_providers,omitempty"`
-	VPNNewestAgeHours    int            `json:"vpn_newest_age_hours"`
-	RelayPrefixes        int            `json:"relay_prefixes"`
-	BotnetAddresses      int            `json:"botnet_addresses"`
-	AbuseAddresses       int            `json:"abuse_addresses"`
-	AbuseRecent          int            `json:"abuse_recent"`
-	AbuseOld             int            `json:"abuse_old"`
-	AbuseNewestAgeHours  int            `json:"abuse_newest_age_hours"`
-	RelayBad             int            `json:"relay_bad"`
-	ConnectionNets       int            `json:"connection_nets"`
-	ConnByWords          int            `json:"connection_by_words"`
-	ConnByDomain         int            `json:"connection_by_domain"`
-	ConnDomains          int            `json:"connection_domains_learned"`
-	ConnKinds            map[string]int `json:"connection_kinds,omitempty"`
-	ConnBad              int            `json:"connection_bad"`
-	RelayStatus          string         `json:"relay_status"`
-	ConnWhoisObjects     int            `json:"connection_whois_objects"`
-	ConnWhoisMobile      int            `json:"connection_whois_mobile"`
-	ConnWhoisAdded       int            `json:"connection_whois_added"`
-	ConnWhoisStatus      string         `json:"connection_whois_status"`
-	CloudPrefixes        int            `json:"cloud_prefixes"`
-	CloudByProvider      map[string]int `json:"cloud_by_provider,omitempty"`
-	CloudRegions         map[string]int `json:"cloud_regions,omitempty"`
-	CloudSkipped         []string       `json:"cloud_skipped,omitempty"`
-	BotPrefixes          int            `json:"bot_prefixes"`
-	Bots                 map[string]int `json:"bots,omitempty"`
-	BotsLeftOut          []string       `json:"bots_left_out,omitempty"`
-	BotsBad              int            `json:"bots_bad"`
-	ScannerPrefixes      int            `json:"scanner_prefixes"`
-	ScannerV4            int            `json:"scanner_v4_prefixes"`
-	ScannerV6            int            `json:"scanner_v6_prefixes"`
-	ScannerNames         int            `json:"scanner_names"`
-	ScannersLeftOut      int            `json:"scanner_files_left_out"`
-	ScannersBadNames     int            `json:"scanner_bad_names"`
-	ScannersBad          int            `json:"scanners_bad"`
-	SkippedFlags         []string       `json:"skipped_flags,omitempty"`
-	Rows                 int            `json:"rows"`
-	Bytes                int64          `json:"bytes"`
+	NetworksCached         bool           `json:"networks_cached"`
+	ConnectionCached       bool           `json:"connection_cached"`
+	ConnectionRead         int            `json:"connection_read"`                     // rows read from Postgres in this run
+	ConnectionStale        bool           `json:"connection_stale,omitempty"`          // the read failed; the last good result is used
+	ConnectionAgeHours     *int           `json:"connection_read_age_hours,omitempty"` // now minus the newest row read, when known
+	Networks               int            `json:"networks"`
+	Prefixes               int            `json:"prefixes"`
+	HostingNetworks        int            `json:"hosting_networks"` // after the PeeringDB ISP rule and the users rule
+	PDBISPNetworks         int            `json:"pdb_isp_networks"` // hosting networks cleared by the PeeringDB ISP rule
+	PDBISPSkipped          bool           `json:"pdb_isp_skipped,omitempty"`
+	UsersStatus            string         `json:"users_status"`   // downloaded, cached, recent, saved copy or skipped
+	UsersNetworks          int            `json:"users_networks"` // ASNs with a good user estimate
+	UsersBad               int            `json:"users_bad"`
+	UsersHostingCleared    int            `json:"users_hosting_cleared"`    // hosting networks made isp by the users rule
+	UsersBusinessCleared   int            `json:"users_business_cleared"`   // business networks made isp by the users rule
+	ContentHostingNetworks int            `json:"content_hosting_networks"` // business networks made hosting by PeeringDB type Content
+	HandHostingNetworks    int            `json:"hand_hosting_networks"`    // networks of the hand table alwaysHosting
+	HostingPrefixes        int            `json:"hosting_prefixes"`
+	NetworkTypes           map[string]int `json:"network_types"` // prefixes per network type; the unknown ones are not counted
+	BadPrefixes            int            `json:"bad_prefixes"`
+	Categories             map[string]int `json:"categories"`
+	TorAddresses           int            `json:"tor_addresses"`
+	TorExits               int            `json:"tor_exits"`
+	TorNewestAgeHours      int            `json:"tor_newest_age_hours"`
+	BotnetNewestAgeDays    int            `json:"botnet_newest_age_days"`
+	BotnetCDNDropped       int            `json:"botnet_cdn_dropped"`
+	AttackerAddresses      int            `json:"attacker_addresses"`
+	AttackerNewestAge      int            `json:"attacker_newest_age_hours"`
+	SpamAddresses          int            `json:"spam_addresses"`     // spam rows: IPv4 addresses and IPv6 /64s
+	SpamIPv6Networks       int            `json:"spam_ipv6_networks"` // the IPv6 /64 rows among them
+	SpamNewestAge          int            `json:"spam_newest_age_hours"`
+	C2FeedAddresses        int            `json:"c2_feed_addresses"`
+	C2FeedSources          map[string]int `json:"c2_feed_sources,omitempty"`
+	C2FeedNewestAge        map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
+	VPNPrefixes            int            `json:"vpn_prefixes"`
+	VPNProviders           map[string]int `json:"vpn_providers,omitempty"`
+	VPNNewestAgeHours      int            `json:"vpn_newest_age_hours"`
+	RelayPrefixes          int            `json:"relay_prefixes"`
+	BotnetAddresses        int            `json:"botnet_addresses"`
+	AbuseAddresses         int            `json:"abuse_addresses"`
+	AbuseRecent            int            `json:"abuse_recent"`
+	AbuseOld               int            `json:"abuse_old"`
+	AbuseNewestAgeHours    int            `json:"abuse_newest_age_hours"`
+	RelayBad               int            `json:"relay_bad"`
+	ConnectionNets         int            `json:"connection_nets"`
+	ConnByWords            int            `json:"connection_by_words"`
+	ConnByDomain           int            `json:"connection_by_domain"`
+	ConnDomains            int            `json:"connection_domains_learned"`
+	ConnKinds              map[string]int `json:"connection_kinds,omitempty"`
+	ConnBad                int            `json:"connection_bad"`
+	RelayStatus            string         `json:"relay_status"`
+	ConnWhoisObjects       int            `json:"connection_whois_objects"`
+	ConnWhoisMobile        int            `json:"connection_whois_mobile"`
+	ConnWhoisAdded         int            `json:"connection_whois_added"`
+	ConnWhoisStatus        string         `json:"connection_whois_status"`
+	CloudPrefixes          int            `json:"cloud_prefixes"`
+	CloudByProvider        map[string]int `json:"cloud_by_provider,omitempty"`
+	CloudRegions           map[string]int `json:"cloud_regions,omitempty"`
+	CloudSkipped           []string       `json:"cloud_skipped,omitempty"`
+	BotPrefixes            int            `json:"bot_prefixes"`
+	Bots                   map[string]int `json:"bots,omitempty"`
+	BotsLeftOut            []string       `json:"bots_left_out,omitempty"`
+	BotsBad                int            `json:"bots_bad"`
+	ScannerPrefixes        int            `json:"scanner_prefixes"`
+	ScannerV4              int            `json:"scanner_v4_prefixes"`
+	ScannerV6              int            `json:"scanner_v6_prefixes"`
+	ScannerNames           int            `json:"scanner_names"`
+	ScannersLeftOut        int            `json:"scanner_files_left_out"`
+	ScannersBadNames       int            `json:"scanner_bad_names"`
+	ScannersBad            int            `json:"scanners_bad"`
+	SkippedFlags           []string       `json:"skipped_flags,omitempty"`
+	Rows                   int            `json:"rows"`
+	Bytes                  int64          `json:"bytes"`
 }
 
 // inputRow is one row of the input file.
@@ -620,12 +622,13 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.HostingNetworks, out.HostingPrefixes = nets.HostingNetworks, nets.hostingPrefixes()
 	out.PDBISPNetworks, out.PDBISPSkipped = nets.ISPCleared, nets.isp.Skipped
 	out.UsersHostingCleared, out.UsersBusinessCleared = nets.UsersHostingCleared, nets.UsersBusinessCleared
+	out.ContentHostingNetworks, out.HandHostingNetworks = nets.ContentHosting, nets.HandHosting
 	out.NetworkTypes = nets.typePrefixes()
 	out.Categories = topCategories(nets.Categories, maxCategories)
 	if len(nets.Prefixes) < minPrefixes {
 		return out, fmt.Errorf("%w: %d valid announced prefixes", ErrNotData, len(nets.Prefixes))
 	}
-	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, %d hosting networks cleared by PeeringDB ISP type (skipped %t), users %s (%d ASNs, %d bad rows, rule on %t): %d hosting and %d business networks made isp, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.PDBISPNetworks, out.PDBISPSkipped, out.UsersStatus, out.UsersNetworks, out.UsersBad, nets.usersRuleOn(), out.UsersHostingCleared, out.UsersBusinessCleared, out.NetworksCached)
+	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, %d hosting networks cleared by PeeringDB ISP type (skipped %t), users %s (%d ASNs, %d bad rows, rule on %t): %d hosting and %d business networks made isp, %d business networks made hosting by PeeringDB type Content, %d by the hand table, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.PDBISPNetworks, out.PDBISPSkipped, out.UsersStatus, out.UsersNetworks, out.UsersBad, nets.usersRuleOn(), out.UsersHostingCleared, out.UsersBusinessCleared, out.ContentHostingNetworks, out.HandHostingNetworks, out.NetworksCached)
 
 	rows := make([]inputRow, 0, len(nets.Prefixes))
 	for prefix, typ := range nets.Prefixes {

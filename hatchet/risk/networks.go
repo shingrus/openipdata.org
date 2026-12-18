@@ -125,6 +125,10 @@ type netData struct {
 	HostingNetworks int
 	// ISPCleared counts the networks of ipverse category hosting that the ISP rule cleared.
 	ISPCleared int
+	// ContentHosting counts the networks of category business made hosting by their PeeringDB
+	// type Content; HandHosting the networks of the hand table alwaysHosting that were read.
+	ContentHosting int
+	HandHosting    int
 	// UsersHostingCleared and UsersBusinessCleared count the networks of ipverse category hosting
 	// (after the ISP rule) and business that the users rule made isp.
 	UsersHostingCleared  int
@@ -148,7 +152,32 @@ func newNetData(isp ispSet, users usersSet) *netData {
 // PeeringDB sets (the Content exclusion).
 func (d *netData) usersRuleOn() bool { return !d.users.Skipped && !d.isp.Skipped }
 
-// add records one network. A network of category hosting whose ASN is in the ISP set is isp (the
+// alwaysHosting lists the networks that are hosting whatever their category, PeeringDB type or
+// users say (a hand table, the owner's rule: hand corrections live in the code). They rent
+// servers or addresses and no open source says so: ipverse has them as isp or business, PeeringDB
+// as Cable/DSL/ISP, NSP, Enterprise or nothing. Named by an outside review of one day of web
+// traffic (2026-12-18), where two other methods saw them as hosting.
+var alwaysHosting = map[int64]bool{
+	199524: true, // G-Core Labs
+	137409: true, // GSL Networks
+	834:    true, // IPXO
+	12027:  true, // Hytron Network Services
+	17433:  true,
+	151407: true,
+	202662: true,
+	401434: true,
+	983:    true, // Akari Networks
+	38136:  true,
+	131466: true,
+	139734: true,
+	400951: true,
+	211381: true, // Podaon
+}
+
+// add records one network, by the first rule that fits: a network of alwaysHosting is hosting; a
+// network of category business whose PeeringDB main type is Content is hosting (measured
+// 2026-12-18: 933 networks, 8 home and 18 data-centre RIPE Atlas probes inside them, 4.0 addresses
+// per 100,000 on 3 or more blocklists against 1.6 for the hosting category). A network of category hosting whose ASN is in the ISP set is isp (the
 // category is still counted as ipverse gives it); then a hosting or business network with many
 // users (usersCleared) is isp too. A prefix announced by several networks keeps its type only when
 // all of them have the same one.
@@ -172,7 +201,13 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 		}
 		valid = append(valid, p)
 	}
-	if typ == typeHosting && !d.isp.Skipped && d.isp.ASNs[asn] {
+	if alwaysHosting[asn] {
+		typ = typeHosting
+		d.HandHosting++
+	} else if typ == typeBusiness && !d.isp.Skipped && d.isp.Content[asn] {
+		typ = typeHosting
+		d.ContentHosting++
+	} else if typ == typeHosting && !d.isp.Skipped && d.isp.ASNs[asn] {
 		typ = typeISP
 		d.ISPCleared++
 	} else if (typ == typeHosting || typ == typeBusiness) && d.usersCleared(asn, valid) {

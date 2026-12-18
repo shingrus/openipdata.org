@@ -154,7 +154,7 @@ func TestUsersRuleThresholds(t *testing.T) {
 		{"hosting, users one below a quarter of the addresses", "hosting", 1, 16383, big, usersTestISP(), "hosting"},
 		{"hosting, users exactly a quarter of the addresses", "hosting", 1, 16384, big, usersTestISP(), "isp"},
 		{"hosting, Content in PeeringDB", "hosting", 1, 20000, one, usersTestISP(1), "hosting"},
-		{"business, Content in PeeringDB", "business", 1, 20000, one, usersTestISP(1), "business"},
+		{"business, Content in PeeringDB", "business", 1, 20000, one, usersTestISP(1), "hosting"}, // the Content rule comes first
 		{"another ASN is Content", "hosting", 1, 20000, one, usersTestISP(2), "isp"},
 		{"no users known", "hosting", 2, 0, one, usersTestISP(), "hosting"},
 		{"IPv6 only", "hosting", 1, 20000, []string{"2a00:1::/32"}, usersTestISP(), "hosting"},
@@ -580,4 +580,42 @@ func slicesContain(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A business network of PeeringDB type Content is hosting; the hand table wins over every rule.
+func TestContentAndHandHosting(t *testing.T) {
+	one := []string{"20.0.0.0/22"}
+	for _, c := range []struct {
+		name     string
+		asn      int64
+		category string
+		isp      ispSet
+		users    usersSet
+		want     string
+	}{
+		{"business, Content", 5, "business", usersTestISP(5), testUsers(nil), "hosting"},
+		{"business, Content, many users", 5, "business", usersTestISP(5), testUsers(map[int64]int64{5: 100000}), "hosting"},
+		{"business, not Content", 5, "business", usersTestISP(6), testUsers(nil), "business"},
+		{"isp, Content", 5, "isp", usersTestISP(5), testUsers(nil), "isp"},
+		{"business, Content, PeeringDB skipped", 5, "business", ispSet{Skipped: true}, testUsers(nil), "business"},
+		{"hand table, isp", 199524, "isp", usersTestISP(), testUsers(nil), "hosting"},
+		{"hand table, business with many users", 202662, "business", usersTestISP(), testUsers(map[int64]int64{202662: 100000}), "hosting"},
+		{"hand table, PeeringDB ISP type", 38136, "hosting", testISP(38136), testUsers(nil), "hosting"},
+		{"hand table, PeeringDB skipped", 834, "business", ispSet{Skipped: true}, usersSet{Skipped: true}, "hosting"},
+	} {
+		d := newNetData(c.isp, c.users)
+		d.add(c.asn, c.category, one)
+		if got := d.Prefixes[mustPrefix(one[0])]; got != c.want {
+			t.Errorf("%s: type %q, want %q", c.name, got, c.want)
+		}
+		if wantHost := c.want == "hosting"; (d.HostingNetworks == 1) != wantHost || d.ContentHosting+d.HandHosting > 1 {
+			t.Errorf("%s: counts %+v", c.name, d)
+		}
+	}
+	d := newNetData(usersTestISP(5), testUsers(nil))
+	d.add(5, "business", one)
+	d.add(834, "business", []string{"20.1.0.0/22"})
+	if d.ContentHosting != 1 || d.HandHosting != 1 || d.ISPCleared != 0 || d.Categories["business"] != 2 {
+		t.Errorf("counts: %+v", d)
+	}
 }
