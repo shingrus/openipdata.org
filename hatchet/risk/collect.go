@@ -57,6 +57,7 @@ type CollectOutput struct {
 	C2FeedNewestAge        map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
 	VPNPrefixes            int            `json:"vpn_prefixes"`
 	VPNProviders           map[string]int `json:"vpn_providers,omitempty"`
+	VPNNamedByNetwork      int            `json:"vpn_named_by_network"` // vpn rows with no provider that got one from the provider's own network
 	VPNNewestAgeHours      int            `json:"vpn_newest_age_hours"`
 	RelayPrefixes          int            `json:"relay_prefixes"`
 	BotnetAddresses        int            `json:"botnet_addresses"`
@@ -634,6 +635,7 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	for prefix, typ := range nets.Prefixes {
 		rows = append(rows, inputRow{prefix: prefix, kind: "network", value: typ})
 	}
+	vpnOwn := nets.VPNOwn
 	nets = nil
 
 	tor, torAge, ok, err := readTor(ctx, conn, p.now())
@@ -654,6 +656,8 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		return out, fmt.Errorf("read vpn addresses: %w", err)
 	}
 	if ok {
+		// a row with no provider inside a provider's own network gets that provider
+		out.VPNNamedByNetwork = nameVPNRows(vpn, vpnOwn)
 		rows = append(rows, vpn...)
 		out.VPNPrefixes, out.VPNProviders = len(vpn), vpnProviders
 		out.VPNNewestAgeHours = int(vpnAge / time.Hour)

@@ -619,3 +619,35 @@ func TestContentAndHandHosting(t *testing.T) {
 		t.Errorf("counts: %+v", d)
 	}
 }
+
+// A vpn row with no provider inside a provider's own network gets that provider.
+func TestNameVPNRows(t *testing.T) {
+	d := newNetData(usersTestISP(), testUsers(nil))
+	d.add(136787, "hosting", []string{"20.0.0.0/16", "2a00:1000::/32"})
+	d.add(209854, "hosting", []string{"20.0.5.0/24"})
+	d.add(7, "hosting", []string{"30.0.0.0/16"})
+	if len(d.VPNOwn) != 3 || d.VPNOwn[mustPrefix("20.0.5.0/24")] != "surfshark" {
+		t.Fatalf("own prefixes: %v", d.VPNOwn)
+	}
+	rows := []inputRow{
+		{prefix: mustPrefix("20.0.1.0/24"), kind: "vpn"},
+		{prefix: mustPrefix("20.0.5.7/32"), kind: "vpn"},
+		{prefix: mustPrefix("20.0.9.9/32"), kind: "vpn", value: "mullvad"},
+		{prefix: mustPrefix("30.0.1.0/24"), kind: "vpn"},
+		{prefix: mustPrefix("2a00:1000:5::/48"), kind: "vpn"},
+		{prefix: mustPrefix("20.0.0.0/12"), kind: "vpn"},
+		{prefix: mustPrefix("20.0.2.0/24"), kind: "tor"},
+	}
+	want := []string{"nordvpn", "surfshark", "mullvad", "", "nordvpn", "", ""}
+	if n := nameVPNRows(rows, d.VPNOwn); n != 3 {
+		t.Errorf("named %d, want 3", n)
+	}
+	for i, w := range want {
+		if rows[i].value != w {
+			t.Errorf("row %d (%v): %q, want %q", i, rows[i].prefix, rows[i].value, w)
+		}
+	}
+	if nameVPNRows(rows, nil) != 0 {
+		t.Error("no table: nothing is named")
+	}
+}

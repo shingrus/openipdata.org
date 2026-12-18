@@ -140,12 +140,14 @@ type netData struct {
 	// isp, business, education, government), or empty when it is unknown. A prefix announced by
 	// several networks has a type only when every one of them has that same type.
 	Prefixes map[netip.Prefix]string
-	isp      ispSet
-	users    usersSet
+	// VPNOwn holds the announced prefixes of the networks of vpnOwnNetworks with their provider.
+	VPNOwn map[netip.Prefix]string
+	isp    ispSet
+	users  usersSet
 }
 
 func newNetData(isp ispSet, users usersSet) *netData {
-	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]string{}, isp: isp, users: users}
+	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]string{}, VPNOwn: map[netip.Prefix]string{}, isp: isp, users: users}
 }
 
 // usersRuleOn reports whether the users rule is in use: it needs both the user estimates and the
@@ -172,6 +174,50 @@ var alwaysHosting = map[int64]bool{
 	139734: true,
 	400951: true,
 	211381: true, // Podaon
+}
+
+// vpnOwnNetworks lists the networks that a VPN provider runs for itself (a hand table): every
+// address of them that a VPN list flags without a provider gets this provider. Measured
+// 2026-12-18: the lists name single server addresses (17,246) but flag whole ranges (3.4 million
+// addresses), so 0.5% of the flagged space had a name; these networks hold about 1,330 of its
+// 13,861 /24s. Networks that rent to several providers (M247, Datacamp: 77% of the space) cannot
+// be named. In each network below every named server address belongs to the one provider.
+var vpnOwnNetworks = map[int64]string{
+	136787: "nordvpn", // PacketHub
+	207137: "nordvpn",
+	147049: "nordvpn",
+	141039: "nordvpn",
+	209854: "surfshark", // Cyberzone
+	209103: "protonvpn", // Proton AG
+	199218: "protonvpn",
+	208172: "protonvpn",
+	39351:  "mullvad", // 31173 Services
+}
+
+// nameVPNRows gives the provider of vpnOwn to every vpn row that has none and lies inside one of
+// its prefixes (the longest one). It returns how many rows got a name.
+func nameVPNRows(rows []inputRow, vpnOwn map[netip.Prefix]string) int {
+	if len(vpnOwn) == 0 {
+		return 0
+	}
+	named := 0
+	for i, row := range rows {
+		if row.kind != "vpn" || row.value != "" {
+			continue
+		}
+		for bits := row.prefix.Bits(); bits >= 0; bits-- {
+			cover, err := row.prefix.Addr().Prefix(bits)
+			if err != nil {
+				break
+			}
+			if provider, ok := vpnOwn[cover]; ok {
+				rows[i].value = provider
+				named++
+				break
+			}
+		}
+	}
+	return named
 }
 
 // add records one network, by the first rule that fits: a network of alwaysHosting is hosting; a
@@ -220,6 +266,11 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 	}
 	if typ == typeHosting {
 		d.HostingNetworks++
+	}
+	if provider := vpnOwnNetworks[asn]; provider != "" {
+		for _, p := range valid {
+			d.VPNOwn[p] = provider
+		}
 	}
 	for _, p := range valid {
 		if old, seen := d.Prefixes[p]; seen {

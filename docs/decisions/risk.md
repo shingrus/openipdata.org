@@ -227,6 +227,16 @@ and runs no DDL.
     APNIC users (0.1 per 100,000: quiet access networks and old allocations); users spread over many countries inside
     isp and business (global transit networks and a satellite operator with 52 home probes).
 
+- VPN provider of a provider's own network (2026-12-18). The lists name single server addresses but flag whole ranges,
+  so about 0.5% of the flagged IPv4 space had a `vpn_provider`. `collect` gives a `vpn` row with no provider the
+  provider of the hand table `vpnOwnNetworks` (`hatchet/risk/networks.go`) when the row lies inside a prefix one of
+  these networks announces: PacketHub (four networks) = nordvpn, Cyberzone = surfshark, Proton AG (three networks) =
+  protonvpn, 31173 Services = mullvad. It names only rows that are already flagged and never adds a flag. Output
+  `vpn_named_by_network`. Networks that rent to several providers (two of them hold 77% of the flagged space) are not
+  named. Measured and NOT used: the provider of a /24 from the one provider with servers in it (a /24 with 6 or more
+  named addresses has a single provider only 74% of the time); an automatic rule per network (it names transit and
+  access networks that hold a few servers of one provider).
+
 - Database IO (2026-12-06; Supabase warned that the project was using up its disk-IO budget): `collect` keeps the
   two big reads between runs (`hatchet/risk/cache.go`). The networks of `public.asn` (about 87 MB read per run) are read
   again only when `max(seen_at)` of `public.asn` or the UTC day changes (held in the worker process; only derived results,
