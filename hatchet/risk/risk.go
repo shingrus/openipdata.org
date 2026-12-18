@@ -1,7 +1,7 @@
 // Package risk implements the build-risk-data workflow: the collect task reads the announced
 // prefixes of public.asn (with the network's category), the Tor relay addresses of
 // public.tor_relays, the VPN prefixes of public.vpn_addresses, the attacker addresses of public.attacker_ips, the spam addresses of public.forum_spam_ips, the botnet feed addresses of public.c2_feed_servers, the botnet command-and-control addresses of public.botnet_c2_servers and
-// Apple's iCloud Private Relay egress ranges into one gzipped CSV, the build-mmdb task runs
+// Apple's iCloud Private Relay egress ranges and the APNIC Labs user estimates per ASN into one gzipped CSV, the build-mmdb task runs
 // "mmdbbuilder risk" on it, and the upload task puts the file in the private R2 bucket for the
 // website. The file is not published anywhere else. The workflow only reads Postgres and runs no
 // DDL.
@@ -71,6 +71,7 @@ type Pipeline struct {
 	BotBudget   time.Duration       // 0 = 5 minutes
 	BotURLs     map[string]string   // nil = the real sources; else only these slugs
 	ScannerURL  string              // empty = the real zip; "-" = the source is off (tests)
+	UsersURL    string              // empty = the real APNIC Labs file; "-" = the source is off (tests)
 	Client      *http.Client
 	Now         func() time.Time
 	Upload      func(ctx context.Context, key, path string, opts publish.PutOptions) (string, publish.PutStatus, error)

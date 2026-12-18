@@ -76,7 +76,7 @@ type riskRecord struct {
 	Score          uint16   `maxminddb:"risk_score"`
 	Level          string   `maxminddb:"risk_level"`
 	Reasons        []string `maxminddb:"risk_reasons"`
-	Connection     string   `maxminddb:"connection"` // per /24: residential, mobile, business or education
+	Connection     string   `maxminddb:"connection"` // per /24: residential, mobile, business or education; per network: isp, business, education or government
 	CloudProvider  string   `maxminddb:"cloud_provider"`
 	CloudRegion    string   `maxminddb:"cloud_region"`
 	KnownBot       string   `maxminddb:"known_bot"`       // a slug of botNames
@@ -109,7 +109,7 @@ func (r *riskRecord) norm() {
 		r.Connection = "" // hosting wins: the network category is shown instead
 	}
 	switch r.Connection {
-	case "residential", "mobile", "business", "education":
+	case "residential", "mobile", "business", "education", "isp", "government":
 	default:
 		r.Connection = ""
 	}
@@ -195,10 +195,11 @@ func riskDecide(rec riskRecord) (riskRecord, riskState) {
 }
 
 // connectionOf is the connection shown: on a hosting record always "hosting"
-// (hosting wins), else the /24 value of the risk file, else the network category. A network
-// categorised hosting whose record has no hosting flag was cleared by the risk file (PeeringDB
-// type Cable/DSL/ISP): it gives "isp" (the category stays on the network pages). A loaded file
-// without the address (riskNone) counts too: a cleared network with no other flag has no record.
+// (hosting wins), else the value of the risk file (the /24 value, else the type of the network),
+// else the network category. A network categorised hosting whose record has no hosting flag was
+// cleared by the risk file (PeeringDB type Cable/DSL/ISP, or many users): a current file says "isp"
+// itself; an older one has no value, and it gives "isp" here (the category stays on the network
+// pages). A loaded file without the address (riskNone) counts too.
 func connectionOf(rec riskRecord, st riskState, category string) string {
 	if st == riskFound && rec.Hosting {
 		return "hosting"

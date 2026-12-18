@@ -398,6 +398,9 @@ type riskStats struct {
 	// spam is the number of spam rows (not in the summary line, which hatchet parses; printed as
 	// its own line, like near)
 	spam int
+	// networkTypes is the number of network rows with a type (isp, business, education or
+	// government; not in the summary line; printed as its own line, like spam)
+	networkTypes int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -421,6 +424,11 @@ func nearSummary(s riskStats) string {
 // spamSummary is the line printed after the summary line.
 func spamSummary(s riskStats) string {
 	return fmt.Sprintf("spam: %d addresses", s.spam)
+}
+
+// networkTypesSummary is the line printed after the summary line when network rows had a type.
+func networkTypesSummary(s riskStats) string {
+	return fmt.Sprintf("network types: %d prefixes", s.networkTypes)
 }
 
 // riskNonPublic is a copy of hatchet/ipdata's NonPublicV4 and nonPublicV6 (mmdbbuilder must not
@@ -501,8 +509,12 @@ func publicPrefix(p netip.Prefix) bool {
 // from documentation addresses.
 var riskPublic = publicPrefix
 
-// riskConnections are the values of a connection row.
+// riskConnections are the values of a connection row (the type of one /24).
 var riskConnections = map[string]bool{"residential": true, "mobile": true, "business": true, "education": true}
+
+// riskNetworkTypes are the values of a network row besides hosting and empty: the type of the
+// announced prefix, written as the record's connection. A connection row of a /24 replaces it.
+var riskNetworkTypes = map[string]bool{"isp": true, "business": true, "education": true, "government": true}
 
 // riskScannerSlug reports whether v is 1 to 32 bytes of a-z, 0-9 and -.
 func riskScannerSlug(v string) bool {
@@ -611,6 +623,17 @@ func formatAbuse(hits uint32, last string, old bool) string {
 	return strconv.FormatUint(uint64(hits), 10) + " " + last + " " + age
 }
 
+// networkRank orders the values of a network row: empty, a type, hosting.
+func networkRank(value string) int {
+	switch value {
+	case "":
+		return 0
+	case "hosting":
+		return 2
+	}
+	return 1
+}
+
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
 	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d vpn prefixes, %d relay prefixes, %d botnet addresses, %d attacker addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d bot prefixes, %d scanner prefixes, %d unannounced seed blocks, %d skipped)",
@@ -631,7 +654,7 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 	bits, is4 := p.Bits(), p.Addr().Is4()
 	switch kind {
 	case "network":
-		if value != "" && value != "hosting" {
+		if value != "" && value != "hosting" && !riskNetworkTypes[value] {
 			return riskRow{}, false
 		}
 		if (is4 && (bits < 8 || bits > 32)) || (!is4 && bits < 16) {
@@ -913,7 +936,12 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 				return ia > ib
 			}
 		}
-		return a.value < b.value // the same network twice: hosting wins over empty
+		if a.kind == "network" && a.value != b.value {
+			// the same network twice: the later one is applied last and wins, so hosting wins over
+			// a type, and a type over empty
+			return networkRank(a.value) < networkRank(b.value)
+		}
+		return a.value < b.value
 	})
 
 	// "flags" lists every flag this build knows, so a reader can tell a flag the build does not
@@ -1083,10 +1111,15 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 		var fn inserter.Func
 		switch row.kind {
 		case "network":
-			if row.value == "hosting" {
+			switch {
+			case row.value == "hosting":
 				fn = inserter.ReplaceWith(record(flagHosting, riskExtra{}))
 				stats.hosting++
-			} else {
+			case row.value != "":
+				// a typed network: its connection, until a /24 connection row replaces it
+				fn = inserter.ReplaceWith(record(0, riskExtra{connection: row.value}))
+				stats.networkTypes++
+			default:
 				fn = inserter.Remove
 			}
 		case "connection":

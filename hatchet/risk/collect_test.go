@@ -87,14 +87,14 @@ func TestReadNetworks(t *testing.T) {
 		if d.Networks != 5 || d.HostingNetworks != 2 || d.Bad != 1 {
 			t.Errorf("networks %d hosting %d bad %d", d.Networks, d.HostingNetworks, d.Bad)
 		}
-		if len(d.Prefixes) != 4 || d.Prefixes[mustPrefix("20.0.0.0/24")] || !d.Prefixes[mustPrefix("20.1.0.0/24")] || !d.Prefixes[mustPrefix("2a00:1::/32")] {
+		if len(d.Prefixes) != 4 || d.Prefixes[mustPrefix("20.0.0.0/24")] != "" || d.Prefixes[mustPrefix("20.1.0.0/24")] != "hosting" || d.Prefixes[mustPrefix("2a00:1::/32")] != "hosting" {
 			t.Errorf("prefixes = %v", d.Prefixes)
 		}
 		if d.Categories["hosting"] != 2 || d.Categories["isp"] != 1 || d.Categories["none"] != 2 {
 			t.Errorf("categories = %v", d.Categories)
 		}
 	}
-	d, err := readNetworks(ctx, conn, ispSet{Skipped: true})
+	d, err := readNetworks(ctx, conn, ispSet{Skipped: true}, noUsers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestReadNetworks(t *testing.T) {
 	// a document Postgres cannot cast to jsonb sends the read through the whole-json query
 	insertASN(t, conn, 7, `{"metadata":{"category":"x\u0000"}`, "now()")
 	insertASN(t, conn, 8, "{\"metadata\":{\"category\":\"x\\u0000\"},\"prefixes\":{\"ipv4\":[\"20.5.0.0/24\"]}}", "now()")
-	d, err = readNetworks(ctx, conn, ispSet{Skipped: true})
+	d, err = readNetworks(ctx, conn, ispSet{Skipped: true}, noUsers)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,13 +230,16 @@ func TestCollect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, BotURLs: map[string]string{}, ScannerURL: "-", WhoisURLs: map[string]string{}, Now: func() time.Time { return testNow }}
+	p := &Pipeline{DataDir: t.TempDir(), PGSQL: dsn, RelayURL: srv.URL, CloudURLs: map[string][]string{}, BotURLs: map[string]string{}, ScannerURL: "-", UsersURL: "-", WhoisURLs: map[string]string{}, Now: func() time.Time { return testNow }}
 	out, err := p.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.Networks != 4 || out.Prefixes != minPrefixes || out.HostingNetworks != 1 || out.HostingPrefixes != minPrefixes/4 || out.BadPrefixes != 0 {
 		t.Errorf("networks: %+v", out)
+	}
+	if out.UsersStatus != "skipped" || out.NetworkTypes["hosting"] != minPrefixes/4 || out.NetworkTypes["isp"] != minPrefixes-minPrefixes/4 || len(out.NetworkTypes) != 2 {
+		t.Errorf("network types: %+v", out)
 	}
 	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "abuse", "connection", "known_bot", "scanner"}) {
 		t.Errorf("flags: %+v", out)

@@ -66,23 +66,23 @@ func TestNetworksCache(t *testing.T) {
 	}
 	insertASN(t, conn, 1, `{"metadata":{"category":"hosting"},"prefixes":{"ipv4":["20.0.0.0/24"]}}`, "now()")
 
-	d1, cached, err := readNetworksCached(ctx, conn, testNow)
+	d1, cached, err := readNetworksCached(ctx, conn, testNow, noUsers)
 	if err != nil || cached || len(d1.Prefixes) != 1 {
 		t.Fatalf("first run: cached %v err %v", cached, err)
 	}
-	d2, cached, err := readNetworksCached(ctx, conn, testNow.Add(time.Hour))
+	d2, cached, err := readNetworksCached(ctx, conn, testNow.Add(time.Hour), noUsers)
 	if err != nil || !cached || len(d2.Prefixes) != 1 || d2.Networks != d1.Networks {
 		t.Fatalf("second run: cached %v err %v", cached, err)
 	}
 
 	// a new UTC day reads again
-	if _, cached, err = readNetworksCached(ctx, conn, testNow.Add(24*time.Hour)); err != nil || cached {
+	if _, cached, err = readNetworksCached(ctx, conn, testNow.Add(24*time.Hour), noUsers); err != nil || cached {
 		t.Fatalf("new day: cached %v err %v", cached, err)
 	}
 
 	// a new row (newer seen_at) reads again and the result has it
 	insertASN(t, conn, 2, `{"metadata":{"category":"isp"},"prefixes":{"ipv4":["20.1.0.0/24"]}}`, "now() + interval '1 minute'")
-	d3, cached, err := readNetworksCached(ctx, conn, testNow.Add(24*time.Hour))
+	d3, cached, err := readNetworksCached(ctx, conn, testNow.Add(24*time.Hour), noUsers)
 	if err != nil || cached || len(d3.Prefixes) != 2 || d3.Networks != 2 {
 		t.Fatalf("after insert: cached %v err %v prefixes %d", cached, err, len(d3.Prefixes))
 	}
@@ -91,11 +91,11 @@ func TestNetworksCache(t *testing.T) {
 		`{"metadata":{"category":"isp"},"prefixes":{"ipv4":["20.0.0.0/24","20.2.0.0/24"]}}`); err != nil {
 		t.Fatal(err)
 	}
-	d4, cached, err := readNetworksCached(ctx, conn, testNow.Add(24*time.Hour))
+	d4, cached, err := readNetworksCached(ctx, conn, testNow.Add(24*time.Hour), noUsers)
 	if err != nil || cached || len(d4.Prefixes) != 3 || d4.HostingNetworks != 0 {
 		t.Fatalf("after update: cached %v err %v prefixes %d", cached, err, len(d4.Prefixes))
 	}
-	if _, cached, _ = readNetworksCached(ctx, conn, testNow.Add(24*time.Hour)); !cached {
+	if _, cached, _ = readNetworksCached(ctx, conn, testNow.Add(24*time.Hour), noUsers); !cached {
 		t.Error("unchanged data must come from the cache")
 	}
 
@@ -103,7 +103,7 @@ func TestNetworksCache(t *testing.T) {
 	resetCaches()
 	dead, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, cached, err = readNetworksCached(dead, conn, testNow); err == nil || cached {
+	if _, cached, err = readNetworksCached(dead, conn, testNow, noUsers); err == nil || cached {
 		t.Fatalf("cancelled: cached %v err %v", cached, err)
 	}
 	if netsCache.data != nil {

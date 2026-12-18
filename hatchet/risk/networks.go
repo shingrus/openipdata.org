@@ -28,121 +28,261 @@ const networksQuery = `SELECT a.asn, COALESCE(d.doc #>> '{metadata,category}', '
 // of the documents to jsonb (ipdata.WithJSONFallback).
 const networksFallbackQuery = `SELECT a.asn, a.json FROM public.asn a WHERE ` + ipdata.SeenAtFilter + ` ORDER BY a.asn`
 
-// ispQuery reads the ASNs whose PeeringDB main type is exactly Cable/DSL/ISP
-// (public.asn_geo_pdb, written by sync-peeringdb). Read only.
-const ispQuery = `SELECT asn FROM public.asn_geo_pdb WHERE info_type = 'Cable/DSL/ISP'`
+// ispQuery reads the ASNs whose PeeringDB main type is exactly Cable/DSL/ISP or Content
+// (public.asn_geo_pdb, written by sync-peeringdb), one query for both sets. Read only.
+const ispQuery = `SELECT asn, info_type FROM public.asn_geo_pdb WHERE info_type IN ('Cable/DSL/ISP', 'Content')`
 
 // minISPNetworks is the fewest ASNs the ISP set must have to be used (production has about
 // 12,600); a smaller set means the table is empty or half written, and the rule is skipped.
 const minISPNetworks = 5000
 
-// ispSet is the ISP set of the rule "an ipverse hosting network whose PeeringDB main type is
-// Cable/DSL/ISP is not hosting for the risk file". Skipped is true when the set could not be
-// read or is too small: then no network is cleared.
+// ispSet is the PeeringDB part of the rules "an ipverse hosting network whose PeeringDB main type
+// is Cable/DSL/ISP is not hosting for the risk file" (ASNs) and "a network with many users is not
+// hosting, unless its PeeringDB main type is Content" (Content). Skipped is true when the set could
+// not be read or is too small: then no network is cleared by either rule.
 type ispSet struct {
 	ASNs    map[int64]bool
+	Content map[int64]bool
 	Skipped bool
 }
 
 // key is the part of the networks cache key that follows the set: the skipped state, or the
-// count and the sum of the ASNs (order free).
+// count and the sum of the ASNs of each set (order free).
 func (s ispSet) key() string {
 	if s.Skipped {
 		return "skipped"
 	}
-	var sum int64
-	for a := range s.ASNs {
-		sum += a
-	}
-	return fmt.Sprintf("%d:%d", len(s.ASNs), sum)
+	return fmt.Sprintf("%s|content:%s", asnSetKey(s.ASNs), asnSetKey(s.Content))
 }
 
-// readISPSet reads the ISP set. It never fails: any error or a set below minISPNetworks gives
-// Skipped, so every hosting network stays hosting.
+func asnSetKey(set map[int64]bool) string {
+	var sum int64
+	for a := range set {
+		sum += a
+	}
+	return fmt.Sprintf("%d:%d", len(set), sum)
+}
+
+// readISPSet reads the ISP set and the Content set. It never fails: any error or an ISP set below
+// minISPNetworks gives Skipped, so every hosting network stays hosting.
 func readISPSet(ctx context.Context, conn *pgx.Conn) ispSet {
 	rows, err := conn.Query(ctx, ispQuery)
 	if err != nil {
 		return ispSet{Skipped: true}
 	}
 	defer rows.Close()
-	asns := map[int64]bool{}
+	asns, content := map[int64]bool{}, map[int64]bool{}
 	for rows.Next() {
 		var asn int64
-		if rows.Scan(&asn) != nil {
+		var kind string
+		if rows.Scan(&asn, &kind) != nil {
 			return ispSet{Skipped: true}
 		}
-		asns[asn] = true
+		if kind == "Content" {
+			content[asn] = true
+		} else {
+			asns[asn] = true
+		}
 	}
 	if rows.Err() != nil || len(asns) < minISPNetworks {
 		return ispSet{Skipped: true}
 	}
-	return ispSet{ASNs: asns}
+	return ispSet{ASNs: asns, Content: content}
+}
+
+// The network types of a network row (the value of the row): the ipverse category mapped to one
+// of these, or empty (unknown stays unknown).
+const (
+	typeHosting    = "hosting"
+	typeISP        = "isp"
+	typeBusiness   = "business"
+	typeEducation  = "education"
+	typeGovernment = "government"
+)
+
+// networkType maps an ipverse category (lower case) to a network type; any other category gives
+// the empty type.
+func networkType(category string) string {
+	switch category {
+	case "hosting":
+		return typeHosting
+	case "isp":
+		return typeISP
+	case "business":
+		return typeBusiness
+	case "education_research":
+		return typeEducation
+	case "government_admin":
+		return typeGovernment
+	}
+	return ""
 }
 
 // netData is what the networks of public.asn give.
 type netData struct {
 	Networks int
-	// HostingNetworks counts the networks that are hosting AFTER the ISP rule.
+	// HostingNetworks counts the networks that are hosting AFTER the ISP rule and the users rule.
 	HostingNetworks int
 	// ISPCleared counts the networks of ipverse category hosting that the ISP rule cleared.
 	ISPCleared int
-	Bad        int
+	// UsersHostingCleared and UsersBusinessCleared count the networks of ipverse category hosting
+	// (after the ISP rule) and business that the users rule made isp.
+	UsersHostingCleared  int
+	UsersBusinessCleared int
+	Bad                  int
 	// Categories counts networks per category name (lower case, "none" for an empty one).
 	Categories map[string]int
-	// Prefixes holds each valid announced prefix once; the value is true while every network
-	// that announces it is hosting.
-	Prefixes map[netip.Prefix]bool
+	// Prefixes holds each valid announced prefix once; the value is its network type (hosting,
+	// isp, business, education, government), or empty when it is unknown. A prefix announced by
+	// several networks has a type only when every one of them has that same type.
+	Prefixes map[netip.Prefix]string
 	isp      ispSet
+	users    usersSet
 }
 
-func newNetData(isp ispSet) *netData {
-	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]bool{}, isp: isp}
+func newNetData(isp ispSet, users usersSet) *netData {
+	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]string{}, isp: isp, users: users}
 }
 
-// add records one network. A prefix announced by several networks is hosting only when all of
-// them are. A network of category hosting whose ASN is in the ISP set is not hosting (the
-// category is still counted as ipverse gives it).
+// usersRuleOn reports whether the users rule is in use: it needs both the user estimates and the
+// PeeringDB sets (the Content exclusion).
+func (d *netData) usersRuleOn() bool { return !d.users.Skipped && !d.isp.Skipped }
+
+// add records one network. A network of category hosting whose ASN is in the ISP set is isp (the
+// category is still counted as ipverse gives it); then a hosting or business network with many
+// users (usersCleared) is isp too. A prefix announced by several networks keeps its type only when
+// all of them have the same one.
 func (d *netData) add(asn int64, category string, prefixes []string) {
 	category = strings.ToLower(strings.TrimSpace(category))
 	if len(category) > 32 {
 		category = category[:32]
 	}
-	hosting := category == "hosting"
-	if hosting && !d.isp.Skipped && d.isp.ASNs[asn] {
-		hosting = false
-		d.ISPCleared++
-	}
+	typ := networkType(category)
 	if category == "" {
 		category = "none"
 	}
 	d.Networks++
 	d.Categories[category]++
-	if hosting {
-		d.HostingNetworks++
-	}
+	valid := make([]netip.Prefix, 0, len(prefixes))
 	for _, text := range prefixes {
 		p, ok := parseNetworkPrefix(text)
 		if !ok {
 			d.Bad++
 			continue
 		}
-		if old, seen := d.Prefixes[p]; seen {
-			d.Prefixes[p] = old && hosting
+		valid = append(valid, p)
+	}
+	if typ == typeHosting && !d.isp.Skipped && d.isp.ASNs[asn] {
+		typ = typeISP
+		d.ISPCleared++
+	} else if (typ == typeHosting || typ == typeBusiness) && d.usersCleared(asn, valid) {
+		if typ == typeHosting {
+			d.UsersHostingCleared++
 		} else {
-			d.Prefixes[p] = hosting
+			d.UsersBusinessCleared++
+		}
+		typ = typeISP
+	}
+	if typ == typeHosting {
+		d.HostingNetworks++
+	}
+	for _, p := range valid {
+		if old, seen := d.Prefixes[p]; seen {
+			if old != typ {
+				d.Prefixes[p] = ""
+			}
+		} else {
+			d.Prefixes[p] = typ
 		}
 	}
+}
+
+// The users rule (APNIC Labs user estimates, users.go): a network of category hosting or business
+// is isp when ALL hold: its users (the sum over its countries) are at least usersMinUsers and at
+// least usersMinPerAddress per IPv4 address it announces; at least usersMinTopShare of them are in
+// its largest country; its PeeringDB main type is not Content; it is not in usersNeverISP. A
+// network with no IPv4 is never changed.
+// Measured 2026-12-18 (APNIC file of 16 December, the whole rule before the hand table): hosting,
+// 334 networks cleared, 83 home and 5 data-centre RIPE Atlas probes inside them; business, 2,288
+// networks, 166 home and 4 data-centre probes. Without the one-country condition 38 data-centre
+// probes were inside the cleared hosting networks (M247, Datacamp, Vultr). The cleared hosting
+// space, without Hurricane Electric, has about 0.8 addresses per 100,000 on 3 or more blocklists
+// against 1.6 for the hosting that stays.
+const (
+	usersMinUsers      = 10000
+	usersMinPerAddress = 0.25
+	// Users spread over many countries are a VPN or proxy network, not an access network.
+	usersMinTopShare = 0.9
+)
+
+// usersNeverISP lists the networks the users rule must never change (a hand table, the owner's
+// rule: corrections live in code).
+var usersNeverISP = map[int64]bool{
+	6939: true, // Hurricane Electric: transit and tunnel broker; 377 addresses on 3+ blocklists, measured 2026-12-18
+}
+
+// usersCleared reports whether the users rule applies to the network asn that announces the valid
+// prefixes.
+func (d *netData) usersCleared(asn int64, valid []netip.Prefix) bool {
+	if !d.usersRuleOn() {
+		return false
+	}
+	u := d.users.Users[asn]
+	if u.Total < usersMinUsers || float64(u.Top) < usersMinTopShare*float64(u.Total) || d.isp.Content[asn] || usersNeverISP[asn] {
+		return false
+	}
+	addrs := ipv4Addresses(valid)
+	return addrs > 0 && float64(u.Total) >= usersMinPerAddress*float64(addrs)
+}
+
+// ipv4Addresses counts the IPv4 addresses of the prefixes; a prefix inside another one of the
+// list (or the same one twice) counts once. IPv6 prefixes are ignored.
+func ipv4Addresses(prefixes []netip.Prefix) uint64 {
+	v4 := make([]netip.Prefix, 0, len(prefixes))
+	for _, p := range prefixes {
+		if p.Addr().Is4() {
+			v4 = append(v4, p)
+		}
+	}
+	sort.Slice(v4, func(i, j int) bool {
+		if c := v4[i].Addr().Compare(v4[j].Addr()); c != 0 {
+			return c < 0
+		}
+		return v4[i].Bits() < v4[j].Bits()
+	})
+	var total uint64
+	var last netip.Prefix
+	for _, p := range v4 {
+		if last.IsValid() && last.Contains(p.Addr()) {
+			continue // a shorter prefix with the same address comes first, so it is the container
+		}
+		last = p
+		total += 1 << (32 - p.Bits())
+	}
+	return total
 }
 
 // hostingPrefixes counts the prefixes that every announcing network has as hosting.
 func (d *netData) hostingPrefixes() int {
 	n := 0
-	for _, h := range d.Prefixes {
-		if h {
+	for _, t := range d.Prefixes {
+		if t == typeHosting {
 			n++
 		}
 	}
 	return n
+}
+
+// typePrefixes counts the prefixes per network type (hosting included; the unknown ones are not
+// counted).
+func (d *netData) typePrefixes() map[string]int {
+	out := map[string]int{}
+	for _, t := range d.Prefixes {
+		if t != "" {
+			out[t]++
+		}
+	}
+	return out
 }
 
 // topCategories keeps the largest categories (ties by name) and sums the rest as "other", so the
@@ -194,10 +334,10 @@ func parseNetworkPrefix(text string) (netip.Prefix, bool) {
 
 // readNetworks reads every current ASN of public.asn. A json that Postgres cannot cast to
 // jsonb makes the query fail, and the read is repeated with the whole json parsed here.
-func readNetworks(ctx context.Context, conn *pgx.Conn, isp ispSet) (*netData, error) {
+func readNetworks(ctx context.Context, conn *pgx.Conn, isp ispSet, users usersSet) (*netData, error) {
 	var data *netData
 	err := ipdata.WithJSONFallback(networksQuery, networksFallbackQuery, func(query string) error {
-		d := newNetData(isp) // a pass starts from nothing
+		d := newNetData(isp, users) // a pass starts from nothing
 		rows, err := conn.Query(ctx, query)
 		if err != nil {
 			return err

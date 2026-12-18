@@ -424,6 +424,9 @@ func TestRiskDecideConnection(t *testing.T) {
 		{"empty", riskRecord{}, riskUnknown, ""},
 		{"reasons only", riskRecord{Reasons: []string{"tor"}, Connection: "mobile"}, riskUnknown, ""},
 		{"unknown value only", riskRecord{Connection: "satellite"}, riskNone, ""},
+		{"network type isp", riskRecord{Connection: "isp"}, riskNone, "isp"},
+		{"network type government", riskRecord{Connection: "government"}, riskNone, "government"},
+		{"network type with a flag", riskRecord{Tor: true, Score: 40, Level: "medium", Connection: "isp"}, riskFound, "isp"},
 		{"flag, no score", riskRecord{Hosting: true, Connection: "mobile"}, riskUnknown, ""},
 		{"bad score", riskRecord{Score: 150, Level: "high", Connection: "mobile"}, riskUnknown, ""},
 		{"score only, no level", riskRecord{Score: 30, Connection: "mobile"}, riskUnknown, ""},
@@ -447,6 +450,20 @@ func TestRiskDecideConnection(t *testing.T) {
 	// a hosting category cleared by the risk file (no hosting flag) is an isp; without a usable file the category stays
 	if c := connectionOf(riskRecord{}, riskFound, "hosting"); c != "isp" {
 		t.Errorf("cleared hosting category: %q", c)
+	}
+	// a network type of the new file wins over the category of the ASN (a business network made isp by many users)
+	if c := connectionOf(riskRecord{Connection: "isp"}, riskNone, "business"); c != "isp" {
+		t.Errorf("file type over the category: %q", c)
+	}
+	if c := connectionOf(riskRecord{Connection: "government"}, riskNone, "isp"); c != "government" {
+		t.Errorf("file type over the category: %q", c)
+	}
+	if c := connectionOf(riskRecord{Connection: "isp"}, riskFound, "hosting"); c != "isp" {
+		t.Errorf("hosting category cleared in the new file: %q", c)
+	}
+	// an old file has no value for the address: the category stays
+	if c := connectionOf(riskRecord{}, riskNone, "business"); c != "business" {
+		t.Errorf("old file keeps the category: %q", c)
 	}
 	if c := connectionOf(riskRecord{Connection: "residential"}, riskFound, "hosting"); c != "residential" {
 		t.Errorf("cleared hosting category with a /24 value: %q", c)

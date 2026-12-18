@@ -48,7 +48,7 @@ var apiFieldText = map[string]string{
 	"known_bot":          "Slug of a verified crawler or fetcher that owns the address, such as googlebot or gptbot. Not a risk.",
 	"known_bot_kind":     "crawler, or user when a person triggered the fetch.",
 	"scanner":            "Slug of a known internet-wide scanner (censys, shodan, shadowserver, ...). A low risk reason (weight 15); the address is then not scored as attacker, hosting or unannounced.",
-	"hosting":            "Hosting or cloud network. A network whose PeeringDB type is Cable/DSL/ISP is not hosting.",
+	"hosting":            "Hosting or cloud network. A network whose PeeringDB type is Cable/DSL/ISP, or that has many users, is not hosting.",
 	"unannounced":        "No network announces the address in BGP.",
 	"abuse":              "The address probed known trap paths on our sites.",
 	"abuse_hits":         "Number of trap hits.",

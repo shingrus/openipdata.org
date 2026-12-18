@@ -1605,3 +1605,72 @@ func TestRiskRelayIsNotVPN(t *testing.T) {
 		t.Errorf("relay in a named provider's range: %v", c)
 	}
 }
+
+// TestNetworkType: a network row with a type gives its addresses that connection; a /24
+// connection row replaces it; hosting wins; the old values stay as they were.
+func TestNetworkType(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"20.0.0.0/16,network,isp",
+		"20.0.5.0/24,connection,mobile",
+		"20.0.7.0/24,network,",
+		"21.0.0.0/16,network,business",
+		"21.0.0.9/32,tor,exit",
+		"22.0.0.0/16,network,education",
+		"23.0.0.0/16,network,government",
+		"24.0.0.0/16,network,hosting",
+		"24.0.1.0/24,connection,residential",
+		"25.0.0.0/16,network,isp",
+		"25.0.0.0/16,network,hosting", // the same network twice: hosting wins
+		"26.0.0.0/16,network,",
+		"2a00:1::/32,network,isp",
+		"27.0.0.0/16,network,Fancy",  // bad value
+		"27.0.0.0/16,network,mobile", // a connection value is not a network type
+		"28.0.0.0/16,connection,isp", // a connection row has only the four /24 values
+		"28.0.0.0/16,connection,government",
+	})
+	if stats.networkTypes != 6 || stats.hosting != 2 || stats.skipped != 4 {
+		t.Errorf("stats %+v", stats)
+	}
+	for ip, want := range map[string]string{"20.0.1.1": "isp", "21.0.1.1": "business", "22.0.1.1": "education", "23.0.1.1": "government", "2a00:1::5": "isp"} {
+		raw := lookupRaw(t, r, ip)
+		if raw["connection"] != want || raw["risk_score"] != nil || raw["unannounced"] != nil || raw["hosting"] != nil {
+			t.Errorf("%s: %v, want only connection %s", ip, raw, want)
+		}
+	}
+	if raw := lookupRaw(t, r, "20.0.5.5"); raw["connection"] != "mobile" {
+		t.Errorf("a /24 connection row must replace the network type: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "20.0.7.7"); raw["connection"] != nil {
+		t.Errorf("an empty network inside a typed one: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "21.0.0.9"); raw["connection"] != "business" || raw["tor_exit"] != true || raw["risk_score"] == nil {
+		t.Errorf("tor on a typed network: %v", raw)
+	}
+	for _, ip := range []string{"24.0.1.1", "25.0.9.9"} {
+		if raw := lookupRaw(t, r, ip); raw["connection"] != nil || raw["hosting"] != true {
+			t.Errorf("%s: hosting wins: %v", ip, raw)
+		}
+	}
+	if raw := lookupRaw(t, r, "26.0.1.1"); raw["connection"] != nil || len(raw) != 0 {
+		t.Errorf("empty network: %v", raw)
+	}
+	if got := networkTypesSummary(stats); got != "network types: 6 prefixes" {
+		t.Errorf("summary %q", got)
+	}
+}
+
+// TestNetworkTypeOrderDoesNotMatter: the rows are sorted before they are inserted.
+func TestNetworkTypeOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"20.0.0.0/16,network,isp", "20.0.0.0/16,network,hosting", "20.0.5.0/24,connection,mobile", "21.0.0.0/16,network,business", "21.0.1.0/24,network,", "21.0.2.0/24,network,education"}
+	rev := make([]string, len(lines))
+	for i, l := range lines {
+		rev[len(lines)-1-i] = l
+	}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	for _, ip := range []string{"20.0.1.1", "20.0.5.5", "21.0.0.1", "21.0.1.1", "21.0.2.2"} {
+		if x, y := lookupRaw(t, a, ip), lookupRaw(t, b, ip); !reflect.DeepEqual(x, y) {
+			t.Errorf("%s: %v vs %v", ip, x, y)
+		}
+	}
+}

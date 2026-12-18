@@ -86,20 +86,20 @@ func TestParseRelayPrefixesTooManyLines(t *testing.T) {
 }
 
 func TestSharedPrefixIsHostingOnlyWhenAllAre(t *testing.T) {
-	d := newNetData(ispSet{Skipped: true})
+	d := newNetData(ispSet{Skipped: true}, noUsers)
 	d.add(1, "hosting", []string{"20.0.0.0/24", "20.1.0.0/24", "2a00:1::/32"})
 	d.add(1, "isp", []string{"20.0.0.0/24"})      // shared with a non-hosting network
 	d.add(1, "Hosting ", []string{"20.1.0.0/24"}) // shared by two hosting networks (case, space)
 	d.add(1, "", []string{"20.2.0.0/24", "bad"})  // no category
 	d.add(1, "hosting", []string{"20.0.0.0/24"})  // order must not matter: still not hosting
 	d.add(1, "hosting", []string{"10.0.0.0/24", "20.3.0.0/7", "20.3.0.1/24", "2a00::/12", "2a00:1::/49"})
-	want := map[string]bool{"20.0.0.0/24": false, "20.1.0.0/24": true, "2a00:1::/32": true, "20.2.0.0/24": false}
+	want := map[string]string{"20.0.0.0/24": "", "20.1.0.0/24": "hosting", "2a00:1::/32": "hosting", "20.2.0.0/24": ""}
 	if len(d.Prefixes) != len(want) {
 		t.Fatalf("prefixes = %v", d.Prefixes)
 	}
 	for s, h := range want {
 		if got, ok := d.Prefixes[netip.MustParsePrefix(s)]; !ok || got != h {
-			t.Errorf("%s: hosting=%v present=%v, want %v", s, got, ok, h)
+			t.Errorf("%s: type=%q present=%v, want %q", s, got, ok, h)
 		}
 	}
 	if d.Bad != 6 {
@@ -212,8 +212,12 @@ func TestParseBuilderLine(t *testing.T) {
 	if o, ok := parseBuilderLine("wrote x (7 rows, 1 hosting prefixes, 1 tor addresses, 1 exits, 1 vpn prefixes, 1 relay prefixes, 1 botnet addresses, 1 attacker addresses, 1 abuse addresses, 1 connection prefixes, 1 cloud prefixes, 1 bot prefixes, 4 scanner prefixes, 1 unannounced seed blocks, 1 skipped)\nnear: 12 /24s with 5 or more flagged addresses\nspam: 4321 addresses\n"); !ok || o.Rows != 7 || o.SpamAddresses != 4321 {
 		t.Errorf("spam line: %+v %v", o, ok)
 	}
-	if o, _ := parseBuilderLine(out0); o.SpamAddresses != 0 {
+	if o, _ := parseBuilderLine(out0); o.SpamAddresses != 0 || o.NetworkTypePrefixes != 0 {
 		t.Errorf("no spam line: %+v", o)
+	}
+	// the "network types:" line is read when it is there
+	if o, ok := parseBuilderLine(out0 + "near: 12 /24s with 5 or more flagged addresses\nspam: 4321 addresses\nnetwork types: 654321 prefixes\n"); !ok || o.Rows != 7 || o.SpamAddresses != 4321 || o.NetworkTypePrefixes != 654321 {
+		t.Errorf("network types line: %+v %v", o, ok)
 	}
 	// the line of the builder before the bot count (no "bot prefixes") is not read
 	old := "wrote x (1 rows, 1 hosting prefixes, 1 tor addresses, 1 exits, 1 vpn prefixes, 1 relay prefixes, 1 botnet addresses, 1 attacker addresses, 1 abuse addresses, 1 connection prefixes, 1 cloud prefixes, 1 unannounced seed blocks, 1 skipped)"
@@ -376,6 +380,8 @@ func TestWriteInputSkippedLine(t *testing.T) {
 	}
 }
 
+var noUsers = usersSet{Skipped: true}
+
 func testISP(asns ...int64) ispSet {
 	s := ispSet{ASNs: map[int64]bool{}}
 	for _, a := range asns {
@@ -385,24 +391,24 @@ func testISP(asns ...int64) ispSet {
 }
 
 func TestISPRuleClearsOnlyThatASN(t *testing.T) {
-	d := newNetData(testISP(10))
+	d := newNetData(testISP(10), noUsers)
 	d.add(10, "hosting", []string{"20.0.0.0/24"})
 	d.add(11, "hosting", []string{"20.1.0.0/24"})
 	d.add(10, "isp", []string{"20.2.0.0/24"}) // not hosting anyway: not counted as cleared
 	if d.HostingNetworks != 1 || d.ISPCleared != 1 || d.Categories["hosting"] != 2 {
 		t.Errorf("hosting %d cleared %d categories %v", d.HostingNetworks, d.ISPCleared, d.Categories)
 	}
-	if d.Prefixes[mustPrefix("20.0.0.0/24")] || !d.Prefixes[mustPrefix("20.1.0.0/24")] {
+	if d.Prefixes[mustPrefix("20.0.0.0/24")] != "isp" || d.Prefixes[mustPrefix("20.1.0.0/24")] != "hosting" || d.Prefixes[mustPrefix("20.2.0.0/24")] != "isp" {
 		t.Errorf("prefixes = %v", d.Prefixes)
 	}
 }
 
 func TestISPRuleSharedPrefix(t *testing.T) {
 	for _, order := range [][2]int64{{10, 11}, {11, 10}} {
-		d := newNetData(testISP(10))
+		d := newNetData(testISP(10), noUsers)
 		d.add(order[0], "hosting", []string{"20.0.0.0/24"})
 		d.add(order[1], "hosting", []string{"20.0.0.0/24"})
-		if d.Prefixes[mustPrefix("20.0.0.0/24")] {
+		if d.Prefixes[mustPrefix("20.0.0.0/24")] != "" {
 			t.Errorf("order %v: a prefix shared with a cleared network is not hosting", order)
 		}
 	}
@@ -411,19 +417,19 @@ func TestISPRuleSharedPrefix(t *testing.T) {
 func TestISPRuleSkipped(t *testing.T) {
 	s := testISP(10)
 	s.Skipped = true
-	d := newNetData(s)
+	d := newNetData(s, noUsers)
 	d.add(10, "hosting", []string{"20.0.0.0/24"})
-	if d.HostingNetworks != 1 || d.ISPCleared != 0 || !d.Prefixes[mustPrefix("20.0.0.0/24")] {
+	if d.HostingNetworks != 1 || d.ISPCleared != 0 || d.Prefixes[mustPrefix("20.0.0.0/24")] != "hosting" {
 		t.Errorf("skipped set must keep hosting: %d %d", d.HostingNetworks, d.ISPCleared)
 	}
 }
 
 func TestISPRuleWholeJSONPath(t *testing.T) {
 	cat, prefixes := parseWholeJSON(`{"metadata":{"category":"hosting"},"prefixes":{"ipv4":["20.0.0.0/24"]}}`)
-	d := newNetData(testISP(10))
+	d := newNetData(testISP(10), noUsers)
 	d.add(10, cat, prefixes)
 	d.add(11, cat, prefixes)
-	if d.HostingNetworks != 1 || d.ISPCleared != 1 || d.Prefixes[mustPrefix("20.0.0.0/24")] {
+	if d.HostingNetworks != 1 || d.ISPCleared != 1 || d.Prefixes[mustPrefix("20.0.0.0/24")] != "" {
 		t.Errorf("hosting %d cleared %d", d.HostingNetworks, d.ISPCleared)
 	}
 }
