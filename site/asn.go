@@ -53,7 +53,41 @@ func (n *network) announces() bool { return n.v4 > 0 || n.v6 > 0 || n.n4 > 0 || 
 // connNames are the connection types a network category maps to, by index of
 // network.conn (0 = unknown, never shown). Information only: the risk score
 // never reads it.
-var connNames = [...]string{"", "isp", "business", "education", "government", "hosting"}
+var connNames = [...]string{"", "isp", "business", "education", "government", "hosting", "gateway"}
+
+// companyGateways lists the networks of security-gateway vendors: office users
+// of many companies leave to the internet through them, so they are shown as a
+// company gateway, never by their category (hosting). A copy of the worker's
+// table of the same name in hatchet/risk/networks.go, kept equal by hand
+// (TestCompanyGatewaysMatchWorker).
+var companyGateways = map[uint32]bool{
+	22616: true, 53813: true, 62044: true, // Zscaler
+	55256: true,              // Netskope
+	36692: true, 25605: true, // Cisco Umbrella
+	13150: true, 138627: true, // Cato Networks
+	396253: true, 202276: true, 137922: true, // iboss
+	44444:  true,               // Forcepoint
+	203724: true, 205272: true, // Skyhigh Security
+	62654: true, // Menlo Security
+}
+
+// connOfNetwork is the connNames index of a network: gateway for a network of
+// companyGateways, else by its category.
+func connOfNetwork(asn uint32, category string) uint8 {
+	if companyGateways[asn] {
+		return 6
+	}
+	return connOfCategory(category)
+}
+
+// netType is the Type shown for a network: "Company gateway" for a network of
+// companyGateways, else its category in words (empty when unknown).
+func netType(asn uint32, category string) string {
+	if companyGateways[asn] {
+		return connLabel["gateway"]
+	}
+	return words(category)
+}
 
 // connOfCategory maps `$.metadata.category` to a connNames index.
 func connOfCategory(c string) uint8 {
@@ -208,7 +242,7 @@ func loadASN(ctx context.Context, db *sql.DB) (*asnData, error) {
 			org:    strings.TrimSpace(org.String),
 			v4:     max(v4.Int64, 0),
 			v6:     max(v6.Float64, 0),
-			conn:   connOfCategory(cat.String),
+			conn:   connOfNetwork(uint32(asn), cat.String),
 		}
 		if validSlug(slug.String) {
 			n.slug = slug.String

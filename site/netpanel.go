@@ -132,7 +132,7 @@ func (s *server) netPanelFor(ctx context.Context, a netip.Addr) *netPanel {
 		Handle: clip(nw.handle, 120),
 		ASN:    asnText(num),
 		Href:   asnHref(num),
-		Type:   orDash(words(cat)),
+		Type:   orDash(netType(num, cat)),
 		Role:   orDash(roleText(role)),
 		Domain: dash,
 		Prefix: dash,

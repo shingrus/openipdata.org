@@ -291,7 +291,7 @@ and runs no DDL.
   measured users per address and mixed use); mail scanners (not user traffic). The builder (`riskNetworkTypes`) accepts
   `gateway` on a `network` row; the record's `connection` is `gateway`, and a `connection` row of a /24 still replaces
   it. The site shows it as "Company gateway". Information only: no hosting flag, never in the score. Output
-  `gateway_networks`.
+  `gateway_networks`. The site holds a copy of the table (`companyGateways` in `site/asn.go`, kept equal by `TestCompanyGatewaysMatchWorker`): the Type of such a network is "Company gateway" instead of its category on the network page, in the Network panel and in the MCP network answer (`netType`), and a lookup without a risk record falls back to `gateway`; the raw `category` of `/api/as<n>` is unchanged.
 
 - VPN provider of a provider's own network (2026-12-18). The lists name single server addresses but flag whole ranges,
   so about 0.5% of the flagged IPv4 space had a `vpn_provider`. `collect` gives a `vpn` row with no provider the
