@@ -65,7 +65,7 @@ var ipJSONDocs = map[string]string{
 	"as_name":            "Network handle (else the name in the database).",
 	"org":                "Organization that holds the network.",
 	"prefix":             "Longest announced prefix that contains the address.",
-	"connection":         "Kind of line: residential, mobile, isp, business, education, government or hosting. Information only, not in the score.",
+	"connection":         "Kind of line: residential, mobile, isp, business, education, government, gateway (a company security gateway shared by many office users) or hosting. Information only, not in the score.",
 	"anycast":            "True when the hosting pings measured the /24 as anycast. Absent means not known, not no.",
 	"cloud_provider":     "Cloud that publishes the address range (aws, google, azure, ...). Information only.",
 	"cloud_region":       "Region of the cloud range, when known.",

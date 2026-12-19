@@ -51,7 +51,7 @@ var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting
 var spamLine = regexp.MustCompile(`(?m)^spam: (\d+) addresses\s*$`)
 
 // networkTypesLine is the extra line the builder prints when network rows had a type (isp,
-// business, education or government), also a line of its own.
+// business, education, government or gateway), also a line of its own.
 var networkTypesLine = regexp.MustCompile(`(?m)^network types: (\d+) prefixes\s*$`)
 
 // parseBuilderLine reads the numbers of the builder's stdout line; ok is false for any other text.

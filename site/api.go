@@ -41,7 +41,7 @@ var apiFieldText = map[string]string{
 	"as_name":            "Short name of that network.",
 	"org":                "Organization that runs the network.",
 	"prefix":             "Longest announced prefix that contains the address.",
-	"connection":         "Kind of line: residential, mobile, business, education, isp, government or hosting. Information only, not in the score.",
+	"connection":         "Kind of line: residential, mobile, business, education, isp, government, gateway (a company security gateway shared by many office users) or hosting. Information only, not in the score.",
 	"anycast":            "true when the /24 was measured as anycast. Information only.",
 	"cloud_provider":     "Cloud that publishes the address range: aws, google, azure, oracle and others.",
 	"cloud_region":       "Region of that cloud range, when the provider names one.",

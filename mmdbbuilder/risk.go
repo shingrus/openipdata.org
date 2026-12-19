@@ -398,8 +398,8 @@ type riskStats struct {
 	// spam is the number of spam rows (not in the summary line, which hatchet parses; printed as
 	// its own line, like near)
 	spam int
-	// networkTypes is the number of network rows with a type (isp, business, education or
-	// government; not in the summary line; printed as its own line, like spam)
+	// networkTypes is the number of network rows with a type (isp, business, education,
+	// government or gateway; not in the summary line; printed as its own line, like spam)
 	networkTypes int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
@@ -514,7 +514,7 @@ var riskConnections = map[string]bool{"residential": true, "mobile": true, "busi
 
 // riskNetworkTypes are the values of a network row besides hosting and empty: the type of the
 // announced prefix, written as the record's connection. A connection row of a /24 replaces it.
-var riskNetworkTypes = map[string]bool{"isp": true, "business": true, "education": true, "government": true}
+var riskNetworkTypes = map[string]bool{"isp": true, "business": true, "education": true, "government": true, "gateway": true}
 
 // riskScannerSlug reports whether v is 1 to 32 bytes of a-z, 0-9 and -.
 func riskScannerSlug(v string) bool {

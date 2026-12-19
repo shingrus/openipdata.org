@@ -98,6 +98,7 @@ const (
 	typeBusiness   = "business"
 	typeEducation  = "education"
 	typeGovernment = "government"
+	typeGateway    = "gateway"
 )
 
 // networkType maps an ipverse category (lower case) to a network type; any other category gives
@@ -129,6 +130,9 @@ type netData struct {
 	// type Content; HandHosting the networks of the hand table alwaysHosting that were read.
 	ContentHosting int
 	HandHosting    int
+	// Gateways counts the networks of the hand table companyGateways that were read (they are
+	// not counted in HostingNetworks).
+	Gateways int
 	// UsersHostingCleared and UsersBusinessCleared count the networks of ipverse category hosting
 	// (after the ISP rule) and business that the users rule made isp.
 	UsersHostingCleared  int
@@ -137,7 +141,7 @@ type netData struct {
 	// Categories counts networks per category name (lower case, "none" for an empty one).
 	Categories map[string]int
 	// Prefixes holds each valid announced prefix once; the value is its network type (hosting,
-	// isp, business, education, government), or empty when it is unknown. A prefix announced by
+	// isp, business, education, government, gateway), or empty when it is unknown. A prefix announced by
 	// several networks has a type only when every one of them has that same type.
 	Prefixes map[netip.Prefix]string
 	// VPNOwn holds the announced prefixes of the networks of vpnOwnNetworks with their provider.
@@ -174,6 +178,29 @@ var alwaysHosting = map[int64]bool{
 	139734: true,
 	400951: true,
 	211381: true, // Podaon
+}
+
+// companyGateways lists the networks of security-gateway vendors (a hand table): office users of
+// many companies leave to the internet through their addresses, so they are not hosting.
+// Measured 2026-12-18 with the APNIC user estimates: about 1.73 million IPv4 addresses and about
+// 960,000 users; 1.62 million of the addresses had the hosting type. The users rule misses them
+// because their users are spread over many countries. It wins over every other rule.
+var companyGateways = map[int64]bool{
+	22616:  true, // Zscaler
+	53813:  true,
+	62044:  true,
+	55256:  true, // Netskope
+	36692:  true, // Cisco Umbrella
+	25605:  true,
+	13150:  true, // Cato Networks
+	138627: true,
+	396253: true, // iboss
+	202276: true,
+	137922: true,
+	44444:  true, // Forcepoint
+	203724: true, // Skyhigh Security
+	205272: true,
+	62654:  true, // Menlo Security
 }
 
 // vpnOwnNetworks lists the networks that a VPN provider runs for itself (a hand table): every
@@ -220,7 +247,8 @@ func nameVPNRows(rows []inputRow, vpnOwn map[netip.Prefix]string) int {
 	return named
 }
 
-// add records one network, by the first rule that fits: a network of alwaysHosting is hosting; a
+// add records one network, by the first rule that fits: a network of companyGateways is gateway
+// (never hosting, never counted as hosting); a network of alwaysHosting is hosting; a
 // network of category business whose PeeringDB main type is Content is hosting (measured
 // 2026-12-18: 933 networks, 8 home and 18 data-centre RIPE Atlas probes inside them, 4.0 addresses
 // per 100,000 on 3 or more blocklists against 1.6 for the hosting category). A network of category hosting whose ASN is in the ISP set is isp (the
@@ -247,7 +275,10 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 		}
 		valid = append(valid, p)
 	}
-	if alwaysHosting[asn] {
+	if companyGateways[asn] {
+		typ = typeGateway
+		d.Gateways++
+	} else if alwaysHosting[asn] {
 		typ = typeHosting
 		d.HandHosting++
 	} else if typ == typeBusiness && !d.isp.Skipped && d.isp.Content[asn] {

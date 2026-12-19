@@ -35,7 +35,7 @@ type ipJSON struct {
 	ASName        string   `json:"as_name,omitempty"`
 	Org           string   `json:"org,omitempty"`
 	Prefix        string   `json:"prefix,omitempty"`
-	Connection    string   `json:"connection,omitempty"`     // residential, mobile (per /24), isp, business, education, government or hosting (network category; information only, never in the score)
+	Connection    string   `json:"connection,omitempty"`     // residential, mobile (per /24), isp, business, education, government, gateway or hosting (network category; information only, never in the score)
 	Anycast       bool     `json:"anycast,omitempty"`        // true only when the hosting pings measured the /24 as anycast; absent = not known, not "no"; information only, never in the score
 	CloudProvider string   `json:"cloud_provider,omitempty"` // from the risk file: aws, google, azure, ...; information only
 	CloudRegion   string   `json:"cloud_region,omitempty"`

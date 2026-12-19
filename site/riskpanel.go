@@ -15,7 +15,7 @@ import (
 
 // connLabel is the Connection row of the Risk panel, for the types that are a
 // positive signal (hosting is already the Hosting row).
-var connLabel = map[string]string{"residential": "Home connection", "mobile": "Mobile network", "isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network"}
+var connLabel = map[string]string{"residential": "Home connection", "mobile": "Mobile network", "isp": "ISP network", "business": "Business network", "education": "Education network", "government": "Government network", "gateway": "Company gateway"}
 
 // cloudNames are the providers of the risk file's cloud_provider key and how the
 // Cloud row shows them.
@@ -76,7 +76,7 @@ type riskRecord struct {
 	Score          uint16   `maxminddb:"risk_score"`
 	Level          string   `maxminddb:"risk_level"`
 	Reasons        []string `maxminddb:"risk_reasons"`
-	Connection     string   `maxminddb:"connection"` // per /24: residential, mobile, business or education; per network: isp, business, education or government
+	Connection     string   `maxminddb:"connection"` // per /24: residential, mobile, business or education; per network: isp, business, education, government or gateway
 	CloudProvider  string   `maxminddb:"cloud_provider"`
 	CloudRegion    string   `maxminddb:"cloud_region"`
 	KnownBot       string   `maxminddb:"known_bot"`       // a slug of botNames
@@ -109,7 +109,7 @@ func (r *riskRecord) norm() {
 		r.Connection = "" // hosting wins: the network category is shown instead
 	}
 	switch r.Connection {
-	case "residential", "mobile", "business", "education", "isp", "government":
+	case "residential", "mobile", "business", "education", "isp", "government", "gateway":
 	default:
 		r.Connection = ""
 	}

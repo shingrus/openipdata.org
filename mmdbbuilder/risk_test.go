@@ -1627,11 +1627,13 @@ func TestNetworkType(t *testing.T) {
 		"27.0.0.0/16,network,mobile", // a connection value is not a network type
 		"28.0.0.0/16,connection,isp", // a connection row has only the four /24 values
 		"28.0.0.0/16,connection,government",
+		"29.0.0.0/16,network,gateway",
+		"29.0.5.0/24,connection,business",
 	})
-	if stats.networkTypes != 6 || stats.hosting != 2 || stats.skipped != 4 {
+	if stats.networkTypes != 7 || stats.hosting != 2 || stats.skipped != 4 {
 		t.Errorf("stats %+v", stats)
 	}
-	for ip, want := range map[string]string{"20.0.1.1": "isp", "21.0.1.1": "business", "22.0.1.1": "education", "23.0.1.1": "government", "2a00:1::5": "isp"} {
+	for ip, want := range map[string]string{"20.0.1.1": "isp", "21.0.1.1": "business", "22.0.1.1": "education", "23.0.1.1": "government", "29.0.1.1": "gateway", "2a00:1::5": "isp"} {
 		raw := lookupRaw(t, r, ip)
 		if raw["connection"] != want || raw["risk_score"] != nil || raw["unannounced"] != nil || raw["hosting"] != nil {
 			t.Errorf("%s: %v, want only connection %s", ip, raw, want)
@@ -1639,6 +1641,9 @@ func TestNetworkType(t *testing.T) {
 	}
 	if raw := lookupRaw(t, r, "20.0.5.5"); raw["connection"] != "mobile" {
 		t.Errorf("a /24 connection row must replace the network type: %v", raw)
+	}
+	if raw := lookupRaw(t, r, "29.0.5.5"); raw["connection"] != "business" {
+		t.Errorf("a /24 connection row must replace the gateway type: %v", raw)
 	}
 	if raw := lookupRaw(t, r, "20.0.7.7"); raw["connection"] != nil {
 		t.Errorf("an empty network inside a typed one: %v", raw)
@@ -1654,7 +1659,7 @@ func TestNetworkType(t *testing.T) {
 	if raw := lookupRaw(t, r, "26.0.1.1"); raw["connection"] != nil || len(raw) != 0 {
 		t.Errorf("empty network: %v", raw)
 	}
-	if got := networkTypesSummary(stats); got != "network types: 6 prefixes" {
+	if got := networkTypesSummary(stats); got != "network types: 7 prefixes" {
 		t.Errorf("summary %q", got)
 	}
 }

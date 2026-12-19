@@ -620,6 +620,53 @@ func TestContentAndHandHosting(t *testing.T) {
 	}
 }
 
+// A listed network of a security-gateway vendor is gateway whatever its category says, and is not
+// counted as hosting.
+func TestCompanyGateways(t *testing.T) {
+	one := []string{"20.0.0.0/22"}
+	for _, c := range []struct {
+		name     string
+		category string
+		isp      ispSet
+		users    usersSet
+	}{
+		{"hosting", "hosting", usersTestISP(), testUsers(nil)},
+		{"business", "business", usersTestISP(), testUsers(nil)},
+		{"isp", "isp", usersTestISP(), testUsers(nil)},
+		{"no category", "", usersTestISP(), testUsers(nil)},
+		{"hosting, PeeringDB ISP type", "hosting", testISP(22616), testUsers(nil)},
+		{"business, Content", "business", usersTestISP(22616), testUsers(nil)},
+		{"hosting, many users in one country", "hosting", usersTestISP(), testUsers(map[int64]int64{22616: 1000000})},
+		{"PeeringDB and users skipped", "hosting", ispSet{Skipped: true}, usersSet{Skipped: true}},
+	} {
+		d := newNetData(c.isp, c.users)
+		d.add(22616, c.category, one)
+		if got := d.Prefixes[mustPrefix(one[0])]; got != typeGateway {
+			t.Errorf("%s: type %q, want gateway", c.name, got)
+		}
+		if d.Gateways != 1 || d.HostingNetworks != 0 || d.HandHosting != 0 || d.ContentHosting != 0 || d.ISPCleared != 0 || d.UsersHostingCleared+d.UsersBusinessCleared != 0 {
+			t.Errorf("%s: counts %+v", c.name, d)
+		}
+	}
+	// the tables do not overlap
+	for asn := range companyGateways {
+		if alwaysHosting[asn] || usersNeverISP[asn] || vpnOwnNetworks[asn] != "" {
+			t.Errorf("AS%d is a company gateway and also in another hand table", asn)
+		}
+	}
+	// a prefix shared by a gateway and a hosting network has no type
+	d := newNetData(usersTestISP(), testUsers(nil))
+	d.add(22616, "hosting", one)
+	d.add(64500, "hosting", one)
+	d.add(55256, "business", []string{"20.1.0.0/22"})
+	if got := d.Prefixes[mustPrefix(one[0])]; got != "" {
+		t.Errorf("shared prefix: type %q, want none", got)
+	}
+	if d.Gateways != 2 || d.HostingNetworks != 1 || d.typePrefixes()[typeGateway] != 1 {
+		t.Errorf("counts %+v %v", d, d.typePrefixes())
+	}
+}
+
 // A vpn row with no provider inside a provider's own network gets that provider.
 func TestNameVPNRows(t *testing.T) {
 	d := newNetData(usersTestISP(), testUsers(nil))

@@ -38,6 +38,7 @@ type CollectOutput struct {
 	UsersBusinessCleared   int            `json:"users_business_cleared"`   // business networks made isp by the users rule
 	ContentHostingNetworks int            `json:"content_hosting_networks"` // business networks made hosting by PeeringDB type Content
 	HandHostingNetworks    int            `json:"hand_hosting_networks"`    // networks of the hand table alwaysHosting
+	GatewayNetworks        int            `json:"gateway_networks"`         // networks of the hand table companyGateways
 	HostingPrefixes        int            `json:"hosting_prefixes"`
 	NetworkTypes           map[string]int `json:"network_types"` // prefixes per network type; the unknown ones are not counted
 	BadPrefixes            int            `json:"bad_prefixes"`
@@ -101,7 +102,7 @@ type CollectOutput struct {
 type inputRow struct {
 	prefix netip.Prefix
 	kind   string // network, connection, cloud, bot, scanner, relay, tor, vpn, botnet, attacker, spam or abuse
-	value  string // the bot slug (bot), the scanner slug (scanner), the network type or empty (network: hosting, isp, business, education, government), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
+	value  string // the bot slug (bot), the scanner slug (scanner), the network type or empty (network: hosting, isp, business, education, government, gateway), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
 }
 
 // sortRows orders rows by kind, then address, then prefix length, then value, so the same data
@@ -624,12 +625,13 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.PDBISPNetworks, out.PDBISPSkipped = nets.ISPCleared, nets.isp.Skipped
 	out.UsersHostingCleared, out.UsersBusinessCleared = nets.UsersHostingCleared, nets.UsersBusinessCleared
 	out.ContentHostingNetworks, out.HandHostingNetworks = nets.ContentHosting, nets.HandHosting
+	out.GatewayNetworks = nets.Gateways
 	out.NetworkTypes = nets.typePrefixes()
 	out.Categories = topCategories(nets.Categories, maxCategories)
 	if len(nets.Prefixes) < minPrefixes {
 		return out, fmt.Errorf("%w: %d valid announced prefixes", ErrNotData, len(nets.Prefixes))
 	}
-	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, %d hosting networks cleared by PeeringDB ISP type (skipped %t), users %s (%d ASNs, %d bad rows, rule on %t): %d hosting and %d business networks made isp, %d business networks made hosting by PeeringDB type Content, %d by the hand table, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.PDBISPNetworks, out.PDBISPSkipped, out.UsersStatus, out.UsersNetworks, out.UsersBad, nets.usersRuleOn(), out.UsersHostingCleared, out.UsersBusinessCleared, out.ContentHostingNetworks, out.HandHostingNetworks, out.NetworksCached)
+	p.log("collect: %d networks (%d hosting), %d prefixes (%d hosting), %d bad, %d hosting networks cleared by PeeringDB ISP type (skipped %t), users %s (%d ASNs, %d bad rows, rule on %t): %d hosting and %d business networks made isp, %d business networks made hosting by PeeringDB type Content, %d by the hand table, %d company gateways, cached %t", out.Networks, out.HostingNetworks, out.Prefixes, out.HostingPrefixes, out.BadPrefixes, out.PDBISPNetworks, out.PDBISPSkipped, out.UsersStatus, out.UsersNetworks, out.UsersBad, nets.usersRuleOn(), out.UsersHostingCleared, out.UsersBusinessCleared, out.ContentHostingNetworks, out.HandHostingNetworks, out.GatewayNetworks, out.NetworksCached)
 
 	rows := make([]inputRow, 0, len(nets.Prefixes))
 	for prefix, typ := range nets.Prefixes {

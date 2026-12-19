@@ -162,10 +162,10 @@ and runs no DDL.
   networks whose main type is NSP, mostly small hosters, for 28 more home probes).
 - Network type in the file (2026-12-18; outside review: a record had a `connection` only where a per-/24 row existed, so the
   file was not usable alone). Every announced prefix now has a `network` row whose value is its type: `hosting`, `isp`,
-  `business`, `education`, `government`, or empty. The ipverse category (`metadata.category`, lower case) maps to it:
+  `business`, `education`, `government`, `gateway`, or empty. The ipverse category (`metadata.category`, lower case) maps to it:
   `hosting` to `hosting` (a hosting network cleared by the PeeringDB ISP rule below, or by the users rule below, is `isp`),
   `isp` to `isp`, `business` to `business`, `education_research` to `education`, `government_admin` to `government`,
-  every other category to empty. A prefix several networks announce is `hosting` only when all are hosting, else it has a
+  every other category to empty (`gateway` comes only from the hand table `companyGateways`, below). A prefix several networks announce is `hosting` only when all are hosting, else it has a
   type only when every announcing network has that same type, else empty (unknown stays unknown). The builder (`riskNetworkTypes`)
   accepts these values on a `network` row (any other value is a bad row); a typed non-hosting network writes the record
   `{connection: <type>}` (no score keys), over the `unannounced` seed; a `connection` row of a /24 replaces it (the order of
@@ -226,6 +226,20 @@ and runs no DDL.
     probes: access networks); hosting words in the organization name (too few networks, mixed); networks with few or no
     APNIC users (0.1 per 100,000: quiet access networks and old allocations); users spread over many countries inside
     isp and business (global transit networks and a satellite operator with 52 home probes).
+
+- Company gateways (2026-12-18). The networks of security-gateway vendors carry the office users of many companies, so
+  they are not hosting. Hand table `companyGateways` (`hatchet/risk/networks.go`), the FIRST rule of `netData.add`, before
+  `alwaysHosting`: a listed network is type `gateway` whatever its category, PeeringDB type or users say, it is not
+  counted in `hosting_networks`, and the table works when the PeeringDB set or the user estimates are skipped. Vendors:
+  Zscaler (AS22616, AS53813, AS62044), Netskope (AS55256), Cisco Umbrella (AS36692, AS25605), Cato Networks (AS13150, AS138627),
+  iboss (AS396253, AS202276, AS137922), Forcepoint (AS44444), Skyhigh Security (AS203724, AS205272), Menlo Security
+  (AS62654). Measured with the APNIC user estimates: about 1.73 million IPv4 addresses and about 960,000 users; 1.62
+  million of the addresses had the hosting type. The users rule misses them because their users are spread over many
+  countries (Netskope 85, Cato 62). Left out: Fortinet, Palo Alto Networks, Check Point, Versa, Aryaka (under 0.1
+  measured users per address and mixed use); mail scanners (not user traffic). The builder (`riskNetworkTypes`) accepts
+  `gateway` on a `network` row; the record's `connection` is `gateway`, and a `connection` row of a /24 still replaces
+  it. The site shows it as "Company gateway". Information only: no hosting flag, never in the score. Output
+  `gateway_networks`.
 
 - VPN provider of a provider's own network (2026-12-18). The lists name single server addresses but flag whole ranges,
   so about 0.5% of the flagged IPv4 space had a `vpn_provider`. `collect` gives a `vpn` row with no provider the

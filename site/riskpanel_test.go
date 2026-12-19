@@ -426,6 +426,7 @@ func TestRiskDecideConnection(t *testing.T) {
 		{"unknown value only", riskRecord{Connection: "satellite"}, riskNone, ""},
 		{"network type isp", riskRecord{Connection: "isp"}, riskNone, "isp"},
 		{"network type government", riskRecord{Connection: "government"}, riskNone, "government"},
+		{"network type gateway", riskRecord{Connection: "gateway"}, riskNone, "gateway"},
 		{"network type with a flag", riskRecord{Tor: true, Score: 40, Level: "medium", Connection: "isp"}, riskFound, "isp"},
 		{"flag, no score", riskRecord{Hosting: true, Connection: "mobile"}, riskUnknown, ""},
 		{"bad score", riskRecord{Score: 150, Level: "high", Connection: "mobile"}, riskUnknown, ""},
@@ -458,6 +459,9 @@ func TestRiskDecideConnection(t *testing.T) {
 	if c := connectionOf(riskRecord{Connection: "government"}, riskNone, "isp"); c != "government" {
 		t.Errorf("file type over the category: %q", c)
 	}
+	if c := connectionOf(riskRecord{Connection: "gateway"}, riskNone, "hosting"); c != "gateway" {
+		t.Errorf("gateway over the hosting category: %q", c)
+	}
 	if c := connectionOf(riskRecord{Connection: "isp"}, riskFound, "hosting"); c != "isp" {
 		t.Errorf("hosting category cleared in the new file: %q", c)
 	}
@@ -480,7 +484,7 @@ func TestRiskDecideConnection(t *testing.T) {
 	if c := connectionOf(riskRecord{}, riskUnknown, "hosting"); c != "hosting" {
 		t.Errorf("no usable file keeps the category: %q", c)
 	}
-	for k, v := range map[string]string{"residential": "Home connection", "mobile": "Mobile network", "business": "Business network", "education": "Education network", "isp": "ISP network", "government": "Government network"} {
+	for k, v := range map[string]string{"residential": "Home connection", "mobile": "Mobile network", "business": "Business network", "education": "Education network", "isp": "ISP network", "government": "Government network", "gateway": "Company gateway"} {
 		if connLabel[k] != v {
 			t.Errorf("label %s = %q", k, connLabel[k])
 		}
