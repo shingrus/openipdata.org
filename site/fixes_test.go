@@ -1385,7 +1385,7 @@ func TestFixCollectorOddEntries(t *testing.T) {
 }
 
 // The flag "unknown" says the risk answer is not a complete "no": no risk file, or a file whose
-// skipped list holds a collector behind tor, vpn, relay, hosting or cloud. The real flags stay.
+// skipped list holds a collector behind tor, vpn, relay, proxy, hosting or cloud. The real flags stay.
 // A clean lookup with every collector present gives none.
 func TestFixRiskUnknown(t *testing.T) {
 	s, _, _ := fixServer(t, fxTok)

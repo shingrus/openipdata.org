@@ -34,7 +34,7 @@ import (
 //     the rest and counts every skipped report by reason, never echoing it: an accuracy of at
 //     most locationFixesMaxAccuracy metres; a valid position (not 0,0); a public canonical /24
 //     or /48 (an IPv6 one inside 2000::/3); a geo_country of two capital letters; no risk flag
-//     tor, vpn, relay, hosting or cloud (the browser then shows where the visitor is, not where
+//     tor, vpn, relay, proxy, hosting or cloud (the browser then shows where the visitor is, not where
 //     the address is: a VPN or a data centre), and not the flag unknown (the site could not read
 //     a risk collector; a row written before that flag existed is NULL either way).
 //  2. The position becomes the NEAREST place of the GeoNames list the build already has
@@ -77,7 +77,7 @@ const (
 	fixSkipPosition = "position"     // no position, out of range or exactly 0,0
 	fixSkipPrefix   = "prefix"       // not a public canonical /24 or /48
 	fixSkipCountry  = "country"      // no valid geo_country, or no place of that country within the limit
-	fixSkipRisk     = "risk"         // tor, vpn, relay, hosting or cloud: the position is not the address's
+	fixSkipRisk     = "risk"         // tor, vpn, relay, proxy, hosting or cloud: the position is not the address's
 	fixSkipRiskUnk  = "risk_unknown" // the site could not tell (flag "unknown"): absence is not clean
 	fixSkipHomonym  = "homonym"      // a place of the country is near, but none of them owns its name
 	fixSkipNoPlace  = "no_place"     // no GeoNames place at all within locationFixesMaxKm
@@ -87,12 +87,12 @@ const (
 var fixSkipReasons = []string{fixSkipAccuracy, fixSkipPosition, fixSkipPrefix, fixSkipCountry, fixSkipRisk, fixSkipRiskUnk, fixSkipHomonym, fixSkipNoPlace}
 
 // fixRiskUnknown is the flag the site writes when its risk answer was not a complete "no" (no risk
-// file, a failed lookup, or a collector behind tor, vpn, relay, hosting or cloud skipped).
+// file, a failed lookup, or a collector behind tor, vpn, relay, proxy, hosting or cloud skipped).
 const fixRiskUnknown = "unknown"
 
 // fixRiskSkip are the risk flags (the names the site writes, site/fixes.go fixRisk) that make a
 // report unusable.
-var fixRiskSkip = []string{"tor", "vpn", "relay", "hosting", "cloud"}
+var fixRiskSkip = []string{"tor", "vpn", "relay", "proxy", "hosting", "cloud"}
 
 // fixReport is one row of public.location_fixes as the layer reads it. A pointer is a column that
 // can be NULL.

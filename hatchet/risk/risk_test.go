@@ -215,6 +215,13 @@ func TestParseBuilderLine(t *testing.T) {
 	if o, _ := parseBuilderLine(out0); o.SpamAddresses != 0 || o.NetworkTypePrefixes != 0 {
 		t.Errorf("no spam line: %+v", o)
 	}
+	// the "proxy:" line is read when it is there, and its absence leaves 0
+	if o, ok := parseBuilderLine(out0 + "spam: 4321 addresses\nproxy: 777 addresses\n"); !ok || o.SpamAddresses != 4321 || o.ProxyAddresses != 777 {
+		t.Errorf("proxy line: %+v %v", o, ok)
+	}
+	if o, _ := parseBuilderLine(out0); o.ProxyAddresses != 0 {
+		t.Errorf("no proxy line: %+v", o)
+	}
 	// the "network types:" line is read when it is there
 	if o, ok := parseBuilderLine(out0 + "near: 12 /24s with 5 or more flagged addresses\nspam: 4321 addresses\nnetwork types: 654321 prefixes\n"); !ok || o.Rows != 7 || o.SpamAddresses != 4321 || o.NetworkTypePrefixes != 654321 {
 		t.Errorf("network types line: %+v %v", o, ok)

@@ -109,6 +109,58 @@ must make the licence terms clear. The owner decided (2026-12-04) to credit the 
 names StopForumSpam with the licence terms and the link), not in the panel and not in `/json`. The data goes to no file
 anyone downloads, only to the site and the API.
 
+### `sync-proxies` (`hatchet/proxies/`, cron `53 * * * *` UTC)
+
+Keeps the public IPv4 addresses that public lists of working open proxies name in `public.open_proxy_ips` (`ip`, `lists`
+= how many sources list it in the last run, `first_seen_at`, `last_seen_at`) for `build-risk-data` (flag `proxy`). One task,
+`sync`, own `proxies` limit; `run-proxies` runs it once locally (needs `PGSQL`). Own `schema.EnsureOpenProxies` (`CREATE
+TABLE IF NOT EXISTS`, no `ALTER`, not part of `Ensure`); `sync-proxies` is the only writer.
+
+| Source (slug) | Files | Format | Licence | Minimum addresses |
+|---|---|---|---|---|
+| `monosans` | `proxies/http.txt`, `socks4.txt`, `socks5.txt` of monosans/proxy-list | `host:port` | MIT | 300 |
+| `iplocate` | `all-proxies.txt` of iplocate/free-proxy-list | `scheme://ip:port` | MIT | 350 |
+| `databay` | `http.txt`, `https.txt`, `socks4.txt`, `socks5.txt` of databay-labs/free-proxy-list | `ip:port` | MIT | 2,500 |
+| `vakhov` | `http.txt`, `https.txt`, `socks4.txt`, `socks5.txt` of vakhov.github.io/fresh-proxy-list | `ip:port` | MIT | 150 |
+| `mannfred` | `proxy_exits_7d_ipv4.csv` of mannfredcom/semi-static-proxy-ips | `#` comments, header `proxy exit ip,optional comment`, then `ip,comment` | "use freely; attribution appreciated but not required" | 2,500 |
+
+The minimums are about a quarter of the sizes of 2026-12-19 (unique public IPv4: monosans 1,281, iplocate 1,409, databay
+10,764, vakhov 713, mannfred 10,369). Files go to `/var/lib/openipdata/proxies/downloads/` (4 MB cap each, conditional,
+asked every run, a failed fetch uses a saved copy up to 24 hours old; the saved copy's addresses get the time of its last
+good fetch, so the max-age rule of `collect` can fire). Every file is untrusted: a line over 512 bytes, more than 300,000
+lines, or a CSV with no header line is bad or "not the file" (copy removed); a line is bad when it is not `host:port` (or
+`scheme://host:port` with http, https, socks4 or socks5, or an IP in the CSV), the host is not an IP (`host`), the port is not
+1 to 65535 (`port`), the address is IPv6 (`not_ipv4`) or not public (`not_public`); bad lines are counted by reason and never
+echoed. The port is read only to check the line and is not stored. **Skip rule:** a source whose files give fewer addresses
+than its minimum, or none of whose files can be fetched and read, is SKIPPED (slug in `skipped_sources` and the log); a single
+failed file of a source is counted in `skipped_files` and the other files are still used; the other sources are used. The run
+fails only when NO source is usable (`ErrNoSource`, no retries, the next hourly run asks again). One transaction merges the
+addresses seen now (a new one: first = last = its fetch time; a known one keeps `first_seen_at`, sets `last_seen_at`, never
+earlier than before, and `lists`) and deletes the rows not seen for 30 days. No shrink guard: a skipped source only stops
+refreshing its addresses, and they age out after 30 days. Outputs (counts only): `sources` (addresses per source),
+`skipped_sources`, `skipped_files`, `bad` by reason, `addresses` (distinct addresses seen), `by_lists`, `inserted`, `updated`,
+`deleted`, `stored`.
+
+**`build-risk-data`** reads the rows whose `last_seen_at` is within 7 days before the table's newest one
+(`proxyWindow`) as `proxy` rows (`<ip>/32,proxy,`, no value) and skips the flag (`proxy` in `skipped_flags`, the `#skipped`
+line) when the table is missing or empty or that time is older than 3 days (`proxyMaxAge`; shorter than the other flags'
+7 days because the source runs every hour and a proxy list goes stale within days); `collect` runs no DDL for the table.
+Outputs `proxy_addresses`, `proxy_newest_age_hours`. The builder takes a `proxy` row of an IPv4 /32 only (anything else is a bad
+row), writes the key `proxy` = true and the reason `proxy` with weight 75 (`weightProxy`), prints `proxy: N addresses` on its
+own line after the summary (so the anchored summary line is unchanged; hatchet output `proxy_addresses` on `build-mmdb`), and
+`proxy` is in the `flags` metadata list. With no `proxy` row the data of the file is byte-identical to before (checked
+2026-12-19 with the old and the new binary on one input of 7,003 rows: only the metadata, which lists the new flag name,
+differs). A known bot or scanner is not changed by it: a proxy address inside a known scanner's prefix keeps both reasons; one
+inside a hosting network gets both reasons (75 + 5).
+
+**Measured 2026-12-19** (one download of each list): the union is 19,669 IPv4 addresses; 65.3% lie on isp, home or mobile
+lines and 26.7% in hosting networks; 70.5% had a risk score of 0 and 7.1% a score of 40 or more; **13.0% were on a public attack
+blocklist, against 0.004% of random addresses**. Of the addresses that were newly on that blocklist in the next 12 days only
+1.1% are on a proxy list, so the flag is true but small. The weight 75 is a first guess (the value kept for this flag since the first design), not measured against our own trap hits. **Left out:** proxifly (GPL-3.0), lists with no
+licence file, FireHOL's proxy set (mixed terms). Residential proxy networks (the exit addresses of paid services) have no free
+source that was found; they stay unflagged. `network_flagged` does not count the flag. **Site:** `/json` has `proxy` after
+the spam keys (only when true); the Risk panel has the reason row `Open proxy` with its points; `llms.txt` names the sources.
+
 ### `sync-c2-feeds` (`hatchet/c2feeds/`, cron `43 */6 * * *` UTC)
 
 Keeps botnet command-and-control addresses in `public.c2_feed_servers` (`ip`, `source`, `family`, `first_seen_at`,
@@ -132,10 +184,10 @@ and runs no DDL.
 | `build-mmdb` | `collect` | runs `mmdbbuilder risk -in <input> -out <dir>/ip2risk.mmdb` and reports its counts and the file size |
 | `upload` | `build-mmdb` | puts the newest file at `internal/risk/ip2risk.mmdb` in the private R2 bucket (sha256 in the metadata; an identical object is not sent again); without `R2` it is skipped |
 
-- Record keys (each only when true): `hosting`, `tor`, `tor_exit`, `relay`, `vpn` with `vpn_provider` (the provider's slug, when known) (2026-12-05: a record with `relay` and no named provider has no `vpn`: all 105,755 IPv4 addresses of Apple's relay ranges lie inside the generic VPN list, which made them score 50; `riskRecord`), `botnet` with `botnet_family` (when known), `attacker` with `attacker_lists`, `spam` with `spam_reports` and `spam_last_seen`, `abuse` with `abuse_hits` and `abuse_last_seen`, `unannounced`, `cloud_provider` with `cloud_region` (when known), `known_bot` with `known_bot_kind` (a verified crawler or fetcher, when known), then `risk_score` (1 to 100),
+- Record keys (each only when true): `hosting`, `tor`, `tor_exit`, `relay`, `vpn` with `vpn_provider` (the provider's slug, when known) (2026-12-05: a record with `relay` and no named provider has no `vpn`: all 105,755 IPv4 addresses of Apple's relay ranges lie inside the generic VPN list, which made them score 50; `riskRecord`), `botnet` with `botnet_family` (when known), `attacker` with `attacker_lists`, `spam` with `spam_reports` and `spam_last_seen`, `proxy`, `abuse` with `abuse_hits` and `abuse_last_seen`, `unannounced`, `cloud_provider` with `cloud_region` (when known), `known_bot` with `known_bot_kind` (a verified crawler or fetcher, when known), then `risk_score` (1 to 100),
   `risk_level` (`low` below 40, `medium` to 69, `high` from 70) and `risk_reasons` (heaviest first). An address with no
   flag and no network type has no record. The score is the highest weight of the record's reasons plus 5 for each further reason, at most 100;
-  the weights are a first guess, not measured: `hosting` 25, `relay` 10, `tor` 40 (70 for an exit), `vpn` 40, `spam` 40 (60 with 10 or more reports; 2026-12-04, see `sync-forum-spam`), `attacker` 60 (70 on 5 or more lists, 2026-12-04: those hit our trap pages 5 times as often as 3 or 4 lists, 3.15% against 0.62%), `abuse` 80 (40 when met only within 90 days), `botnet` 100, `unannounced` 20 (no network announces the address in BGP; the builder inserts it over all public space, IPv4 outside the non-public blocks and IPv6 `2000::/3` minus them, before the `network` rows, which then replace it (hosting) or clear it (empty value); only when the input has a `network` row; a prefix missing from `public.asn` therefore shows as unannounced). `database_type`
+  the weights are a first guess, not measured: `hosting` 25, `relay` 10, `tor` 40 (70 for an exit), `vpn` 40, `spam` 40 (60 with 10 or more reports; 2026-12-04, see `sync-forum-spam`), `attacker` 60 (70 on 5 or more lists, 2026-12-04: those hit our trap pages 5 times as often as 3 or 4 lists, 3.15% against 0.62%), `proxy` 75 (on a public open proxy list; a first guess, see `sync-proxies`), `abuse` 80 (40 when met only within 90 days), `botnet` 100, `unannounced` 20 (no network announces the address in BGP; the builder inserts it over all public space, IPv4 outside the non-public blocks and IPv6 `2000::/3` minus them, before the `network` rows, which then replace it (hosting) or clear it (empty value); only when the input has a `network` row; a prefix missing from `public.asn` therefore shows as unannounced). `database_type`
   `OpenIPData-Risk`. A record may also carry `connection` (per /24: `residential`, `mobile`, `business` or `education`, input kind `connection`, IPv4 /16 to /32 or IPv6 /32 to /64; per network: `isp`, `business`, `education` or `government`, from a `network` row with that value; a `connection` row replaces the network's value; merged after `network` and before relay/tor/botnet); a `cloud` row (value `<id>` or `<id>/<region>`, id from the fixed list, IPv4 /8 to /32, IPv6 /16 to /128) is merged after `connection` and sets `cloud_provider` and `cloud_region` (a cloud range is not hosting: hosting-wins does not apply); the most specific prefix wins, the same prefix from two providers goes to the one first in the list; a record with only `connection`, cloud and/or `known_bot` keys has no `risk_score`, `risk_level` or `risk_reasons`. A `bot` row (value = a slug of the fixed list of known bots, IPv4 /16 to /32, IPv6 /32 to /128) is merged after `cloud` and sets `known_bot` and `known_bot_kind` (`crawler` or `user`); a crawler beats a user fetcher on one address, then the smaller slug; on a known-bot record the `hosting` and `unannounced` reasons and keys are dropped (any other reason still counts). The builder prints `wrote <path> (... <b> botnet addresses, <a> abuse addresses, <c> connection prefixes, <k> cloud prefixes, <q> bot prefixes, <u> unannounced seed blocks, <s> skipped)`.
 - Measured with the builder on the published ASN SQLite file, the live Onionoo list, Apple's file and the ThreatFox
   export (2026-11-28): 522,888 network prefixes (138,575 hosting), 10,249 Tor addresses (2,229 exits), 285,226 relay

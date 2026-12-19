@@ -500,6 +500,8 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 		"198.18.7.3/32,attacker,5",
 		"198.18.7.4/32,attacker,5",
 		"198.18.7.5/32,attacker,5",
+		"198.18.10.0/24,network,",
+		"198.18.10.1/32,proxy,",
 	})
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -1120,7 +1122,7 @@ func TestRiskVPNSkippedFlag(t *testing.T) {
 
 func TestRiskFlagsMetadata(t *testing.T) {
 	r, _ := buildBotnet(t, []string{"8.8.4.4/32,tor,"})
-	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,relay,scanner,spam,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
+	if got := r.Metadata.Description["flags"]; got != "abuse,attacker,botnet,cloud,connection,hosting,known_bot,proxy,relay,scanner,spam,tor,unannounced,vpn" || !slices.IsSorted(riskKnownFlags) {
 		t.Errorf("flags %q", got)
 	}
 }
@@ -1284,6 +1286,108 @@ func TestRiskSpamOrderDoesNotMatter(t *testing.T) {
 func TestRiskSpamSummaryLine(t *testing.T) {
 	if got := spamSummary(riskStats{spam: 7}); got != "spam: 7 addresses" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestRiskProxy(t *testing.T) {
+	r, stats := buildBotnet(t, []string{
+		"8.8.4.0/24,network,", // announced: no unannounced reason
+		"8.8.4.4/32,proxy,",
+		"8.8.4.5/32,proxy,whatever", // a value is ignored
+		"8.8.4.5/32,proxy,",         // the same address twice is one record
+		"8.8.4.0/24,proxy,",         // an address only
+		"2606:4700::1/128,proxy,",   // IPv4 only
+		"10.1.1.1/32,proxy,",        // not public
+		"8.8.4.10/32,network,hosting",
+		"8.8.4.10/32,proxy,",
+		"8.8.4.11/32,tor,exit",
+		"8.8.4.11/32,proxy,",
+		"8.8.4.12/32,attacker,5",
+		"8.8.4.12/32,proxy,",
+		"8.8.4.13/32,spam,3 2026-12-01",
+		"8.8.4.13/32,proxy,",
+		"8.8.4.14/32,network,hosting",
+		"8.8.4.14/32,bot,googlebot",
+		"8.8.4.14/32,proxy,",
+		"8.8.5.0/24,scanner,censys",
+		"8.8.5.7/32,proxy,",
+	})
+	if stats.proxy != 9 || stats.skipped != 3 {
+		t.Fatalf("stats %+v", stats)
+	}
+	type rec struct {
+		Proxy   bool     `maxminddb:"proxy"`
+		Hosting bool     `maxminddb:"hosting"`
+		Score   uint16   `maxminddb:"risk_score"`
+		Level   string   `maxminddb:"risk_level"`
+		Reasons []string `maxminddb:"risk_reasons"`
+	}
+	get := func(ip string) rec {
+		var x rec
+		if err := r.Lookup(netip.MustParseAddr(ip)).Decode(&x); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	for ip, want := range map[string]rec{
+		// an open proxy alone: 75, high
+		"8.8.4.4": {Proxy: true, Score: 75, Level: "high", Reasons: []string{"proxy"}},
+		"8.8.4.5": {Proxy: true, Score: 75, Level: "high", Reasons: []string{"proxy"}},
+		// hosting is a further reason: +5
+		"8.8.4.10": {Proxy: true, Hosting: true, Score: 80, Level: "high", Reasons: []string{"proxy", "hosting"}},
+		// a Tor exit (70) is lighter than a proxy (75)
+		"8.8.4.11": {Proxy: true, Score: 80, Level: "high", Reasons: []string{"proxy", "tor"}},
+		// an attacker on 5 lists (70) is lighter too
+		"8.8.4.12": {Proxy: true, Score: 80, Level: "high", Reasons: []string{"proxy", "attacker"}},
+		"8.8.4.13": {Proxy: true, Score: 80, Level: "high", Reasons: []string{"proxy", "spam"}},
+		// a known bot is not hosting risk, but a proxy flag counts as usual
+		"8.8.4.14": {Proxy: true, Score: 75, Level: "high", Reasons: []string{"proxy"}},
+		// a known scanner's prefix: the proxy counts as usual, the scanner reason is added
+		"8.8.5.7": {Proxy: true, Score: 80, Level: "high", Reasons: []string{"proxy", "scanner"}},
+	} {
+		if got := get(ip); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v, want %+v", ip, got, want)
+		}
+	}
+	for _, ip := range []string{"8.8.4.6", "8.8.4.20", "2606:4700::1", "10.1.1.1"} {
+		if raw := lookupRaw(t, r, ip); raw["proxy"] != nil {
+			t.Errorf("%s was flagged: %v", ip, raw)
+		}
+	}
+}
+
+func TestRiskProxyOrderDoesNotMatter(t *testing.T) {
+	lines := []string{"8.8.4.7/32,proxy,", "8.8.4.7/32,tor,", "8.8.4.7/32,network,hosting"}
+	rev := []string{lines[2], lines[1], lines[0]}
+	a, _ := buildBotnet(t, lines)
+	b, _ := buildBotnet(t, rev)
+	if ra, rb := lookupRaw(t, a, "8.8.4.7"), lookupRaw(t, b, "8.8.4.7"); !reflect.DeepEqual(ra, rb) || ra["proxy"] != true {
+		t.Errorf("%v vs %v", ra, rb)
+	}
+}
+
+func TestRiskProxySummaryLine(t *testing.T) {
+	if got := proxySummary(riskStats{proxy: 7}); got != "proxy: 7 addresses" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestRiskScoreProxy(t *testing.T) {
+	cases := []struct {
+		flags riskFlags
+		score int
+		why   []string
+	}{
+		{flagProxy, weightProxy, []string{"proxy"}},
+		{flagProxy | flagHosting, 80, []string{"proxy", "hosting"}},
+		{flagProxy | flagTor | flagTorExit, 80, []string{"proxy", "tor"}},
+		{flagProxy | flagBotnet, 105 - 5, []string{"botnet", "proxy"}},
+	}
+	for _, c := range cases {
+		score, _, why := riskScore(c.flags, 0, 0, 0)
+		if score != c.score || !reflect.DeepEqual(why, c.why) {
+			t.Errorf("flags %b: got %d %v, want %d %v", c.flags, score, why, c.score, c.why)
+		}
 	}
 }
 

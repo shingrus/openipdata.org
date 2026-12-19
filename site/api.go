@@ -65,6 +65,7 @@ var apiFieldText = map[string]string{
 	"spam":               "Reported for forum or blog spam in the last 30 days. An IPv6 address is matched by its /64.",
 	"spam_reports":       "Number of those reports.",
 	"spam_last_seen":     "Date of the last report, YYYY-MM-DD.",
+	"proxy":              "True when the address is on a public list of working open proxies.",
 	"network_flagged":    "How many of the 256 addresses of the /24 carry a botnet, attacker or abuse flag. Present for 5 or more. Information only.",
 	"risk_score":         "0 to 100: 0 means on none of the lists, 100 is the highest risk.",
 	"risk_level":         "none, low (below 40), medium (40 to 69) or high (70 and up); unknown when the risk data could not be read.",

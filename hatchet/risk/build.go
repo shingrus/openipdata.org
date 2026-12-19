@@ -31,6 +31,7 @@ type BuildOutput struct {
 	AttackerAddresses     int   `json:"attacker_addresses,omitempty"`
 	AbuseAddresses        int   `json:"abuse_addresses,omitempty"`
 	SpamAddresses         int   `json:"spam_addresses,omitempty"`
+	ProxyAddresses        int   `json:"proxy_addresses,omitempty"`
 	RelayPrefixes         int   `json:"relay_prefixes,omitempty"`
 	ConnectionPrefixes    int   `json:"connection_prefixes,omitempty"`
 	CloudPrefixes         int   `json:"cloud_prefixes,omitempty"`
@@ -50,6 +51,10 @@ var builderLine = regexp.MustCompile(`(?m)^wrote \S+ \((\d+) rows, (\d+) hosting
 // line of its own, so the summary stays the one the older workers parse).
 var spamLine = regexp.MustCompile(`(?m)^spam: (\d+) addresses\s*$`)
 
+// proxyLine is the extra line the builder prints after the summary when it wrote proxy rows (a
+// line of its own, like spamLine).
+var proxyLine = regexp.MustCompile(`(?m)^proxy: (\d+) addresses\s*$`)
+
 // networkTypesLine is the extra line the builder prints when network rows had a type (isp,
 // business, education, government or gateway), also a line of its own.
 var networkTypesLine = regexp.MustCompile(`(?m)^network types: (\d+) prefixes\s*$`)
@@ -64,6 +69,9 @@ func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 	out.Rows, out.HostingPrefixes, out.TorAddresses, out.TorExits, out.VPNPrefixes, out.RelayPrefixes, out.BotnetAddresses, out.AttackerAddresses, out.AbuseAddresses, out.ConnectionPrefixes, out.CloudPrefixes, out.BotPrefixes, out.ScannerPrefixes, out.UnannouncedSeedBlocks, out.Skipped = n(1), n(2), n(3), n(4), n(5), n(6), n(7), n(8), n(9), n(10), n(11), n(12), n(13), n(14), n(15)
 	if sm := spamLine.FindStringSubmatch(stdout); sm != nil {
 		out.SpamAddresses, _ = strconv.Atoi(sm[1])
+	}
+	if pm := proxyLine.FindStringSubmatch(stdout); pm != nil {
+		out.ProxyAddresses, _ = strconv.Atoi(pm[1])
 	}
 	if nm := networkTypesLine.FindStringSubmatch(stdout); nm != nil {
 		out.NetworkTypePrefixes, _ = strconv.Atoi(nm[1])

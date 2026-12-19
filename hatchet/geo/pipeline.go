@@ -85,7 +85,7 @@
 //	              written here): the nearest GeoNames place (at most 30 km, in the country our
 //	              database showed the visitor, owning its name the way the builder places it) of
 //	              each browser location report (accuracy at most 2 km, at most 180 days old, not
-//	              from a tor, vpn, relay, hosting or cloud address) of a /24 or /48, the city most
+//	              from a tor, vpn, relay, proxy, hosting or cloud address) of a /24 or /48, the city most
 //	              reports of a prefix name; applied only where the earlier layers give the same
 //	              country, so it replaces a geofeed city of that country; skipped while the
 //	              table or GeoNames is missing or no report gives a city; internal, never uploaded

@@ -53,6 +53,8 @@ type CollectOutput struct {
 	SpamAddresses          int            `json:"spam_addresses"`     // spam rows: IPv4 addresses and IPv6 /64s
 	SpamIPv6Networks       int            `json:"spam_ipv6_networks"` // the IPv6 /64 rows among them
 	SpamNewestAge          int            `json:"spam_newest_age_hours"`
+	ProxyAddresses         int            `json:"proxy_addresses"`
+	ProxyNewestAge         int            `json:"proxy_newest_age_hours"`
 	C2FeedAddresses        int            `json:"c2_feed_addresses"`
 	C2FeedSources          map[string]int `json:"c2_feed_sources,omitempty"`
 	C2FeedNewestAge        map[string]int `json:"c2_feed_newest_age_hours,omitempty"`
@@ -101,7 +103,7 @@ type CollectOutput struct {
 // inputRow is one row of the input file.
 type inputRow struct {
 	prefix netip.Prefix
-	kind   string // network, connection, cloud, bot, scanner, relay, tor, vpn, botnet, attacker, spam or abuse
+	kind   string // network, connection, cloud, bot, scanner, relay, tor, vpn, botnet, attacker, spam, proxy or abuse
 	value  string // the bot slug (bot), the scanner slug (scanner), the network type or empty (network: hosting, isp, business, education, government, gateway), the kind (connection), exit (tor), the malware name (botnet), the provider slug (vpn), "<hits> <YYYY-MM-DD> recent|old" (abuse), "<reports> <YYYY-MM-DD>" (spam), else empty
 }
 
@@ -416,6 +418,37 @@ func readForumSpam(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []i
 	return rows, age, len(rows) > 0, nil
 }
 
+// readProxies reads the addresses seen within proxyWindow before the newest seen time of the
+// table (public.open_proxy_ips; the value is empty). ok is false when the table is missing or empty
+// or its newest time is older than proxyMaxAge; the caller then skips the flag. It runs no DDL.
+func readProxies(ctx context.Context, conn *pgx.Conn, now time.Time) (rows []inputRow, age time.Duration, ok bool, err error) {
+	newest, ok, err := newestSeen(ctx, conn, "public.open_proxy_ips", now, proxyMaxAge)
+	if err != nil || !ok {
+		return nil, 0, false, err
+	}
+	age = now.Sub(newest)
+	res, err := conn.Query(ctx, `SELECT host(ip) FROM public.open_proxy_ips WHERE last_seen_at > $1`, newest.Add(-proxyWindow))
+	if err != nil {
+		return nil, 0, false, err
+	}
+	defer res.Close()
+	for res.Next() {
+		var text string
+		if err := res.Scan(&text); err != nil {
+			return nil, 0, false, err
+		}
+		addr, perr := netip.ParseAddr(text)
+		if perr != nil || !addr.Is4() {
+			continue
+		}
+		rows = append(rows, inputRow{prefix: netip.PrefixFrom(addr, addr.BitLen()), kind: "proxy"})
+	}
+	if err := res.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	return rows, age, len(rows) > 0, nil
+}
+
 // c2FeedLimits are the window and the max age of a feed of public.c2_feed_servers. ViriBack rows
 // carry their own dates, so it keeps the botnet windows; C2IntelFeeds is a current list (the
 // source is refreshed every run), so it keeps 7 days. Any other source uses the botnet limits.
@@ -719,6 +752,19 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 		p.log("collect: spam: no forum spam address seen within 7 days (or no table), the flag is skipped")
 	}
 
+	proxyRows, proxyAge, ok, err := readProxies(ctx, conn, p.now())
+	if err != nil {
+		return out, fmt.Errorf("read open proxy addresses: %w", err)
+	}
+	if ok {
+		rows = append(rows, proxyRows...)
+		out.ProxyAddresses = len(proxyRows)
+		out.ProxyNewestAge = int(proxyAge / time.Hour)
+	} else {
+		out.SkippedFlags = append(out.SkippedFlags, "proxy")
+		p.log("collect: proxy: no open proxy address seen within 3 days (or no table), the flag is skipped")
+	}
+
 	abuse, abuseRecent, abuseOld, abuseAge, ok, err := readAbuse(ctx, conn, p.now())
 	if err != nil {
 		return out, fmt.Errorf("read honeypot hits: %w", err)
@@ -841,6 +887,6 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
 		return out, err
 	}
-	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d (%d IPv6 /64), abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.SpamIPv6Networks, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
+	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d (%d IPv6 /64), proxy %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.SpamIPv6Networks, out.ProxyAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)
 	return out, nil
 }

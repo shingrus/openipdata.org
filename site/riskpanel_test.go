@@ -63,6 +63,7 @@ func TestRiskJSON(t *testing.T) {
 		{"198.51.100.241", []string{"attacker", "attacker_lists", "risk_score", "risk_level", "risk_reasons"}, `"attacker":true,"attacker_lists":5,"risk_score":70,"risk_level":"high","risk_reasons":["attacker"]`},
 		{"198.51.100.20", []string{"spam", "spam_reports", "spam_last_seen", "risk_score", "risk_level", "risk_reasons"}, `"spam":true,"spam_reports":3,"spam_last_seen":"2026-12-01","risk_score":40,"risk_level":"medium","risk_reasons":["spam"]`},
 		{"198.51.100.209", []string{"hosting", "spam", "spam_reports", "spam_last_seen", "risk_score", "risk_level", "risk_reasons"}, `"hosting":true,"spam":true,"spam_reports":12,"spam_last_seen":"2026-12-02","risk_score":65,"risk_level":"medium","risk_reasons":["spam","hosting"]`},
+		{"198.18.10.1", []string{"proxy", "risk_score", "risk_level", "risk_reasons"}, `"proxy":true,"risk_score":75,"risk_level":"high","risk_reasons":["proxy"]`},
 		{"198.51.100.70", []string{"cloud_provider", "cloud_region", "risk_score", "risk_level"}, `"cloud_provider":"aws","cloud_region":"eu-west-1","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.100", []string{"cloud_provider", "risk_score", "risk_level"}, `"cloud_provider":"cloudflare","risk_score":0,"risk_level":"none"`},
 		{"198.51.100.130", []string{"known_bot", "known_bot_kind", "risk_score", "risk_level"}, `"known_bot":"googlebot","known_bot_kind":"crawler","risk_score":0,"risk_level":"none"`},
@@ -103,8 +104,8 @@ func TestRiskJSON(t *testing.T) {
 		t.Errorf("no file: %s", b)
 	}
 	// The key names are in the order of the struct, which llms.txt lists.
-	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,scanner,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,network_flagged,risk_score,risk_level,risk_reasons,risk_unknown_flags"
-	if got := strings.Join(ipJSONFields[len(ipJSONFields)-27:], ","); got != want {
+	want := "cloud_provider,cloud_region,known_bot,known_bot_kind,scanner,hosting,unannounced,abuse,abuse_hits,abuse_last_seen,tor,tor_exit,relay,vpn,vpn_provider,botnet,botnet_family,attacker,attacker_lists,spam,spam_reports,spam_last_seen,proxy,network_flagged,risk_score,risk_level,risk_reasons,risk_unknown_flags"
+	if got := strings.Join(ipJSONFields[len(ipJSONFields)-28:], ","); got != want {
 		t.Errorf("fields %s", got)
 	}
 }
@@ -195,6 +196,7 @@ func TestRiskPanel(t *testing.T) {
 		{"198.51.100.241", "h", 0, `70`, "High risk", li("70", "On 5 attacker blocklists", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.20", "m", 1, `40`, "Medium risk", li("40", "Reported for forum spam 3 times", "last on 1 Dec"), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.209", "m", 1, `65`, "Medium risk", li("60", "Reported for forum spam 12 times", "last on 2 Dec") + li("+5", "Hosting network", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
+		{"198.18.10.1", "h", 0, `75`, "High risk", li("75", "Open proxy", ""), only("Tor", "no", "VPN", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.161", "m", 1, `40`, "Medium risk", li("40", "VPN", "Mullvad"), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 		{"198.51.100.180", "m", 1, `40`, "Medium risk", li("40", "VPN", ""), only("Tor", "no", "Botnet", "no", "Abuse", "no")},
 	} {

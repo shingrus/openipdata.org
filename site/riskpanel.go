@@ -73,6 +73,7 @@ type riskRecord struct {
 	Spam           bool     `maxminddb:"spam"`           // reported for forum spam in the last 30 days
 	SpamReports    uint32   `maxminddb:"spam_reports"`   // reports in those 30 days
 	SpamLastSeen   string   `maxminddb:"spam_last_seen"` // YYYY-MM-DD
+	Proxy          bool     `maxminddb:"proxy"`          // on a public list of working open proxies
 	Score          uint16   `maxminddb:"risk_score"`
 	Level          string   `maxminddb:"risk_level"`
 	Reasons        []string `maxminddb:"risk_reasons"`
@@ -155,7 +156,7 @@ func (r *riskRecord) valid() bool {
 
 // flags says the record has any flag set.
 func (r *riskRecord) flags() bool {
-	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Spam || r.Scanner != "" || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
+	return r.Hosting || r.Unannounced || r.Abuse || r.Tor || r.TorExit || r.Relay || r.VPN || r.Attacker || r.Spam || r.Proxy || r.Scanner != "" || r.Botnet || r.BotnetFamily != "" || len(r.Reasons) > 0
 }
 
 // riskState is what one look at the risk file says about an address.
@@ -317,6 +318,8 @@ func riskWhyRows(rec riskRecord, host string) []riskWhy {
 			if t, err := time.Parse("2006-01-02", rec.SpamLastSeen); err == nil {
 				w.Detail = "last on " + t.Format("2 Jan")
 			}
+		case "proxy":
+			w.Text = "Open proxy"
 		case "botnet":
 			w.Text, w.Detail = "Botnet control server", rec.BotnetFamily
 		case "scanner":

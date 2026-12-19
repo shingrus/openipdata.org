@@ -385,15 +385,15 @@ func fxText(s string, max int) string {
 }
 
 // fixRiskCollectors are the names of the risk file's "skipped" list (the flags the collector could
-// not read) behind the flags tor, vpn and relay, which the location layer of the build filters on.
+// not read) behind the flags tor, vpn, relay and proxy, which the location layer of the build filters on.
 // hosting never appears there (the collect fails instead) and a cloud provider that failed is not
 // written to the file at all, so a cloud address can then come out clean (a known gap).
-var fixRiskCollectors = []string{"relay", "tor", "vpn"}
+var fixRiskCollectors = []string{"proxy", "relay", "tor", "vpn"}
 
 // fixRisk are the flags the risk file says are true for the address, sorted. The flag "unknown"
 // is added (among the real ones) when the answer is not a complete "no": the risk file is not
-// loaded, the lookup failed, or the file's skipped list holds tor, vpn or relay. A clean lookup with every one of those collectors present gives none, so no
-// flag means clean for a row written from now on. The names tor, vpn, relay, hosting, cloud and
+// loaded, the lookup failed, or the file's skipped list holds tor, vpn, relay or proxy. A clean lookup with every one of those collectors present gives none, so no
+// flag means clean for a row written from now on. The names tor, vpn, relay, proxy, hosting, cloud and
 // unknown are read by hatchet/geo/locationfixes.go (fixRiskSkip, fixRiskUnknown); keep them equal.
 func (s *server) fixRisk(a netip.Addr) []string {
 	rec, st := s.riskCheck(a)
@@ -412,7 +412,7 @@ func (s *server) fixRisk(a netip.Addr) []string {
 		on   bool
 	}{
 		{"abuse", rec.Abuse}, {"attacker", rec.Attacker}, {"botnet", rec.Botnet || rec.BotnetFamily != ""},
-		{"cloud", rec.CloudProvider != ""}, {"hosting", rec.Hosting}, {"relay", rec.Relay}, {"spam", rec.Spam},
+		{"cloud", rec.CloudProvider != ""}, {"hosting", rec.Hosting}, {"proxy", rec.Proxy}, {"relay", rec.Relay}, {"spam", rec.Spam},
 		{"tor", rec.Tor || rec.TorExit}, {"unannounced", rec.Unannounced}, {"unknown", unknown}, {"vpn", rec.VPN},
 	} {
 		if c.on {

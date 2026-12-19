@@ -422,6 +422,29 @@ func TestEnsureAttackersOnlyCreatesItsTable(t *testing.T) {
 	}
 }
 
+func TestEnsureOpenProxiesOnlyCreatesItsTable(t *testing.T) {
+	r := &recorder{}
+	if err := EnsureOpenProxies(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.sqls, openProxyStatements) || len(r.sqls) != 1 {
+		t.Fatalf("got %q", r.sqls)
+	}
+	sql := r.sqls[0]
+	if !strings.HasPrefix(sql, "CREATE TABLE IF NOT EXISTS public.open_proxy_ips") || strings.Contains(sql, "ALTER") {
+		t.Errorf("unexpected statement: %s", sql)
+	}
+	r2 := &recorder{}
+	if err := Ensure(context.Background(), r2); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range r2.sqls {
+		if strings.Contains(sql, "open_proxy_ips") {
+			t.Fatalf("Ensure touches open_proxy_ips: %s", sql)
+		}
+	}
+}
+
 func TestEnsureC2FeedsOnlyCreatesItsTable(t *testing.T) {
 	r := &recorder{}
 	if err := EnsureC2Feeds(context.Background(), r); err != nil {

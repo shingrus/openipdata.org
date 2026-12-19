@@ -38,10 +38,10 @@ const (
 	flagAttacker // an address on 3 or more public blocklists (stamparm/ipsum)
 	flagSpam     // reported for forum or blog spam within 30 days (StopForumSpam)
 	flagScanner  // a known internet-wide scanner (OpenFilters/internet-scanners); set from the record's scanner slug
+	flagProxy    // on a public list of working open proxies (monosans, IPLocate, Databay, vakhov, mannfred)
 )
 
 // Reason weights. Most values are a first guess; relay and attacker were measured (below).
-// proxy is reserved for a later input kind: nothing sets it yet.
 const (
 	weightUnannounced = 20 // no network announces the address in BGP
 	weightHosting     = 25
@@ -63,9 +63,11 @@ const (
 	weightSpam      = 40
 	weightSpamMany  = 60
 	spamManyReports = 10
-	weightProxy     = 75 // reserved
-	weightAbuse     = 80
-	weightAbuseOld  = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
+	// An open proxy weighs 75 (a first guess). Measured 2026-12-19: of 19,669 listed addresses 13.0% were on a
+	// public attack blocklist, random addresses 0.004%.
+	weightProxy    = 75
+	weightAbuse    = 80
+	weightAbuseOld = 40 // abuse met only within 90 days, not 30 (a first guess, not measured)
 	// An old abuser with many hits fades slower. Measured on 2026-11-30 (small sample): the
 	// share of the trap feed's addresses that are also on a public blocklist (ipsum, any
 	// count) was 42% (13 of 31) for addresses last seen 31 to 90 days ago with 1000 or more
@@ -85,7 +87,7 @@ const (
 
 // riskKnownFlags are the flags this builder knows (metadata description "flags", sorted); a new
 // flag is added here, and a site treats a flag missing from the list as unknown.
-var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "known_bot", "relay", "scanner", "spam", "tor", "unannounced", "vpn"}
+var riskKnownFlags = []string{"abuse", "attacker", "botnet", "cloud", "connection", "hosting", "known_bot", "proxy", "relay", "scanner", "spam", "tor", "unannounced", "vpn"}
 
 // riskBotOrder is the list of known bots (verified crawlers and fetchers that publish their
 // ranges), in the order of hatchet/risk (a copy, pinned by a test there).
@@ -151,6 +153,9 @@ func riskReasons(f riskFlags, abuseHits uint32, attackerLists uint16, spamReport
 			w = weightSpamMany
 		}
 		out = append(out, riskReason{"spam", w})
+	}
+	if f&flagProxy != 0 {
+		out = append(out, riskReason{"proxy", weightProxy})
 	}
 	if f&flagAbuse != 0 {
 		w := weightAbuse
@@ -288,6 +293,9 @@ func riskRecord(f riskFlags, x riskExtra) mmdbtype.Map {
 			m["spam_last_seen"] = mmdbtype.String(x.spamLast)
 		}
 	}
+	if f&flagProxy != 0 {
+		m["proxy"] = mmdbtype.Bool(true)
+	}
 	if f&flagUnannounced != 0 {
 		m["unannounced"] = mmdbtype.Bool(true)
 	}
@@ -353,7 +361,7 @@ func recordFlags(existing mmdbtype.DataType) (riskFlags, riskExtra) {
 		return 0, riskExtra{}
 	}
 	var f riskFlags
-	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld, "vpn": flagVPN, "attacker": flagAttacker, "spam": flagSpam} {
+	for key, flag := range map[mmdbtype.String]riskFlags{"hosting": flagHosting, "tor": flagTor, "tor_exit": flagTorExit, "relay": flagRelay, "botnet": flagBotnet, "unannounced": flagUnannounced, "abuse": flagAbuse, "abuse_old": flagAbuseOld, "vpn": flagVPN, "attacker": flagAttacker, "spam": flagSpam, "proxy": flagProxy} {
 		if v, ok := m[key].(mmdbtype.Bool); ok && bool(v) {
 			f |= flag
 		}
@@ -398,6 +406,8 @@ type riskStats struct {
 	// spam is the number of spam rows (not in the summary line, which hatchet parses; printed as
 	// its own line, like near)
 	spam int
+	// proxy is the number of proxy rows (printed as its own line, like spam)
+	proxy int
 	// networkTypes is the number of network rows with a type (isp, business, education,
 	// government or gateway; not in the summary line; printed as its own line, like spam)
 	networkTypes int
@@ -424,6 +434,11 @@ func nearSummary(s riskStats) string {
 // spamSummary is the line printed after the summary line.
 func spamSummary(s riskStats) string {
 	return fmt.Sprintf("spam: %d addresses", s.spam)
+}
+
+// proxySummary is the line printed after the summary line.
+func proxySummary(s riskStats) string {
+	return fmt.Sprintf("proxy: %d addresses", s.proxy)
 }
 
 // networkTypesSummary is the line printed after the summary line when network rows had a type.
@@ -727,6 +742,12 @@ func parseRiskRow(prefixText, kind, value string) (riskRow, bool) {
 			return riskRow{}, false
 		}
 		value = strconv.FormatUint(uint64(reports), 10) + " " + last
+	case "proxy":
+		// an IPv4 address only
+		value = ""
+		if !is4 || bits != 32 {
+			return riskRow{}, false
+		}
 	case "abuse":
 		if (is4 && bits != 32) || (!is4 && bits < 64) {
 			return riskRow{}, false
@@ -913,7 +934,7 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	if len(rows) == 0 {
 		return stats, errors.New("no valid rows")
 	}
-	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "bot": 3, "relay": 4, "tor": 5, "vpn": 6, "botnet": 7, "abuse": 8, "attacker": 9, "spam": 10, "scanner": 11}
+	kindOrder := map[string]int{"network": 0, "connection": 1, "cloud": 2, "bot": 3, "relay": 4, "tor": 5, "vpn": 6, "botnet": 7, "abuse": 8, "attacker": 9, "spam": 10, "scanner": 11, "proxy": 12}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
 		if kindOrder[a.kind] != kindOrder[b.kind] {
@@ -1160,6 +1181,9 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 			reports, last, _ := parseSpam(row.value)
 			fn = merge(flagSpam, riskExtra{spamReports: reports, spamLast: last})
 			stats.spam++
+		case "proxy":
+			fn = merge(flagProxy, riskExtra{})
+			stats.proxy++
 		case "abuse":
 			hits, last, old, _ := parseAbuse(row.value)
 			add := flagAbuse

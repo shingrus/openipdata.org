@@ -3,7 +3,7 @@
 // public.geofeed_urls, public.visitor_ips, public.network_traces, public.traced_networks,
 // public.ip_ptr_names, public.rdns_geo_layer, public.tor_relays and public.botnet_c2_servers. Each table has one writer (see AGENTS.md); a workflow runs DDL only for
 // tables it writes (Ensure, EnsureGeoEval for the read-only build-geo-data, EnsureGeofeedURLs
-// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox, or EnsureHoneypotHits for sync-honeypots, or EnsureLocationFixes for sync-location-fixes, or EnsureVPN for sync-vpn, or EnsureAttackers for sync-ipsum, or EnsureForumSpam for sync-forum-spam, or EnsureC2Feeds for sync-c2-feeds).
+// for sync-geofeeds, EnsureVisitorIPs and EnsureRDNS for resolve-ips, EnsureMLab for import-mlab, EnsureTor for sync-tor, or EnsureBotnetC2 for sync-threatfox, or EnsureHoneypotHits for sync-honeypots, or EnsureLocationFixes for sync-location-fixes, or EnsureVPN for sync-vpn, or EnsureAttackers for sync-ipsum, or EnsureForumSpam for sync-forum-spam, or EnsureOpenProxies for sync-proxies, or EnsureC2Feeds for sync-c2-feeds).
 package schema
 
 import (
@@ -366,6 +366,30 @@ var attackerStatements = []string{
 // task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
 func EnsureAttackers(ctx context.Context, db Execer) error {
 	for _, stmt := range attackerStatements {
+		if _, err := db.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("ensure schema: %w", err)
+		}
+	}
+	return nil
+}
+
+// openProxyStatements create public.open_proxy_ips (EnsureOpenProxies). sync-proxies is the only
+// writer: one row per public IPv4 address that at least one public list of working open proxies
+// names, with the number of sources that list it in the last run and the run times it was first and
+// last seen at. build-risk-data reads it. Rows not seen for 30 days are deleted.
+var openProxyStatements = []string{
+	`CREATE TABLE IF NOT EXISTS public.open_proxy_ips (
+		ip inet PRIMARY KEY,
+		lists smallint NOT NULL,
+		first_seen_at timestamptz NOT NULL,
+		last_seen_at timestamptz NOT NULL
+	)`,
+}
+
+// EnsureOpenProxies creates public.open_proxy_ips only. sync-proxies runs it once, at the start of
+// its task (CREATE TABLE IF NOT EXISTS, no ALTER); it is not part of Ensure.
+func EnsureOpenProxies(ctx context.Context, db Execer) error {
+	for _, stmt := range openProxyStatements {
 		if _, err := db.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("ensure schema: %w", err)
 		}

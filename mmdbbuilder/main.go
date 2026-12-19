@@ -409,6 +409,9 @@ func runRisk(args []string) {
 	if stats.spam > 0 {
 		fmt.Println(spamSummary(stats))
 	}
+	if stats.proxy > 0 {
+		fmt.Println(proxySummary(stats))
+	}
 	if stats.networkTypes > 0 {
 		fmt.Println(networkTypesSummary(stats))
 	}

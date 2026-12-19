@@ -241,14 +241,14 @@ func TestCollect(t *testing.T) {
 	if out.UsersStatus != "skipped" || out.NetworkTypes["hosting"] != minPrefixes/4 || out.NetworkTypes["isp"] != minPrefixes-minPrefixes/4 || len(out.NetworkTypes) != 2 {
 		t.Errorf("network types: %+v", out)
 	}
-	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "abuse", "connection", "known_bot", "scanner"}) {
+	if out.RelayStatus != "downloaded" || out.RelayPrefixes != minRelayRows || out.TorAddresses != 0 || !slices.Equal(out.SkippedFlags, []string{"tor", "vpn", "botnet", "attacker", "spam", "proxy", "abuse", "connection", "known_bot", "scanner"}) {
 		t.Errorf("flags: %+v", out)
 	}
 	if out.Rows != minPrefixes+minRelayRows || out.Bytes == 0 {
 		t.Errorf("rows %d bytes %d", out.Rows, out.Bytes)
 	}
 	text := readInput(t, p.inputPath())
-	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,scanner,spam,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
+	if !strings.HasPrefix(text, "#skipped abuse,attacker,botnet,connection,known_bot,proxy,scanner,spam,tor,vpn\nprefix,kind,value\n20.0.0.0/24,network,hosting\n") || !strings.Contains(text, "\n60.0.0.0/24,relay,\n") {
 		t.Errorf("input starts %q", text[:80])
 	}
 
@@ -479,6 +479,36 @@ func TestCollect(t *testing.T) {
 	p.Now = func() time.Time { return testNow.Add(8 * 24 * time.Hour) }
 	if out, err = p.Collect(ctx); err != nil || out.SpamAddresses != 0 || !slices.Contains(out.SkippedFlags, "spam") {
 		t.Fatalf("spam too old: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow }
+
+	// open proxies: no value; the window counts back from the newest time, and the flag is skipped
+	// when the table is missing, empty or its newest row is older than proxyMaxAge
+	if out, err = p.Collect(ctx); err != nil || !slices.Contains(out.SkippedFlags, "proxy") {
+		t.Fatalf("no proxy table: %+v %v", out, err)
+	}
+	if err := schema.EnsureOpenProxies(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || !slices.Contains(out.SkippedFlags, "proxy") {
+		t.Fatalf("empty proxy table: %+v %v", out, err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO public.open_proxy_ips VALUES ('50.1.1.1', 2, $1, $1), ('50.1.1.2', 1, $1, $1), ('50.1.1.3', 1, $2, $2)`, testNow.Add(-time.Hour), testNow.Add(-proxyWindow-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = p.Collect(ctx); err != nil || out.ProxyAddresses != 2 || out.ProxyNewestAge != 1 || slices.Contains(out.SkippedFlags, "proxy") {
+		t.Fatalf("proxy: %+v %v", out, err)
+	}
+	if text = readInput(t, p.inputPath()); !strings.Contains(text, "\n50.1.1.1/32,proxy,\n50.1.1.2/32,proxy,\n") || strings.Contains(text, "50.1.1.3") {
+		t.Error("proxy rows wrong")
+	}
+	p.Now = func() time.Time { return testNow.Add(2 * 24 * time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.ProxyAddresses != 2 {
+		t.Fatalf("proxy outage: %+v %v", out, err)
+	}
+	p.Now = func() time.Time { return testNow.Add(proxyMaxAge + time.Hour) }
+	if out, err = p.Collect(ctx); err != nil || out.ProxyAddresses != 0 || !slices.Contains(out.SkippedFlags, "proxy") {
+		t.Fatalf("proxy too old: %+v %v", out, err)
 	}
 	p.Now = func() time.Time { return testNow }
 

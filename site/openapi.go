@@ -89,6 +89,7 @@ var ipJSONDocs = map[string]string{
 	"spam":               "Reported for forum or blog spam in the last 30 days. An IPv6 address is matched by its /64.",
 	"spam_reports":       "How many spam reports.",
 	"spam_last_seen":     "Date (YYYY-MM-DD) of the last spam report.",
+	"proxy":              "True when the address is on a public list of working open proxies.",
 	"network_flagged":    "Addresses of the /24 with a botnet, attacker or abuse flag. Present only for 5 or more. Information only, not in the score.",
 	"risk_score":         "0 (nothing known against the address) to 100.",
 	"risk_level":         "none (score 0), low (below 40), medium (40 to 69), high (70 and up), or unknown when the risk data is not available (no score and no other risk key).",
