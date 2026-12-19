@@ -49,7 +49,7 @@ asn-ip data plus the latest PeeringDB data and domains. `update-asn-domains` and
 
 | Task | Runs after | Does |
 |---|---|---|
-| `sync-source` | | clones `ipverse/asn-ip` into `/var/lib/openipdata/repos/asn-ip` once, then updates it; records the commit and date |
+| `sync-source` | | clones `ipverse/asn-ip` into `/var/lib/openipdata/repos/asn-ip` once, then updates it; when the update fails (a git process killed in an earlier run leaves `.git/shallow.lock`, and every fetch then fails: 2026-12-19) the copy is deleted and cloned again, once (`syncRepo`; a cancelled task keeps the copy; do not start `run-asn` on the VM while the worker builds, it uses the same folder outside the `asn-db` limit); records the commit and date |
 | `ingest` | `sync-source` | parses `as/*/aggregated.json` and upserts changed rows into `public.asn` |
 | `build-mmdb` | `ingest` | runs `mmdbbuilder asn` on the synced files → `ip2asn-openipdata-<date>.mmdb` |
 | `export-sqlite` | `ingest` | writes a fresh `asn.sqlite3` (`asn`, `asn_domain`, `asn_geo_pdb`, `geo_scores`) from Postgres-backed data; `geo_scores` holds the scores of the published `public.geo_eval` rows of the last 60 days for the website's status page (read only, no DDL; a missing or unreadable table leaves it empty). A run with the input `scores_only` (started by `build-geo-data` publish, or `run-asn -scores-only`) skips `sync-source`'s git sync, `ingest` and `build-mmdb`, replaces only `geo_scores` in the newest published local `asn.sqlite3` and publishes only that file, without the `HC_PING_ASN` ping |

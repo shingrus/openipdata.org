@@ -71,29 +71,8 @@ func (p *Pipeline) log(format string, args ...any) {
 
 // SyncSource clones ipverse/asn-ip once and afterwards updates it in place.
 func (p *Pipeline) SyncSource(ctx context.Context, now time.Time) (Source, error) {
-	repo := p.repoDir()
-	if _, err := os.Stat(filepath.Join(repo, ".git")); err == nil {
-		p.log("sync: updating %s", repo)
-		if err := runGit(ctx, "-C", repo, "fetch", "-q", "--depth", "1", "origin", "HEAD"); err != nil {
-			return Source{}, err
-		}
-		if err := runGit(ctx, "-C", repo, "reset", "-q", "--hard", "FETCH_HEAD"); err != nil {
-			return Source{}, err
-		}
-		if err := runGit(ctx, "-C", repo, "clean", "-fdq"); err != nil {
-			return Source{}, err
-		}
-	} else {
-		p.log("sync: cloning %s into %s", sourceRepoURL, repo)
-		if err := os.RemoveAll(repo); err != nil {
-			return Source{}, err
-		}
-		if err := os.MkdirAll(filepath.Dir(repo), 0o750); err != nil {
-			return Source{}, err
-		}
-		if err := runGit(ctx, "clone", "-q", "--depth", "1", "--single-branch", sourceRepoURL, repo); err != nil {
-			return Source{}, err
-		}
+	if err := p.syncRepo(ctx, sourceRepoURL); err != nil {
+		return Source{}, err
 	}
 	commit, err := p.headCommit(ctx)
 	if err != nil {
@@ -471,6 +450,45 @@ func uploadedOrUnchanged(replaced bool) string {
 		return "uploaded"
 	}
 	return "unchanged"
+}
+
+// syncRepo brings the local copy of url to the remote HEAD. The copy is only a cache: when
+// the update fails for any reason (a git process killed in an earlier run leaves a lock file
+// such as .git/shallow.lock, and git then refuses every fetch), the copy is deleted and
+// cloned again, once; a cancelled task (timeout) keeps the copy. Only one Hatchet run of
+// build-asn-data uses the folder at a time, so a lock found there is never a live one;
+// run-asn is outside that limit and must not be started while the worker builds.
+func (p *Pipeline) syncRepo(ctx context.Context, url string) error {
+	repo := p.repoDir()
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err == nil {
+		p.log("sync: updating %s", repo)
+		err := updateRepo(ctx, repo)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		p.log("sync: update failed (%v), cloning again", err)
+	}
+	p.log("sync: cloning %s into %s", url, repo)
+	if err := os.RemoveAll(repo); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(repo), 0o750); err != nil {
+		return err
+	}
+	return runGit(ctx, "clone", "-q", "--depth", "1", "--single-branch", url, repo)
+}
+
+func updateRepo(ctx context.Context, repo string) error {
+	if err := runGit(ctx, "-C", repo, "fetch", "-q", "--depth", "1", "origin", "HEAD"); err != nil {
+		return err
+	}
+	if err := runGit(ctx, "-C", repo, "reset", "-q", "--hard", "FETCH_HEAD"); err != nil {
+		return err
+	}
+	return runGit(ctx, "-C", repo, "clean", "-fdq")
 }
 
 func runGit(ctx context.Context, args ...string) error {
