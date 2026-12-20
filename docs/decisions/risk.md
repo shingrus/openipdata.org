@@ -291,7 +291,28 @@ and runs no DDL.
   measured users per address and mixed use); mail scanners (not user traffic). The builder (`riskNetworkTypes`) accepts
   `gateway` on a `network` row; the record's `connection` is `gateway`, and a `connection` row of a /24 still replaces
   it. The site shows it as "Company gateway". Information only: no hosting flag, never in the score. Output
-  `gateway_networks`. The site holds a copy of the table (`companyGateways` in `site/asn.go`, kept equal by `TestCompanyGatewaysMatchWorker`): the Type of such a network is "Company gateway" instead of its category on the network page, in the Network panel and in the MCP network answer (`netType`), and a lookup without a risk record falls back to `gateway`; the raw `category` of `/api/as<n>` is unchanged.
+  `gateway_networks`. The site holds a copy of the table (`companyGateways` in `site/asn.go`, kept equal by `TestCompanyGatewaysMatchWorker`) as the fallback of the network Type (see the next item), and a lookup without a risk record falls back to `gateway`; the raw `category` of `/api/as<n>` is unchanged.
+
+
+- Final network type for the site (2026-12-19). The network page, the Network panel and the MCP network answer showed the
+  source category, which differs from the type a lookup says (the rules above: PeeringDB ISP, users, Content, the hand
+  tables); the site cannot repeat the rules (it has no PeeringDB types and no user estimates). So `netData.add` records every
+  network whose final type is not empty and differs from the type of its category (`netData.TypeChanges`, gateways and
+  hand-listed hosting included), and `collect` writes them as a second optional header line of the input, right after
+  `#skipped` (or first when there is none): `#network-types gateway=13150,22616;hosting=...;isp=...` (types in alphabetical
+  order, only types with networks, ASNs ascending decimal, `,` between ASNs, `;` between types, no other spaces; left out
+  when there is nothing to list or more than 20,000 networks). The builder reads it strictly (types from `riskNetworkTypes`
+  or `hosting`, each at most once and in order; ASNs 1 to 4294967295 without sign or leading zero, strictly ascending, each in
+  one type only; at most 20,000 ASNs; the line up to 400,000 bytes while data rows keep their caps; any violation fails the
+  whole input and the error never has the content), writes the text unchanged to the MMDB metadata description key
+  `network_types`, and prints a line of its own `network types: <n> networks` (`network_type_networks` in the build-mmdb
+  output; an older builder prints none and an input without the line gives no key and a byte-identical file). `collect`
+  outputs `network_type_changes`. The site parses the key once per loaded file with the same rules and caps (any violation:
+  the whole list is ignored, nothing is logged) and shows the Type of a network (`netType`) from the risk file first, then
+  the hand table `companyGateways`, then the category in words. The labels equal the category's: ISP, Business, Education
+  research, Government admin, Hosting, Company gateway. A file without the key (an older build) falls back to the hand table
+  and the category. Measured on production 2026-12-19: about 4,400 of 97,845 networks differ (829 PeeringDB ISP, 333 + 2,287
+  users rule, 951 content networks made hosting, 14 hand hosting, 15 gateways).
 
 - VPN provider of a provider's own network (2026-12-18). The lists name single server addresses but flag whole ranges,
   so about 0.5% of the flagged IPv4 space had a `vpn_provider`. `collect` gives a `vpn` row with no provider the

@@ -411,6 +411,9 @@ type riskStats struct {
 	// networkTypes is the number of network rows with a type (isp, business, education,
 	// government or gateway; not in the summary line; printed as its own line, like spam)
 	networkTypes int
+	// typedNetworks is the number of networks listed in the "#network-types" line (0 when the
+	// line is absent; printed as its own line)
+	typedNetworks int
 	// connectionOnHosting counts the parts of the tree whose connection was dropped because hosting wins
 	// (not in the printed line).
 	connectionOnHosting int
@@ -649,6 +652,12 @@ func networkRank(value string) int {
 	return 1
 }
 
+// typedNetworksSummary is the line printed after the summary line when the input had a
+// "#network-types" line.
+func typedNetworksSummary(s riskStats) string {
+	return fmt.Sprintf("network types: %d networks", s.typedNetworks)
+}
+
 // riskSummary is the line printed after a build.
 func riskSummary(path string, s riskStats) string {
 	return fmt.Sprintf("wrote %s (%d rows, %d hosting prefixes, %d tor addresses, %d exits, %d vpn prefixes, %d relay prefixes, %d botnet addresses, %d attacker addresses, %d abuse addresses, %d connection prefixes, %d cloud prefixes, %d bot prefixes, %d scanner prefixes, %d unannounced seed blocks, %d skipped)",
@@ -797,8 +806,10 @@ func (c *capReader) Read(b []byte) (int, error) {
 
 // readRisk reads the input file. Bad rows are counted, never echoed.
 // The first line of the file may be "#skipped tor,botnet": the flags the collector could not read.
-// readRisk stores them (sorted, validated) in *unknown; a malformed line is an error.
-func readRisk(path string, unknown *[]string) ([]riskRow, int, error) {
+// readRisk stores them (sorted, validated) in head.skipped; a malformed line is an error. The
+// line "#network-types gateway=1,2;isp=3" may follow it (once): the networks whose type differs
+// from the type of their category; its text is stored in head.networkTypes.
+func readRisk(path string, head *riskHeader) ([]riskRow, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, 0, err
@@ -810,7 +821,7 @@ func readRisk(path string, unknown *[]string) ([]riskRow, int, error) {
 	}
 	defer gz.Close()
 	br := bufio.NewReader(&capReader{r: gz, left: riskMaxBytes})
-	if head, _ := br.Peek(len(skippedLine)); string(head) == skippedLine {
+	if peek, _ := br.Peek(len(skippedLine)); string(peek) == skippedLine {
 		line, err := br.ReadSlice('\n')
 		if err != nil && err != io.EOF {
 			return nil, 0, errors.New("malformed #skipped line")
@@ -819,7 +830,18 @@ func readRisk(path string, unknown *[]string) ([]riskRow, int, error) {
 		if err != nil || len(list) == 0 {
 			return nil, 0, errors.New("malformed #skipped line")
 		}
-		*unknown = list
+		head.skipped = list
+	}
+	if peek, _ := br.Peek(len(networkTypesLineStart)); string(peek) == networkTypesLineStart {
+		line, err := readLongLine(br, riskMaxTypesLine)
+		if err != nil {
+			return nil, 0, errors.New("malformed #network-types line")
+		}
+		text, n, err := parseNetworkTypes(string(line[len(networkTypesLineStart):]))
+		if err != nil {
+			return nil, 0, errors.New("malformed #network-types line")
+		}
+		head.networkTypes, head.typedNetworks = text, n
 	}
 	r := csv.NewReader(br)
 	r.FieldsPerRecord = -1
@@ -890,9 +912,94 @@ func readRisk(path string, unknown *[]string) ([]riskRow, int, error) {
 // Network rows go first, broadest first, each replacing what is below it (an empty value
 // clears); tor, relay and botnet rows then merge their flag into the flags already there.
 func buildRisk(inPath, outPath string) (riskStats, error) {
-	var unknownFlags []string
-	rows, skipped, err := readRisk(inPath, &unknownFlags)
-	return buildRiskRows(rows, skipped, err, unknownFlags, outPath)
+	var head riskHeader
+	rows, skipped, err := readRisk(inPath, &head)
+	return buildRiskRows(rows, skipped, err, head, outPath)
+}
+
+// riskHeader is what the optional first lines of the input hold.
+type riskHeader struct {
+	skipped       []string // the flags the collector could not read ("#skipped")
+	networkTypes  string   // the canonical list of "#network-types", without the line start
+	typedNetworks int      // the number of networks in networkTypes
+}
+
+// networkTypesLineStart starts the optional line after "#skipped": "#network-types gateway=1,2;isp=3".
+const networkTypesLineStart = "#network-types "
+
+const (
+	// riskMaxTypesLine caps the "#network-types" line in bytes, riskMaxTypedNetworks the networks
+	// in it (production has about 4,400). Data rows keep the caps they had.
+	riskMaxTypesLine     = 400_000
+	riskMaxTypedNetworks = 20_000
+)
+
+// readLongLine reads one line, with its line break, of at most max bytes (the reader's buffer is
+// smaller than that).
+func readLongLine(br *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := br.ReadSlice('\n')
+		line = append(line, part...)
+		if len(line) > max {
+			return nil, errors.New("line too long")
+		}
+		if err == nil {
+			return line, nil
+		}
+		if err != bufio.ErrBufferFull {
+			return nil, err
+		}
+	}
+}
+
+// parseNetworkTypes reads the text after "#network-types ": "type=asn,asn;type=asn", with the
+// types in alphabetical order, each type once and only from the network types, the ASNs decimal
+// without sign or leading zero (1 to 4294967295), ascending within a type, each ASN in one type
+// only, at most riskMaxTypedNetworks in all. The text must end in one line break. It returns the
+// text without it (it is canonical) and the number of networks. Any other text is an error.
+func parseNetworkTypes(text string) (string, int, error) {
+	text, ok := strings.CutSuffix(text, "\n")
+	if !ok || text == "" {
+		return "", 0, errors.New("#network-types: bad line")
+	}
+	seen := map[uint32]bool{}
+	last, total := "", 0
+	for _, part := range strings.Split(text, ";") {
+		typ, list, ok := strings.Cut(part, "=")
+		if !ok || (typ != "hosting" && !riskNetworkTypes[typ]) || typ <= last {
+			return "", 0, errors.New("#network-types: bad type")
+		}
+		last = typ
+		var prev uint64
+		for _, a := range strings.Split(list, ",") {
+			n, ok := parseTypedASN(a)
+			if !ok || n <= prev || seen[uint32(n)] {
+				return "", 0, errors.New("#network-types: bad ASN")
+			}
+			prev = n
+			seen[uint32(n)] = true
+			total++
+			if total > riskMaxTypedNetworks {
+				return "", 0, errors.New("#network-types: too many networks")
+			}
+		}
+	}
+	return text, total, nil
+}
+
+// parseTypedASN reads a decimal ASN of 1 to 4294967295 without sign or leading zero.
+func parseTypedASN(text string) (uint64, bool) {
+	if text == "" || len(text) > 10 || text[0] == '0' {
+		return 0, false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseUint(text, 10, 64)
+	return n, err == nil && n <= 4294967295
 }
 
 // skippedLine starts the optional first line of the input: "#skipped tor,botnet".
@@ -926,8 +1033,9 @@ func parseSkipped(text string) ([]string, error) {
 // buildRiskRows builds the file from the rows read. unknownFlags are the flags the collector could
 // not read (the "#skipped" line): they are written to the metadata description under "skipped"
 // (sorted, comma-separated; absent when none), so a reader knows they are unknown, not false.
-func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string, outPath string) (riskStats, error) {
-	stats := riskStats{skipped: skipped}
+func buildRiskRows(rows []riskRow, skipped int, err error, head riskHeader, outPath string) (riskStats, error) {
+	unknownFlags := head.skipped
+	stats := riskStats{skipped: skipped, typedNetworks: head.typedNetworks}
 	if err != nil {
 		return stats, err
 	}
@@ -970,6 +1078,10 @@ func buildRiskRows(rows []riskRow, skipped int, err error, unknownFlags []string
 	desc := map[string]string{"en": "openipdata.org IP risk flags", "flags": strings.Join(riskKnownFlags, ",")}
 	if len(unknownFlags) > 0 {
 		desc["skipped"] = strings.Join(unknownFlags, ",")
+	}
+	// the networks whose type differs from their category's (already canonical)
+	if head.networkTypes != "" {
+		desc["network_types"] = head.networkTypes
 	}
 	writer, err := newWriterDesc("OpenIPData-Risk", desc)
 	if err != nil {

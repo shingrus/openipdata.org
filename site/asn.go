@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,13 +81,78 @@ func connOfNetwork(asn uint32, category string) uint8 {
 	return connOfCategory(category)
 }
 
-// netType is the Type shown for a network: "Company gateway" for a network of
-// companyGateways, else its category in words (empty when unknown).
-func netType(asn uint32, category string) string {
+// riskTypeLabel is the Type shown for each network type of the risk file (its
+// metadata key network_types): the same text the category gives through words,
+// and the gateway label of the Risk panel.
+var riskTypeLabel = map[string]string{
+	"isp": "ISP", "business": "Business", "education": "Education research",
+	"government": "Government admin", "hosting": "Hosting", "gateway": connLabel["gateway"],
+}
+
+// netType is the Type shown for a network: the final type of the risk file
+// (riskType, the key of riskTypeLabel; it knows the PeeringDB and user rules the
+// site cannot repeat), else "Company gateway" for a network of companyGateways,
+// else its category in words (empty when unknown).
+func netType(asn uint32, category, riskType string) string {
+	if l := riskTypeLabel[riskType]; l != "" {
+		return l
+	}
 	if companyGateways[asn] {
 		return connLabel["gateway"]
 	}
 	return words(category)
+}
+
+// The caps of the risk file's network_types list: a copy of the builder's
+// riskMaxTypedNetworks and riskMaxTypesLine.
+const (
+	maxTypedNetworks = 20_000
+	maxTypesBytes    = 400_000
+)
+
+// parseNetworkTypes reads the metadata value network_types of the risk file,
+// "gateway=13150,22616;hosting=7,100;isp=9": the types in alphabetical order,
+// each once and one of riskTypeLabel, the ASNs decimal without sign or leading
+// zero (1 to 4294967295), ascending within a type, each in one type only, at
+// most maxTypedNetworks. Any violation gives an empty map (the whole list is
+// ignored); nothing is logged. An empty text has no list.
+func parseNetworkTypes(text string) map[uint32]string {
+	if text == "" || len(text) > maxTypesBytes {
+		return nil
+	}
+	out := map[uint32]string{}
+	last := ""
+	for _, part := range strings.Split(text, ";") {
+		typ, list, ok := strings.Cut(part, "=")
+		if !ok || riskTypeLabel[typ] == "" || typ <= last {
+			return nil
+		}
+		last = typ
+		var prev uint64
+		for _, a := range strings.Split(list, ",") {
+			n, ok := parseTypedASN(a)
+			if !ok || n <= prev || out[uint32(n)] != "" || len(out) >= maxTypedNetworks {
+				return nil
+			}
+			prev = n
+			out[uint32(n)] = typ
+		}
+	}
+	return out
+}
+
+// parseTypedASN reads a decimal ASN of 1 to 4294967295 without sign or leading zero.
+func parseTypedASN(text string) (uint64, bool) {
+	if text == "" || len(text) > 10 || text[0] == '0' {
+		return 0, false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseUint(text, 10, 64)
+	return n, err == nil && n <= 4294967295
 }
 
 // connOfCategory maps `$.metadata.category` to a connNames index.

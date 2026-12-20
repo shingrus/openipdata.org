@@ -241,6 +241,8 @@ type mmdbFile struct {
 	r    *maxminddb.Reader // nil until a file opened
 	st   fileStatus        // about the open file; set with r
 	skip map[string]bool   // the flags the build skipped (metadata description "skipped"); set with r
+	// types holds the networks whose type the build changed (metadata description "network_types"); set with r
+	types map[uint32]string
 
 	// Only reload (the watch goroutine, or a test) touches these.
 	sig     fileSig
@@ -285,6 +287,10 @@ func (f *mmdbFile) reload() bool {
 		skip = withUnknownFlags(skip, r.Metadata.Description["flags"])
 	}
 	f.r, f.st, f.skip = r, st, skip
+	f.types = nil
+	if f.wantType == riskDBType {
+		f.types = parseNetworkTypes(r.Metadata.Description["network_types"])
+	}
 	if old != nil {
 		old.Close() // no lookup is inside: they hold the read lock
 	}
@@ -307,6 +313,17 @@ func (f *mmdbFile) skipped() map[string]bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.skip
+}
+
+// networkType returns the final type of a network in the open file (a key of
+// riskTypeLabel), or empty when the file does not list the network.
+func (f *mmdbFile) networkType(asn uint32) string {
+	if f == nil {
+		return ""
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.types[asn]
 }
 
 // riskDBType is the database_type of the risk file.

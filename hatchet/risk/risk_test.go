@@ -156,14 +156,14 @@ func TestWriteInputIsSortedAndStable(t *testing.T) {
 	}
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.csv.gz")
-	if _, err := writeInput(a, append([]inputRow(nil), rows...), nil); err != nil {
+	if _, err := writeInput(a, append([]inputRow(nil), rows...), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 5; i++ {
 		shuffled := append([]inputRow(nil), rows...)
 		rand.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
 		b := filepath.Join(dir, "b.csv.gz")
-		if _, err := writeInput(b, shuffled, nil); err != nil {
+		if _, err := writeInput(b, shuffled, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		x, _ := os.ReadFile(a)
@@ -372,14 +372,14 @@ func TestWriteInputSkippedLine(t *testing.T) {
 	dir := t.TempDir()
 	rows := []inputRow{{prefix: mustPrefix("1.2.3.4/32"), kind: "tor"}}
 	a := filepath.Join(dir, "a.csv.gz")
-	if _, err := writeInput(a, rows, []string{"tor", "botnet"}); err != nil {
+	if _, err := writeInput(a, rows, []string{"tor", "botnet"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := readInput(t, a); got != "#skipped botnet,tor\nprefix,kind,value\n1.2.3.4/32,tor,\n" {
 		t.Errorf("input %q", got)
 	}
 	b := filepath.Join(dir, "b.csv.gz")
-	if _, err := writeInput(b, rows, nil); err != nil {
+	if _, err := writeInput(b, rows, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := readInput(t, b); got != "prefix,kind,value\n1.2.3.4/32,tor,\n" {

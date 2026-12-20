@@ -465,6 +465,7 @@ func TestWriteSiteRiskFixture(t *testing.T) {
 	defer func() { riskPublic = old }()
 	dir := t.TempDir()
 	in := writeRiskCSV(t, dir, "in.csv.gz", []string{
+		"#network-types isp=64501", // AS64501 of the site's ASN fixture has the category business
 		"prefix,kind,value",
 		"203.0.113.0/24,network,hosting",
 		"203.0.113.9/32,tor,exit",

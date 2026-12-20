@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -146,12 +147,15 @@ type netData struct {
 	Prefixes map[netip.Prefix]string
 	// VPNOwn holds the announced prefixes of the networks of vpnOwnNetworks with their provider.
 	VPNOwn map[netip.Prefix]string
-	isp    ispSet
-	users  usersSet
+	// TypeChanges holds the networks whose final type differs from the type their ipverse
+	// category gives (by any rule), with that final type. The site shows it on the network page.
+	TypeChanges map[int64]string
+	isp         ispSet
+	users       usersSet
 }
 
 func newNetData(isp ispSet, users usersSet) *netData {
-	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]string{}, VPNOwn: map[netip.Prefix]string{}, isp: isp, users: users}
+	return &netData{Categories: map[string]int{}, Prefixes: map[netip.Prefix]string{}, VPNOwn: map[netip.Prefix]string{}, TypeChanges: map[int64]string{}, isp: isp, users: users}
 }
 
 // usersRuleOn reports whether the users rule is in use: it needs both the user estimates and the
@@ -261,6 +265,7 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 		category = category[:32]
 	}
 	typ := networkType(category)
+	categoryType := typ
 	if category == "" {
 		category = "none"
 	}
@@ -297,6 +302,9 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 	}
 	if typ == typeHosting {
 		d.HostingNetworks++
+	}
+	if typ != "" && typ != categoryType {
+		d.TypeChanges[asn] = typ
 	}
 	if provider := vpnOwnNetworks[asn]; provider != "" {
 		for _, p := range valid {
@@ -517,4 +525,38 @@ func parseWholeJSON(raw string) (string, []string) {
 		}
 	}
 	return category, out
+}
+
+// maxTypeChanges is the most networks the "#network-types" line may list (the builder's cap, a copy
+// of its riskMaxTypedNetworks); production has about 4,400.
+const maxTypeChanges = 20000
+
+// typeChangesLine gives the canonical "#network-types" line (without the line break): the types in
+// alphabetical order, each with its ASNs in ascending order, "gateway=1,2;hosting=3". It is empty
+// when there is nothing to list or the list is above maxTypeChanges (then the line is left out and
+// the site shows the category).
+func typeChangesLine(changes map[int64]string) string {
+	if len(changes) == 0 || len(changes) > maxTypeChanges {
+		return ""
+	}
+	byType := map[string][]int64{}
+	for asn, typ := range changes {
+		byType[typ] = append(byType[typ], asn)
+	}
+	types := make([]string, 0, len(byType))
+	for typ := range byType {
+		types = append(types, typ)
+	}
+	sort.Strings(types)
+	parts := make([]string, 0, len(types))
+	for _, typ := range types {
+		asns := byType[typ]
+		sort.Slice(asns, func(i, j int) bool { return asns[i] < asns[j] })
+		texts := make([]string, len(asns))
+		for i, a := range asns {
+			texts[i] = strconv.FormatInt(a, 10)
+		}
+		parts = append(parts, typ+"="+strings.Join(texts, ","))
+	}
+	return "#network-types " + strings.Join(parts, ";")
 }

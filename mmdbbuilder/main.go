@@ -415,6 +415,9 @@ func runRisk(args []string) {
 	if stats.networkTypes > 0 {
 		fmt.Println(networkTypesSummary(stats))
 	}
+	if stats.typedNetworks > 0 {
+		fmt.Println(typedNetworksSummary(stats))
+	}
 }
 
 func runGaps(args []string) {

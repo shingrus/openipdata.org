@@ -36,10 +36,10 @@ func TestConnOfNetwork(t *testing.T) {
 	if got := connNames[connOfNetwork(64500, "hosting")]; got != "hosting" {
 		t.Errorf("other network: got %q", got)
 	}
-	if got := netType(22616, "hosting"); got != "Company gateway" {
+	if got := netType(22616, "hosting", ""); got != "Company gateway" {
 		t.Errorf("gateway vendor type: got %q", got)
 	}
-	if got := netType(64500, "education_research"); got != "Education research" {
+	if got := netType(64500, "education_research", ""); got != "Education research" {
 		t.Errorf("other network type: got %q", got)
 	}
 }

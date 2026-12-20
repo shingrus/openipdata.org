@@ -39,6 +39,7 @@ type CollectOutput struct {
 	ContentHostingNetworks int            `json:"content_hosting_networks"` // business networks made hosting by PeeringDB type Content
 	HandHostingNetworks    int            `json:"hand_hosting_networks"`    // networks of the hand table alwaysHosting
 	GatewayNetworks        int            `json:"gateway_networks"`         // networks of the hand table companyGateways
+	NetworkTypeChanges     int            `json:"network_type_changes"`     // networks whose final type differs from their category's (listed in the input's "#network-types" line)
 	HostingPrefixes        int            `json:"hosting_prefixes"`
 	NetworkTypes           map[string]int `json:"network_types"` // prefixes per network type; the unknown ones are not counted
 	BadPrefixes            int            `json:"bad_prefixes"`
@@ -127,7 +128,7 @@ func sortRows(rows []inputRow) {
 
 // writeInput sorts rows and writes the gzipped CSV through a temporary file. The gzip header
 // carries no time and no name.
-func writeInput(path string, rows []inputRow, skipped []string) (int64, error) {
+func writeInput(path string, rows []inputRow, skipped []string, typeChanges map[int64]string) (int64, error) {
 	sortRows(rows)
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return 0, err
@@ -144,6 +145,10 @@ func writeInput(path string, rows []inputRow, skipped []string) (int64, error) {
 		list := append([]string(nil), skipped...)
 		sort.Strings(list)
 		gz.Write([]byte("#skipped " + strings.Join(list, ",") + "\n"))
+	}
+	// The networks whose type differs from their category's follow, for the builder's metadata.
+	if line := typeChangesLine(typeChanges); line != "" {
+		gz.Write([]byte(line + "\n"))
 	}
 	w := csv.NewWriter(gz)
 	w.Write([]string{"prefix", "kind", "value"})
@@ -659,6 +664,10 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.UsersHostingCleared, out.UsersBusinessCleared = nets.UsersHostingCleared, nets.UsersBusinessCleared
 	out.ContentHostingNetworks, out.HandHostingNetworks = nets.ContentHosting, nets.HandHosting
 	out.GatewayNetworks = nets.Gateways
+	out.NetworkTypeChanges = len(nets.TypeChanges)
+	if out.NetworkTypeChanges > maxTypeChanges {
+		p.log("collect: %d networks changed type, above the limit of %d: the list is left out of the file", out.NetworkTypeChanges, maxTypeChanges)
+	}
 	out.NetworkTypes = nets.typePrefixes()
 	out.Categories = topCategories(nets.Categories, maxCategories)
 	if len(nets.Prefixes) < minPrefixes {
@@ -670,7 +679,7 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	for prefix, typ := range nets.Prefixes {
 		rows = append(rows, inputRow{prefix: prefix, kind: "network", value: typ})
 	}
-	vpnOwn := nets.VPNOwn
+	vpnOwn, typeChanges := nets.VPNOwn, nets.TypeChanges
 	nets = nil
 
 	tor, torAge, ok, err := readTor(ctx, conn, p.now())
@@ -884,7 +893,7 @@ func (p *Pipeline) Collect(ctx context.Context) (CollectOutput, error) {
 	out.CloudPrefixes, out.CloudByProvider, out.CloudRegions, out.CloudSkipped = len(cloud.Rows), cloud.ByID, cloud.Regions, cloud.Skipped
 
 	out.Rows = len(rows)
-	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags); err != nil {
+	if out.Bytes, err = writeInput(p.inputPath(), rows, out.SkippedFlags, typeChanges); err != nil {
 		return out, err
 	}
 	p.log("collect: wrote %d rows, %d bytes (tor %d, vpn %d, botnet %d, c2 feeds %d, attacker %d, spam %d (%d IPv6 /64), proxy %d, abuse %d, relay %d prefixes, connection %d, skipped flags %v)", out.Rows, out.Bytes, out.TorAddresses, out.VPNPrefixes, out.BotnetAddresses, out.C2FeedAddresses, out.AttackerAddresses, out.SpamAddresses, out.SpamIPv6Networks, out.ProxyAddresses, out.AbuseAddresses, out.RelayPrefixes, out.ConnectionNets, out.SkippedFlags)

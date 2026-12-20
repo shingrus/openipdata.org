@@ -39,6 +39,7 @@ type BuildOutput struct {
 	ScannerPrefixes       int   `json:"scanner_prefixes,omitempty"`
 	UnannouncedSeedBlocks int   `json:"unannounced_seed_blocks,omitempty"`
 	NetworkTypePrefixes   int   `json:"network_type_prefixes,omitempty"`
+	NetworkTypeNetworks   int   `json:"network_type_networks,omitempty"` // networks listed in the file's metadata (network_types)
 	Skipped               int   `json:"skipped,omitempty"`
 }
 
@@ -59,6 +60,10 @@ var proxyLine = regexp.MustCompile(`(?m)^proxy: (\d+) addresses\s*$`)
 // business, education, government or gateway), also a line of its own.
 var networkTypesLine = regexp.MustCompile(`(?m)^network types: (\d+) prefixes\s*$`)
 
+// networkTypeListLine is the extra line the builder prints when the input had a "#network-types"
+// line, also a line of its own (an older builder prints none).
+var networkTypeListLine = regexp.MustCompile(`(?m)^network types: (\d+) networks\s*$`)
+
 // parseBuilderLine reads the numbers of the builder's stdout line; ok is false for any other text.
 func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 	m := builderLine.FindStringSubmatch(stdout)
@@ -75,6 +80,9 @@ func parseBuilderLine(stdout string) (out BuildOutput, ok bool) {
 	}
 	if nm := networkTypesLine.FindStringSubmatch(stdout); nm != nil {
 		out.NetworkTypePrefixes, _ = strconv.Atoi(nm[1])
+	}
+	if nm := networkTypeListLine.FindStringSubmatch(stdout); nm != nil {
+		out.NetworkTypeNetworks, _ = strconv.Atoi(nm[1])
 	}
 	return out, true
 }

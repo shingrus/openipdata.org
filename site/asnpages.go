@@ -566,7 +566,7 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 	if country == "" {
 		country = cc
 	}
-	cat := netType(n, j.Metadata.Category) // as in the Network panel: ISP, Hosting
+	cat := netType(n, j.Metadata.Category, s.risk.networkType(n)) // as in the Network panel: ISP, Hosting
 
 	big, sub := firstNonEmpty(row.org, handle), ""
 	if row.org != "" {

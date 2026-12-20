@@ -658,7 +658,7 @@ func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]
 	case !found:
 		return mcpError("AS" + strconv.FormatUint(uint64(num), 10) + " is not in the data.")
 	}
-	out.Type, out.Role, out.Domain = netType(num, cat), roleText(role), dom
+	out.Type, out.Role, out.Domain = netType(num, cat, s.risk.networkType(num)), roleText(role), dom
 	return mcpOK(out)
 }
 
