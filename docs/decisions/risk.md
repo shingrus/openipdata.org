@@ -217,7 +217,7 @@ and runs no DDL.
   `business`, `education`, `government`, `gateway`, or empty. The ipverse category (`metadata.category`, lower case) maps to it:
   `hosting` to `hosting` (a hosting network cleared by the PeeringDB ISP rule below, or by the users rule below, is `isp`),
   `isp` to `isp`, `business` to `business`, `education_research` to `education`, `government_admin` to `government`,
-  every other category to empty (`gateway` comes only from the hand table `companyGateways`, below). A prefix several networks announce is `hosting` only when all are hosting, else it has a
+  every other category to empty (`gateway` comes only from the hand tables `companyGateways` and `gatewayPrefixes`, below). A prefix several networks announce is `hosting` only when all are hosting, else it has a
   type only when every announcing network has that same type, else empty (unknown stays unknown). The builder (`riskNetworkTypes`)
   accepts these values on a `network` row (any other value is a bad row); a typed non-hosting network writes the record
   `{connection: <type>}` (no score keys), over the `unannounced` seed; a `connection` row of a /24 replaces it (the order of
@@ -292,6 +292,18 @@ and runs no DDL.
   `gateway` on a `network` row; the record's `connection` is `gateway`, and a `connection` row of a /24 still replaces
   it. The site shows it as "Company gateway". Information only: no hosting flag, never in the score. Output
   `gateway_networks`. The site holds a copy of the table (`companyGateways` in `site/asn.go`, kept equal by `TestCompanyGatewaysMatchWorker`) as the fallback of the network Type (see the next item), and a lookup without a risk record falls back to `gateway`; the raw `category` of `/api/as<n>` is unchanged.
+
+- Gateway ranges inside another network (2026-12-23). Some gateway vendors send office users out of ranges inside a
+  network that is otherwise hosting, so the per-network table cannot mark them. Hand table `gatewayPrefixes`
+  (`hatchet/risk/networks.go`), now the two ranges of Microsoft Global Secure Access: `128.94.0.0/19` and
+  `151.206.0.0/16`, both inside the space AS8075 (hosting) announces. Measured: 288 /24s, all hosting before.
+  `applyGatewayPrefixes` runs after every network is read, so it has the last word among the network rules; a
+  `connection` row of a /24 still replaces `gateway`, as for the company gateways. An announced prefix inside a range
+  (or equal to it) is `gateway`, also when several networks announce it. A range that only a less specific announced
+  prefix covers gets its own `network` row, `gateway`; the builder lets the more specific row win. A range with nothing
+  announced adds nothing. The network itself does not change: AS8075 stays hosting, and `#network-types` does not list
+  it. A `cloud` row over these ranges only adds the provider, never the hosting flag. Output `gateway_prefixes`. The
+  builder and the site are unchanged.
 
 
 - Final network type for the site (2026-12-19). The network page, the Network panel and the MCP network answer showed the

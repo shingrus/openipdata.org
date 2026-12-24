@@ -134,6 +134,8 @@ type netData struct {
 	// Gateways counts the networks of the hand table companyGateways that were read (they are
 	// not counted in HostingNetworks).
 	Gateways int
+	// GatewayPrefixes counts the prefixes that applyGatewayPrefixes made gateway.
+	GatewayPrefixes int
 	// UsersHostingCleared and UsersBusinessCleared count the networks of ipverse category hosting
 	// (after the ISP rule) and business that the users rule made isp.
 	UsersHostingCleared  int
@@ -144,6 +146,8 @@ type netData struct {
 	// Prefixes holds each valid announced prefix once; the value is its network type (hosting,
 	// isp, business, education, government, gateway), or empty when it is unknown. A prefix announced by
 	// several networks has a type only when every one of them has that same type.
+	// applyGatewayPrefixes may add a range of gatewayPrefixes that is announced only as part of a
+	// larger prefix.
 	Prefixes map[netip.Prefix]string
 	// VPNOwn holds the announced prefixes of the networks of vpnOwnNetworks with their provider.
 	VPNOwn map[netip.Prefix]string
@@ -205,6 +209,16 @@ var companyGateways = map[int64]bool{
 	203724: true, // Skyhigh Security
 	205272: true,
 	62654:  true, // Menlo Security
+}
+
+// gatewayPrefixes lists the address ranges of security-gateway vendors that lie inside a network
+// of another type, so companyGateways cannot mark them (a hand table): Microsoft Global Secure
+// Access sends office users out of two ranges inside the space AS8075 announces, and AS8075 is
+// hosting. Measured 2026-12-23: 288 /24s, all hosting before. It wins over every other network
+// rule; a connection row of a /24 still replaces gateway, as for companyGateways.
+var gatewayPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("128.94.0.0/19"), // Microsoft Global Secure Access
+	netip.MustParsePrefix("151.206.0.0/16"),
 }
 
 // vpnOwnNetworks lists the networks that a VPN provider runs for itself (a hand table): every
@@ -318,6 +332,39 @@ func (d *netData) add(asn int64, category string, prefixes []string) {
 			}
 		} else {
 			d.Prefixes[p] = typ
+		}
+	}
+}
+
+// applyGatewayPrefixes is the last rule for the prefixes, run when every network has been added:
+// an announced prefix inside a range of table (or equal to it) is gateway, and a range that only
+// a less specific announced prefix covers is added as gateway itself (the builder lets the more
+// specific network row win). A range with nothing announced over or inside it adds nothing.
+// TypeChanges is per network and stays as it is.
+func (d *netData) applyGatewayPrefixes(table []netip.Prefix) {
+	for p := range d.Prefixes {
+		for _, t := range table {
+			if t.Bits() <= p.Bits() && t.Contains(p.Addr()) {
+				d.Prefixes[p] = typeGateway
+				d.GatewayPrefixes++
+				break
+			}
+		}
+	}
+	for _, t := range table {
+		if _, announced := d.Prefixes[t]; announced {
+			continue
+		}
+		for bits := t.Bits() - 1; bits >= 0; bits-- {
+			cover, err := t.Addr().Prefix(bits)
+			if err != nil {
+				break
+			}
+			if _, ok := d.Prefixes[cover]; ok {
+				d.Prefixes[t] = typeGateway
+				d.GatewayPrefixes++
+				break
+			}
 		}
 	}
 }
@@ -489,6 +536,7 @@ func readNetworks(ctx context.Context, conn *pgx.Conn, isp ispSet, users usersSe
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		d.applyGatewayPrefixes(gatewayPrefixes)
 		data = d
 		return nil
 	})
