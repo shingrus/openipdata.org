@@ -214,7 +214,7 @@ func TestASNRoutes(t *testing.T) {
 			"<span>Short name</span><b>—</b>", "<span>Organization</span><b>—</b>", "<span>Domain</span><b>—</b>", "<span>Country</span><b>—</b>",
 			"<span>Type</span><b>—</b>", "<span>IPv4 prefixes</span><b>—</b>", "<span>IPv6 prefixes</span><b>—</b>", "<span>IPv4 addresses</span><b>0</b>",
 		}, []string{"Same organization", "<h2>Prefixes</h2>"}},
-		{"json not json", "/as64504", 200, "", []string{">Broken Net</a>", "<span>IPv4 prefixes</span><b>—</b>", `<span>Short name</span><b><a href="/asn-broken-net">BROKEN-NET</a></b>`}, nil},
+		{"json not json", "/as64504", 200, "", []string{"<span>Organization</span><b>Broken Net</b>", "<span>IPv4 prefixes</span><b>—</b>", "<span>Short name</span><b>BROKEN-NET</b>"}, []string{"/asn-broken-net"}},
 		{"odd slug is not linked", "/as64505", 200, "", []string{"<span>Organization</span><b>Odd Net</b>"}, []string{"/asn-Odd_Net"}},
 		{"org", "/asn-example-net", 200, "", []string{
 			"<title>Example Net: AS numbers and IP ranges | openipdata.org</title>", `<span class="t">Organization</span>`, "<h1>Example Net</h1>",

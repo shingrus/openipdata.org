@@ -328,7 +328,7 @@ type smFile struct {
 type sitemapSet struct {
 	once       sync.Once
 	nets       []uint32 // networks that announce something, by number
-	orgs       []int32  // index in asnData.orgs of the organizations that announce something and have two networks or more; the page of one with a single network has its network's page as canonical
+	orgs       []int32  // index in asnData.orgs of the organizations that announce something and have two networks or more; the page of one with a single network redirects to its network's page
 	netF, orgF []smFile
 	idxOnce    sync.Once
 	idx        *cachedPage
@@ -341,9 +341,17 @@ func (s *server) countriesSitemap(d *asnData) *cachedPage {
 	f.once.Do(func() {
 		eo := xmlEscape(s.origin)
 		b := []byte(urlsetOpen)
+		listed := map[string]int{} // networks on each country's pages
+		for i := range d.nets {
+			if n := &d.nets[i]; n.onCountryPage() {
+				listed[n.cc]++
+			}
+		}
 		for _, c := range d.countries {
 			if slug := d.cslug[c.cc]; slug != "" {
-				b = appendLoc(b, "url", eo, countryHrefOf(slug))
+				for k := 1; k <= countryPages(listed[c.cc]); k++ {
+					b = appendLoc(b, "url", eo, countryPageHref(slug, k))
+				}
 			}
 		}
 		f.pg = newPage(append(b, "</urlset>\n"...))
@@ -363,7 +371,7 @@ func (d *asnData) sitemaps() *sitemapSet {
 		}
 		m.nets = slices.Clip(m.nets)
 		for i := range d.orgs {
-			if d.orgs[i].n > 1 && d.orgs[i].announces {
+			if !oneNetwork(d.orgs[i].n) && d.orgs[i].announces {
 				m.orgs = append(m.orgs, int32(i))
 			}
 		}

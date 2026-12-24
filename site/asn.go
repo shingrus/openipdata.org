@@ -208,13 +208,14 @@ type asnData struct {
 	cslug     map[string]string // country code -> slug of its page /<slug>-asn-list (see country.go)
 	cbySlug   map[string]string // slug -> country code
 	cpMu      sync.Mutex
-	cpg       map[string]*cachedPage // country pages, rendered on the first request of each
-	cpr       map[string]*rangeIndex // the range index each cpg page was rendered with (its IP ranges link)
-	sm        sitemapSet             // sitemap files, built on demand (see seo.go)
-	idx       pfxIndex               // every announced prefix (see pfxindex.go)
-	scores    []scorePoint           // geo score history, oldest first (see scorechart.go)
-	chart     template.HTML          // the Score history panel body, drawn once per load
-	chartPub  template.HTML          // the same without the internal holdout line, for the compare page
+	cids      map[string][]int32    // the ranked networks of a country's pages, made on the first request
+	cpg       map[cpKey]*cachedPage // country pages, rendered on the first request of each
+	cpr       *rangeIndex           // the range index the cpg pages were rendered with (their IP ranges link)
+	sm        sitemapSet            // sitemap files, built on demand (see seo.go)
+	idx       pfxIndex              // every announced prefix (see pfxindex.go)
+	scores    []scorePoint          // geo score history, oldest first (see scorechart.go)
+	chart     template.HTML         // the Score history panel body, drawn once per load
+	chartPub  template.HTML         // the same without the internal holdout line, for the compare page
 	loadedIn  time.Duration
 }
 

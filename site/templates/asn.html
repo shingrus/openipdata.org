@@ -19,6 +19,7 @@
 {{end}}</tbody>
 </table>
 {{if .Note}}<p class="note">{{.Note}}{{if .NoteHref}} · <a href="{{.NoteHref}}">{{.NoteLink}}</a>{{end}}</p>
+{{end}}{{with .Pages}}<p class="note">{{range $i, $p := .}}{{if $i}} · {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}<span>{{.Text}}</span>{{end}}{{end}}</p>
 {{end}}</section>
 {{end}}{{with .Status}}<div class="bento">
 <h1>Status</h1>

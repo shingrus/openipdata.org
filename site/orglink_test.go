@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// The network rows of the connection panel: Organization (linked to its page
-// with a valid slug, else plain; left out when unknown), Network (the handle and
+// The network rows of the connection panel: Organization (linked with a valid
+// slug to its page, or to the network page when it has one network; else plain;
+// left out when unknown), Network (the handle and
 // the AS number both linked to the network page; plain AS number when the network
 // is not in the data), Prefix (linked) and Domain (the site, left out when unknown).
 var dtRE = regexp.MustCompile(`<dt>([^<]+)</dt>`)
@@ -39,7 +40,7 @@ func TestNetworkRowVariants(t *testing.T) {
 		want string
 	}{
 		{"slug present: organization linked; network, prefix and domain are in the Network panel", []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", slug: "example-net", cc: "PT", v4: 512, category: "isp", domain: "example.net"}},
-			`<dt>Organization</dt><dd><a href="/asn-example-net">Example Net</a></dd>`},
+			`<dt>Organization</dt><dd><a href="/as64500">Example Net</a></dd>`},
 		{"no slug: organization is plain text, no other row", []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", cc: "PT", v4: 512}},
 			`<dt>Organization</dt><dd>Example Net</dd>`},
 		{"category and domain are not rows of the connection panel", []fixtureRow{{asn: 64500, handle: "EXAMPLE-NET", org: "Example Net", cc: "PT", v4: 512, category: "cable_dsl_isp", domain: "example.net"}},

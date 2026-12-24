@@ -205,7 +205,7 @@ func (s *server) locate(p netip.Prefix, pl *place, v *asnView) {
 // network is not in the data).
 func orgOf(d *asnData, asn uint32) cell {
 	if n, ok := d.find(asn); ok {
-		return orgCell(n)
+		return orgCell(d, n)
 	}
 	return cell{Text: dash}
 }
@@ -275,7 +275,7 @@ func (s *server) prefixView(d *asnData, p netip.Prefix, domainOf func(asn uint32
 				if o := (kv{V: n.org}); n.org != "" && !seen[key] {
 					seen[key] = true
 					if validSlug(n.slug) {
-						o.Href = orgPathPrefix + n.slug
+						o.Href = d.orgHref(n.slug)
 					}
 					orgs = append(orgs, o)
 				}

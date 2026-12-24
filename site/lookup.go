@@ -697,9 +697,9 @@ func (s *server) panelFor(title string, a netip.Addr) panel {
 	// With the network in the ASN data the Network panel below has the handle, the
 	// AS number, the prefix and the domain, so this panel keeps only the
 	// organization; without it everything known is a row here.
-	net := info.rows()
+	net := info.rows(s.asnf.data())
 	if info.InData {
-		net = info.orgRow()
+		net = info.orgRow(s.asnf.data())
 	}
 	p.Rows = append([]row{{K: family, V: a.String(), Own: true, Copy: true}}, net...)
 	if g.Traits.IsAnycast { // only when true: absent is not known, never "no"
@@ -735,7 +735,7 @@ func (s *server) orgLink(n asnRecord) string {
 		return ""
 	}
 	if nw, found := d.find(num); found && nw.slug != "" {
-		return orgPathPrefix + nw.slug
+		return d.orgHref(nw.slug)
 	}
 	return ""
 }

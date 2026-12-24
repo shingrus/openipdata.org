@@ -83,6 +83,7 @@ type table struct {
 	Note                 string // "3,995 more networks"
 	NoteHref             string
 	NoteLink             string
+	Pages                []cell // the pages of a long list; the current one has no Href
 }
 
 type place struct {
@@ -183,13 +184,29 @@ func handleCell(n *network) cell {
 	return cell{Text: n.handle, Href: asnHref(n.asn), Class: "h"}
 }
 
+// oneNetwork reports whether an organization of this many networks has no page
+// of its own: it would say what the network's page says.
+func oneNetwork(networks int) bool { return networks == 1 }
+
+// orgHref is the page of an organization: with one network that network's page
+// (/asn-<slug> redirects there), else /asn-<slug>. Every link to an organization
+// is made here, so no page links a redirect. d may be nil (no ASN data).
+func (d *asnData) orgHref(slug string) string {
+	if d != nil {
+		if ids := d.org(slug); oneNetwork(len(ids)) {
+			return asnHref(d.nets[ids[0]].asn)
+		}
+	}
+	return orgPathPrefix + slug
+}
+
 // orgCell is the Organization cell of a table row about a network: the name,
 // linked to the organization page when the network has one (a handle standing
 // in for a missing name is not linked).
-func orgCell(n *network) cell {
+func orgCell(d *asnData, n *network) cell {
 	c := cell{Text: orElseDash(nameOf(n))}
 	if n.org != "" && validSlug(n.slug) {
-		c.Href = orgPathPrefix + n.slug
+		c.Href = d.orgHref(n.slug)
 	}
 	return c
 }
@@ -215,7 +232,7 @@ func (s *server) renderASNPages(d *asnData) {
 			t.Rows = append(t.Rows, []cell{
 				{Text: strconv.Itoa(i + 1), Class: "r"},
 				{Text: asnText(n.asn), Href: asnHref(n.asn), Class: "a"},
-				orgCell(n),
+				orgCell(d, n),
 				{Text: amount(n), Class: "n"},
 			})
 		}
@@ -227,7 +244,7 @@ func (s *server) renderASNPages(d *asnData) {
 		for i, o := range d.topOrgs {
 			t.Rows = append(t.Rows, []cell{
 				{Text: strconv.Itoa(i + 1), Class: "r"},
-				{Text: orElseDash(o.name), Href: orgPathPrefix + o.slug},
+				{Text: orElseDash(o.name), Href: d.orgHref(o.slug)},
 				{Text: fmtInt(int64(o.n)), Class: "n s"},
 				{Text: fmtInt(o.v4), Class: "n"},
 			})
@@ -265,7 +282,7 @@ func (s *server) renderASNPages(d *asnData) {
 		case 2:
 			t = orgTable(r.h1)
 			for _, o := range d.topOrgs[:min(len(d.topOrgs), maxLDItems)] {
-				top = append(top, firstNonEmpty(o.name, o.slug), orgPathPrefix+o.slug)
+				top = append(top, firstNonEmpty(o.name, o.slug), d.orgHref(o.slug))
 			}
 		default:
 			t = countryTable(r.h1)
@@ -581,13 +598,19 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 	if r := d.rankV4(n); r > 0 {
 		pl.Sub = "#" + fmtInt(int64(r)) + " by IPv4 addresses" // the place in the ranking; the handle has its own row
 	}
+	orgPage := "" // the organization's own page; none when this is its only network
+	if validSlug(row.slug) {
+		if h := d.orgHref(row.slug); h != asnHref(n) {
+			orgPage = h
+		}
+	}
 	org := kv{K: "Organization", V: orElseDash(row.org)}
-	if row.org != "" && validSlug(row.slug) {
-		org.Href = orgPathPrefix + row.slug
+	if row.org != "" {
+		org.Href = orgPage
 	}
 	hnd := kv{K: "Short name", V: orElseDash(handle)}
-	if handle != "" && validSlug(row.slug) { // like the handle of the connection panel: to the organization page
-		hnd.Href = orgPathPrefix + row.slug
+	if handle != "" { // like the handle of the connection panel: to the organization page
+		hnd.Href = orgPage
 	}
 	pfxCount := func(l []string) string {
 		if !jsonOK || l == nil { // not JSON, or the list is not in it
@@ -622,9 +645,9 @@ func (s *server) networkView(d *asnData, n uint32, row netRow) *asnView {
 	v := &asnView{pageBase: s.asnBase(title, !ok || !nw.announces()), Place: pl}
 	if !v.NoIndex {
 		v.Desc, v.Canon = desc, s.canon(asnHref(n))
-		if row.org != "" && validSlug(row.slug) && len(d.org(row.slug)) > 1 {
-			v.LD = s.crumbs("Networks", rankings[0].path, row.org, orgPathPrefix+row.slug, asnText(n), asnHref(n))
-		} else { // the page of an organization with one network has this page as canonical
+		if row.org != "" && orgPage != "" {
+			v.LD = s.crumbs("Networks", rankings[0].path, row.org, orgPage, asnText(n), asnHref(n))
+		} else {
 			v.LD = s.crumbs("Networks", rankings[0].path, asnText(n), asnHref(n))
 		}
 	}
@@ -670,15 +693,22 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 	if validSlug(slug) {
 		ids = d.org(slug)
 	}
+	moved := func(to string) {
+		w.Header().Set("Cache-Control", asnCache)
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusMovedPermanently)
+	}
 	if len(ids) == 0 {
-		// An older spelling (capitals, spaces, other characters): one hop to the canonical slug.
+		// An older spelling (capitals, spaces, other characters): one hop to the canonical page.
 		if c := cleanOrgSlug(slug); c != slug && validSlug(c) && len(d.org(c)) > 0 {
-			w.Header().Set("Cache-Control", asnCache)
-			w.Header().Set("Location", orgPathPrefix+c)
-			w.WriteHeader(http.StatusMovedPermanently)
+			moved(d.orgHref(c))
 			return
 		}
 		s.asnNotice(w, r, http.StatusNotFound, "Not found", "Organization not found", edgeCache)
+		return
+	}
+	if oneNetwork(len(ids)) {
+		moved(d.orgHref(slug))
 		return
 	}
 	var total int64
@@ -747,13 +777,7 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 	}
 	title, desc := orgMeta(firstNonEmpty(name, slug), int64(len(ids)), total)
 	v := &asnView{pageBase: s.asnBase(title, !announces), Place: pl, Tables: []table{t}}
-	switch {
-	case !announces: // noindex: no description, canonical or breadcrumb
-	case len(ids) == 1:
-		// The page of an organization with one network says what the network's
-		// page says: that one is for search engines (and not this one in the sitemap).
-		v.Desc, v.Canon = desc, s.canon(asnHref(d.nets[ids[0]].asn))
-	default:
+	if announces { // else noindex: no description, canonical or breadcrumb
 		v.Desc, v.Canon = desc, s.canon(orgPathPrefix+slug)
 		v.LD = s.crumbs("Organizations", rankings[2].path, firstNonEmpty(name, slug), orgPathPrefix+slug)
 	}
@@ -819,7 +843,7 @@ func sameOrgTable(d *asnData, slug string, asn uint32) (table, bool) {
 	}
 	if len(others) > maxSameOrg {
 		t.Note = fmtInt(int64(len(others)-maxSameOrg)) + " more networks"
-		t.NoteHref, t.NoteLink = orgPathPrefix+slug, "All networks"
+		t.NoteHref, t.NoteLink = d.orgHref(slug), "All networks"
 	}
 	return t, true
 }

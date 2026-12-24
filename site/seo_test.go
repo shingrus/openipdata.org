@@ -85,7 +85,11 @@ func TestSEOHead(t *testing.T) {
 	}
 	// A canonical link is never on a noindex page.
 	for _, target := range []string{"/", "/as64500", "/asn-example-net", "/top-asn-by-ip-address", "/prefix/203.0.113.0/25", "/?2001:db8::1", "/ss"} {
-		body := get(ps, "GET", target).Body.String()
+		srv := ps
+		if target == "/asn-example-net" {
+			srv = s // two networks here: a page, not the redirect of ps
+		}
+		body := get(srv, "GET", target).Body.String()
 		if strings.Contains(body, `content="noindex"`) && strings.Contains(body, `rel="canonical"`) {
 			t.Errorf("%s: noindex page with a canonical link", target)
 		}
@@ -336,7 +340,7 @@ func TestSitemaps(t *testing.T) {
 		}
 	}
 	_, orgs := check("/sitemap-organizations-1.xml")
-	// Only organizations with two networks or more, biggest first: the page of one with a single network has its network's page as canonical.
+	// Only organizations with two networks or more, biggest first: the page of one with a single network redirects to its network's page.
 	if fmt.Sprint(orgs.URLs) != "[https://openipdata.org/asn-huge-net https://openipdata.org/asn-many-net https://openipdata.org/asn-example-net]" {
 		t.Errorf("organizations %v", orgs.URLs)
 	}
@@ -345,8 +349,8 @@ func TestSitemaps(t *testing.T) {
 			t.Errorf("%s: canonical %q", u, c)
 		}
 	}
-	if c := canonOf(get(s, "GET", "/asn-big-net").Body.String()); c != "https://openipdata.org/as64503" {
-		t.Errorf("organization with one network: canonical %q", c)
+	if w := get(s, "GET", "/asn-big-net"); w.Code != 301 || w.Header().Get("Location") != "/as64503" {
+		t.Errorf("organization with one network: %d %q", w.Code, w.Header().Get("Location"))
 	}
 
 	w = get(s, "HEAD", "/sitemap.xml")
@@ -386,8 +390,8 @@ func TestNothingAnnounced(t *testing.T) {
 		path          string
 		empty, listed bool
 	}{
-		{"/as64500", false, true}, {"/asn-full-net", false, false}, // its network's page is the canonical one
-		{"/as64501", true, false}, {"/asn-empty-one", true, false},
+		{"/as64500", false, true},
+		{"/as64501", true, false},
 		{"/as64502", true, false}, {"/asn-empty-two", true, false},
 		{"/as64504", true, false}, {"/as64505", false, true}, {"/asn-half-net", false, true},
 	} {
@@ -407,6 +411,12 @@ func TestNothingAnnounced(t *testing.T) {
 		}
 		if got := strings.Contains(maps, "<loc>https://openipdata.org"+c.path+"</loc>"); got != c.listed {
 			t.Errorf("%s: in a sitemap %v, want %v", c.path, got, c.listed)
+		}
+	}
+	// An organization with one network has no page: announcing or not, it redirects and is not listed.
+	for p, to := range map[string]string{"/asn-full-net": "/as64500", "/asn-empty-one": "/as64501"} {
+		if w := get(s, "GET", p); w.Code != 301 || w.Header().Get("Location") != to || strings.Contains(maps, "<loc>https://openipdata.org"+p+"</loc>") {
+			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Location"))
 		}
 	}
 }

@@ -563,7 +563,7 @@ func (s *server) toolListPrefixes(raw json.RawMessage) map[string]any {
 		for _, id := range ids {
 			nums = append(nums, d.nets[id].asn)
 		}
-		out.Organization, out.Networks, path = slug, len(nums), orgPathPrefix+slug
+		out.Organization, out.Networks, path = slug, len(nums), d.orgHref(slug)
 	}
 	out.IPv4, out.IPv6, out.IPv4Total, out.IPv6Total = d.idx.listOf(newASNSet(nums), mcpPrefixLimit)
 	out.Truncated = out.IPv4Total > len(out.IPv4) || out.IPv6Total > len(out.IPv6)
@@ -649,7 +649,7 @@ func (s *server) toolLookupASN(r *http.Request, raw json.RawMessage) map[string]
 		}
 		if validSlug(nw.slug) {
 			out.Slug = nw.slug
-			out.OrgURL = s.origin + orgPathPrefix + nw.slug
+			out.OrgURL = s.origin + d.orgHref(nw.slug)
 		}
 	})
 	switch {
@@ -697,7 +697,7 @@ func (s *server) toolSearch(raw json.RawMessage) map[string]any {
 	rows, total := d.searchOrgs(term)
 	orgs := []mcpOrg{}
 	for _, o := range rows[:min(len(rows), mcpSearchMax)] {
-		orgs = append(orgs, mcpOrg{clip(o.name, 255), o.slug, o.n, o.v4, s.origin + orgPathPrefix + o.slug})
+		orgs = append(orgs, mcpOrg{clip(o.name, 255), o.slug, o.n, o.v4, s.origin + d.orgHref(o.slug)})
 	}
 	return mcpOK(mcpSearchOut{Total: total, Organizations: orgs})
 }

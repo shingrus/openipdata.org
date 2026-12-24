@@ -281,7 +281,7 @@ func TestTrapRulesMissEveryRoute(t *testing.T) {
 		"Philippines", "Poland", "Portugal", "Puerto Rico", "Solomon Islands", "Congo", "DR Congo", "Cook Islands", "Wallis and Futuna", "Western Sahara",
 		"Jersey", "Jamaica", "Japan", "Jordan", "Czechia", "Cote d Ivoire", "Hong Kong", "Macao", "Myanmar", "Iceland", "Ireland",
 		"Isle of Man", "Israel", "Italy", "Kosovo", "Zimbabwe", "Zambia", "Wales", "South Korea", "Sweden", "Switzerland", "Singapore", "Spain"} {
-		routes = append(routes, "/"+countrySlug(n)+"-asn-list")
+		routes = append(routes, "/"+countrySlug(n)+"-asn-list", countryPageHref(countrySlug(n), 2), countryPageHref(countrySlug(n), 39))
 	}
 	for _, p := range routes {
 		if k := hpKind(p); k >= 0 {

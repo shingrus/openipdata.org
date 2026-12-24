@@ -106,7 +106,7 @@ func (s *server) serveSearch(w http.ResponseWriter, r *http.Request, q query) {
 	rows, total := d.searchOrgs(q.term)
 	switch {
 	case total == 1:
-		s.redirect(w, orgPathPrefix+rows[0].slug)
+		s.redirect(w, d.orgHref(rows[0].slug))
 		return
 	case !q.canon:
 		s.redirect(w, "/?q="+q.term)
@@ -123,7 +123,7 @@ func (s *server) serveSearch(w http.ResponseWriter, r *http.Request, q query) {
 			Cols: []column{{"Organization", ""}, {"Networks", "n s"}, {"IPv4 addresses", "n"}}}
 		for _, o := range rows {
 			t.Rows = append(t.Rows, []cell{
-				{Text: orElseDash(o.name), Href: orgPathPrefix + o.slug},
+				{Text: orElseDash(o.name), Href: d.orgHref(o.slug)},
 				{Text: fmtInt(int64(o.n)), Class: "n s"},
 				{Text: fmtInt(o.v4), Class: "n"},
 			})

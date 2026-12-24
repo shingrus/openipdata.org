@@ -78,19 +78,19 @@ func (s *server) handleOf(n asnRecord) string {
 // prefix, to its page; left out when unknown) and Domain (the site; left out
 // when unknown). Without the ASN data the MMDB text stands for the organization.
 // orgRow is the Organization row alone (none when unknown).
-func (ns netSnap) orgRow() []row {
+func (ns netSnap) orgRow(d *asnData) []row {
 	var l []row
 	switch name := firstNonEmpty(ns.Name, ns.Org); {
 	case ns.Name != "" && validSlug(ns.Slug):
-		l = append(l, row{K: "Organization", Parts: []part{{Text: name, Href: orgPathPrefix + ns.Slug}}})
+		l = append(l, row{K: "Organization", Parts: []part{{Text: name, Href: d.orgHref(ns.Slug)}}})
 	case name != "":
 		l = append(l, row{K: "Organization", Parts: []part{{Text: name}}})
 	}
 	return l
 }
 
-func (ns netSnap) rows() []row {
-	l := ns.orgRow()
+func (ns netSnap) rows(d *asnData) []row {
+	l := ns.orgRow(d)
 	nw := row{K: "Network"}
 	if ns.ASN != 0 {
 		as := part{Text: asnText(ns.ASN), Sp: true}

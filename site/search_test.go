@@ -153,12 +153,15 @@ func searchServer(t *testing.T) *server {
 	return s
 }
 
-var rowSlug = regexp.MustCompile(`<td><a href="/asn-([a-z0-9-]+)">`)
+// rowName is the organization cell of a result row: its link is the organization
+// page, or the network page when it has one network. In searchRows the slug of
+// a name is slugify(name).
+var rowName = regexp.MustCompile(`<td><a href="/as[^"]+">([^<]+)</a>`)
 
 func slugsOf(body string) []string {
 	var out []string
-	for _, m := range rowSlug.FindAllStringSubmatch(body, -1) {
-		out = append(out, m[1])
+	for _, m := range rowName.FindAllStringSubmatch(body, -1) {
+		out = append(out, slugify(m[1]))
 	}
 	return out
 }
@@ -194,16 +197,16 @@ func TestSearchAnswers(t *testing.T) {
 		loc          string   // Location of a redirect
 		want, not    []string // in the body
 	}{
-		{"one match", "/?q=quokka", 302, "/asn-quokka-systems", nil, nil},
-		{"one match, spelled differently", "/?q=Quokka+SYSTEMS", 302, "/asn-quokka-systems", nil, nil},
-		{"one match by handle only", "/?q=lonehandle", 302, "/asn-zzz-holdings", nil, nil},
-		{"handle in any case", "/?q=LoneHandle", 302, "/asn-zzz-holdings", nil, nil},
-		{"raw form", "/?quokka", 302, "/asn-quokka-systems", nil, nil},
+		{"one match", "/?q=quokka", 302, "/as64507", nil, nil},
+		{"one match, spelled differently", "/?q=Quokka+SYSTEMS", 302, "/as64507", nil, nil},
+		{"one match by handle only", "/?q=lonehandle", 302, "/as64506", nil, nil},
+		{"handle in any case", "/?q=LoneHandle", 302, "/as64506", nil, nil},
+		{"raw form", "/?quokka", 302, "/as64507", nil, nil},
 		{"canonical redirect, spelling", "/?q=ACME", 302, "/?q=acme", nil, nil},
 		{"canonical redirect, extra parameter", "/?q=acme&x=1", 302, "/?q=acme", nil, nil},
 		{"canonical redirect, raw form", "/?acme", 302, "/?q=acme", nil, nil},
-		{"canonical redirect, space", "/?q=acme+cloud", 302, "/asn-acme-cloud", nil, nil}, // one match: straight to the page
-		{"results", "/?q=acme", 200, "", []string{"<h1>Search</h1>", `<span class="r">acme</span>`, `value="acme"`, "<th>Organization</th>", "Acme Cloud", "IPv4 addresses", `href="/asn-super-acme"`}, []string{"more:", "Nothing found"}},
+		{"canonical redirect, space", "/?q=acme+cloud", 302, "/as64501", nil, nil}, // one match: straight to the page
+		{"results", "/?q=acme", 200, "", []string{"<h1>Search</h1>", `<span class="r">acme</span>`, `value="acme"`, "<th>Organization</th>", "Acme Cloud", "IPv4 addresses", `href="/as64503"`}, []string{"more:", "Nothing found"}},
 		{"cap and note", "/?q=bulk", 200, "", []string{"10 more: type more letters", `value="bulk"`}, nil},
 		{"no match", "/?q=zzzzqqq", 404, "", []string{"<h1>Search</h1>", `<span class="r">zzzzqqq</span>`, "Nothing found", `value="zzzzqqq"`}, []string{"<table"}},
 		{"no slug is not found", "/?q=no-slug", 404, "", []string{"Nothing found"}, nil},

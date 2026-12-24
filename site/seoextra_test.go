@@ -144,7 +144,8 @@ func TestPrefixListLinks(t *testing.T) {
 	if !strings.Contains(net, `<h2>Prefixes</h2><a class="r" href="/as64500/prefixes.txt">prefixes.txt</a>`) {
 		t.Error("network page has no list link")
 	}
-	if org := get(s, "GET", "/asn-example-net").Body.String(); !strings.Contains(org, `<a class="r" href="/asn-example-net/prefixes.txt">prefixes.txt</a>`) {
+	multi, _ := asnServer(t) // Example Net has two networks here, one in prefixServer
+	if org := get(multi, "GET", "/asn-example-net").Body.String(); !strings.Contains(org, `<a class="r" href="/asn-example-net/prefixes.txt">prefixes.txt</a>`) {
 		t.Error("organization page has no list link")
 	}
 	if strings.Contains(get(s, "GET", "/as64541").Body.String(), "prefixes.txt") {
@@ -180,8 +181,13 @@ func TestBreadcrumbs(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", c.path, got, c.want)
 		}
 	}
-	// None on noindex pages, errors, searches, lookup pages, the page of an organization with one network and the other pages.
-	for _, p := range []string{"/asn-example-net", "/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/ss", "/", "/top-asn-by-ip-address"} {
+	// None on the noindex page of an organization (two networks, nothing announced).
+	quiet := netServer(t, []fixtureRow{{asn: 64502, org: "Empty Two", slug: "empty-two", cc: "PT"}, {asn: 64503, org: "Empty Two", slug: "empty-two", cc: "PT"}})
+	if w := get(quiet, "GET", "/asn-empty-two"); w.Code != 200 || strings.Contains(w.Body.String(), "BreadcrumbList") {
+		t.Errorf("organization that announces nothing: status %d or a breadcrumb", w.Code)
+	}
+	// None on noindex pages, errors, searches, lookup pages and the other pages.
+	for _, p := range []string{"/prefix/198.18.0.0/23", "/prefix/203.0.113.0/26", "/prefix/1.2.3.0/24", "/as1", "/asn-nothing", "/as0", "/?q=net", "/ss", "/", "/top-asn-by-ip-address"} {
 		w := get(s, "GET", p)
 		if strings.Contains(w.Body.String(), "BreadcrumbList") {
 			t.Errorf("%s: breadcrumb (status %d)", p, w.Code)
@@ -197,7 +203,7 @@ func TestBreadcrumbs(t *testing.T) {
 func TestPrefixLinksAdded(t *testing.T) {
 	s := prefixServer(t)
 	b := get(s, "GET", "/prefix/203.0.113.0/24").Body.String()
-	if !strings.Contains(b, `<span>Organization</span><b><a href="/asn-example-net">Example Net</a>`) {
+	if !strings.Contains(b, `<span>Organization</span><b><a href="/as64500">Example Net</a>`) {
 		t.Error("network name does not link to the organization")
 	}
 	// A network with no organization page (no slug): the name, if any, stays plain.
@@ -206,7 +212,8 @@ func TestPrefixLinksAdded(t *testing.T) {
 	}
 	// Organization table: the country is plain text (hundreds of rows repeat it).
 	// The head has the one link (the Country cell).
-	if org := get(s, "GET", "/asn-example-net").Body.String(); strings.Count(org, `portugal-asn-list`) != 1 || !strings.Contains(org, `<td class="s">Portugal</td>`) {
+	multi, _ := asnServer(t)
+	if org := get(multi, "GET", "/asn-example-net").Body.String(); strings.Count(org, `portugal-asn-list`) != 1 || !strings.Contains(org, `<td class="s">Portugal</td>`) {
 		t.Errorf("organization table country is linked")
 	}
 	// The network page already linked the country.

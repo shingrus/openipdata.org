@@ -271,19 +271,23 @@ func (s *server) reportPanel(sn *snapshot, created time.Time) panel {
 		v4, v6 = sn.Other, sn.IP
 	}
 	p.Rows = []row{addr("IPv4", v4), addr("IPv6", v6)}
+	d := s.asnf.data()
 	dns := row{K: "DNS resolver", V: dash}
 	if sn.Resolver != nil {
 		if a, ok := parseAddr(sn.Resolver.IP); ok && a.String() == sn.Resolver.IP {
 			dns = row{K: "DNS resolver", V: a.String(), VHref: "/?" + a.String()}
 			if n := sn.Resolver.Name; n != "" && len(n) <= 120 {
 				dns.Parts = []part{{Text: n}}
-				if hrefRE.MatchString(sn.Resolver.Org) {
-					dns.Parts[0].Href = sn.Resolver.Org
+				if href := sn.Resolver.Org; hrefRE.MatchString(href) {
+					if slug, ok := strings.CutPrefix(href, orgPathPrefix); ok {
+						href = d.orgHref(slug) // a stored link may be to an organization with one network
+					}
+					dns.Parts[0].Href = href
 				}
 			}
 		}
 	}
-	p.Rows = append(append(p.Rows, sn.Network.rows()...), dns)
+	p.Rows = append(append(p.Rows, sn.Network.rows(d)...), dns)
 	return p
 }
 

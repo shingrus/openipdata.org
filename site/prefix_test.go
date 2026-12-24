@@ -360,10 +360,10 @@ func TestPrefixPages(t *testing.T) {
 	}{
 		{"exact, two networks", "/prefix/203.0.113.0/24", true, []string{
 			"<title>203.0.113.0/24 Example Net AS64500</title>", `<span class="t">Prefix</span>`, `<div class="w band"><div class="place s m"><h1>203.0.113.0/24</h1>`, `<div class="cells">`, `<p>Lisbon, <a href="/portugal-asn-list">Portugal</a></p>`,
-			`<span>Organization</span><b><a href="/asn-example-net">Example Net</a><br><a href="/asn-example-two">Example Two</a></b>`,
+			`<span>Organization</span><b><a href="/as64500">Example Net</a><br><a href="/as64501">Example Two</a></b>`,
 			`<span>Network</span><b><a href="/as64500">EXAMPLE-NET</a> <a href="/as64500">AS64500</a><br><a href="/as64501">EXAMPLE-TWO</a> <a href="/as64501">AS64501</a></b>`,
 			"<span>Addresses</span><b>256</b>",
-			"More specific prefixes", `<td class="a"><a href="/prefix/203.0.113.128/25">203.0.113.128/25</a></td><td class="a"><a href="/as64501">AS64501</a></td><td><a href="/asn-example-two">Example Two</a></td>`,
+			"More specific prefixes", `<td class="a"><a href="/prefix/203.0.113.128/25">203.0.113.128/25</a></td><td class="a"><a href="/as64501">AS64501</a></td><td><a href="/as64501">Example Two</a></td>`,
 			`value=""`, `href="/top-asn-by-ip-address"`,
 		}, []string{"Part of", "Places", "Location unknown", "more prefixes", `<svg class="map"`, `class="aim"`, "mapped", "<dl>"}},
 		{"covered only, inside one record", "/prefix/203.0.113.0/25", false, []string{
@@ -376,17 +376,17 @@ func TestPrefixPages(t *testing.T) {
 			`<a href="/prefix/2001:db8:1::/48">2001:db8:1::/48</a>`, `<a href="/prefix/2001:db8:ffff::/48">`, "<span>Network</span>",
 		}, []string{"<span>/64s</span>", "Part of", `<svg class="map"`, `class="aim"`}},
 		{"IPv6 leaf with a parent", "/prefix/2001:db8:1::/48", true, []string{
-			`<span>Addresses</span><b title="65,536 /64 networks">65.5K /64 networks</b>`, `<span>Part of</span><b><a href="/prefix/2001:db8::/32">2001:db8::/32</a> <a href="/as64500">AS64500</a></b>`, `<span>Organization</span><b><a href="/asn-big-net">Big Net</a></b>`, `<span>Network</span><b><a href="/as64503">BIG-NET</a> <a href="/as64503">AS64503</a></b>`,
+			`<span>Addresses</span><b title="65,536 /64 networks">65.5K /64 networks</b>`, `<span>Part of</span><b><a href="/prefix/2001:db8::/32">2001:db8::/32</a> <a href="/as64500">AS64500</a></b>`, `<span>Organization</span><b><a href="/as64503">Big Net</a></b>`, `<span>Network</span><b><a href="/as64503">BIG-NET</a> <a href="/as64503">AS64503</a></b>`,
 		}, []string{"More specific"}},
 		{"IPv6 longer than /64", "/prefix/2001:db8:1::/96", false, []string{"<span>Addresses</span><b>4,294,967,296</b>", "Part of"}, []string{"/64"}},
 		{"IPv6 /128", "/prefix/2001:db8:1::5/128", false, []string{"<h1>2001:db8:1::5/128</h1>", "<span>Addresses</span><b>1</b>", `<a href="/prefix/2001:db8:1::/48"`}, nil},
 		{"announced only inside", "/prefix/198.18.0.0/21", false, []string{"<span>Addresses</span><b>2,048</b>", "More specific prefixes"}, []string{"Part of", "<span>Network</span>"}},
 		{"a piece of a prefix with a smaller piece announced", "/prefix/198.18.0.0/23", false, []string{"198.18.0.0/22", `href="/prefix/198.18.0.0/25"`}, nil},
 		{"many networks, one prefix", "/prefix/198.18.8.0/24", true, []string{
-			`href="/as64550">AS64550</a>`, `href="/as64554">AS64554</a>`, `<span>Organization</span><b><a href="/asn-net-one">Net One</a></b>`, `<b><a href="/as64550">ONE</a> <a href="/as64550">AS64550</a><br><a href="/as64551">SHARE-1</a> <a`,
+			`href="/as64550">AS64550</a>`, `href="/as64554">AS64554</a>`, `<span>Organization</span><b><a href="/as64550">Net One</a></b>`, `<b><a href="/as64550">ONE</a> <a href="/as64550">AS64550</a><br><a href="/as64551">SHARE-1</a> <a`,
 		}, []string{`href="/as64555"`, `href="/as64556"`}},
 		{"more specific prefixes are capped", "/prefix/203.0.114.0/24", true, []string{
-			">120</span>", "20 more prefixes", `<td class="a"><a href="/prefix/203.0.114.99/32">`, `<td><a href="/asn-small-net">Small Net</a></td>`, `<b><a href="/asn-wide-net">Wide Net</a></b>`,
+			">120</span>", "20 more prefixes", `<td class="a"><a href="/prefix/203.0.114.99/32">`, `<td><a href="/as64560">Small Net</a></td>`, `<b><a href="/as64561">Wide Net</a></b>`,
 		}, []string{`href="/prefix/203.0.114.100/32"`}},
 		{"odd data is skipped", "/prefix/9.9.9.0/24", true, []string{"Odd Net"}, nil},
 	} {
@@ -631,8 +631,13 @@ func TestPrefixPagesHaveNoVisitorData(t *testing.T) {
 // that is not announced exactly has only the cells Addresses and Part of.
 func TestNameBandAndCells(t *testing.T) {
 	s := prefixServer(t)
+	multi, _ := asnServer(t) // the organization page needs an organization with two networks
 	for _, target := range []string{"/as64500", "/asn-example-net", "/prefix/203.0.113.0/24", "/prefix/203.0.113.0/25"} {
-		b := get(s, "GET", target).Body.String()
+		srv := s
+		if target == "/asn-example-net" {
+			srv = multi
+		}
+		b := get(srv, "GET", target).Body.String()
 		for _, x := range []string{`<div class="w band">`, `<div class="cells">`} {
 			if !strings.Contains(b, x) {
 				t.Errorf("%s: page lacks %q", target, x)

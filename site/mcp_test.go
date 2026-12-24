@@ -284,7 +284,7 @@ func TestMcpLookupASN(t *testing.T) {
 		sc, _ := res["structuredContent"].(map[string]any)
 		want := map[string]any{"asn": 64500.0, "handle": "EXAMPLE-NET", "organization": "Example Net", "slug": "example-net", "country_code": "PT", "country": "Portugal",
 			"type": "ISP", "role": "Tier 1 transit network", "domain": "example.net", "ipv4_prefixes": 3.0, "ipv6_prefixes": 1.0, "ipv4_addresses": 512.0,
-			"url": "https://openipdata.org/as64500", "organization_url": "https://openipdata.org/asn-example-net"}
+			"url": "https://openipdata.org/as64500", "organization_url": "https://openipdata.org/as64500"}
 		for k, v := range want {
 			if sc[k] != v {
 				t.Errorf("%s: %s = %v, want %v", in, k, sc[k], v)
@@ -323,7 +323,7 @@ func TestMcpSearch(t *testing.T) {
 		t.Fatalf("total %v, %d orgs", sc["total"], len(orgs))
 	}
 	o := orgs[0].(map[string]any)
-	if o["slug"] != "bulk-org-59" || o["name"] != "Bulk Org 59" || o["networks"] != 1.0 || o["ipv4_addresses"] != 159.0 || o["url"] != "https://openipdata.org/asn-bulk-org-59" {
+	if o["slug"] != "bulk-org-59" || o["name"] != "Bulk Org 59" || o["networks"] != 1.0 || o["ipv4_addresses"] != 159.0 || o["url"] != "https://openipdata.org/as70059" {
 		t.Errorf("first %v", o)
 	}
 	sc = mcpCallTool(t, s, "search_networks", `{"query":"zzzqqq"}`)["structuredContent"].(map[string]any)
