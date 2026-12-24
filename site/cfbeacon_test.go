@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The Cloudflare beacon is on indexable pages only, with its origins in the
-// policy; without the token nothing of it is anywhere.
+// No page carries the Cloudflare beacon script, with or without a token; the
+// policy still names its origins when a token is set.
 func TestCloudflareBeacon(t *testing.T) {
 	const tok = "0123456789abcdef0123456789abcdef"
 	s := testServer(t, "testdata/stamped.mmdb")
@@ -19,8 +19,8 @@ func TestCloudflareBeacon(t *testing.T) {
 	s = testServer(t, "testdata/stamped.mmdb")
 	for _, u := range []string{"/download", "/"} {
 		w := get(s, http.MethodGet, u)
-		if !strings.Contains(w.Body.String(), `data-cf-beacon='{"token":"`+tok+`"}'`) {
-			t.Errorf("%s: no beacon", u)
+		if strings.Contains(w.Body.String(), "cloudflareinsights") {
+			t.Errorf("%s: beacon on an indexable page", u)
 		}
 		c := w.Header().Get("Content-Security-Policy")
 		if !strings.Contains(c, "script-src") || !strings.Contains(c, cfScriptOrigin) || !strings.Contains(c, "connect-src "+cfReportOrigin) {

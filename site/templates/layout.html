@@ -65,7 +65,6 @@
 {{end}}{{if .Share}}<script>{{.ShareJS}}</script>
 {{end}}{{if .Geo}}<script>{{.GeoJS}}</script>
 {{end}}{{if .ChartJS}}<script>{{.ChartJS}}</script>
-{{end}}{{if not .NoIndex}}{{with cfBeacon}}<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"{{.}}"}'></script>
-{{end}}{{end}}</body>
+{{end}}</body>
 </html>
 {{end}}
