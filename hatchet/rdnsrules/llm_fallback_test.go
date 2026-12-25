@@ -201,14 +201,6 @@ func TestFallbackNotAfterCreditStopOrAuthError(t *testing.T) {
 }
 
 func TestFallbackDisabled(t *testing.T) {
-	for name, fb := range map[string]string{"off": "off", "same as main": "m/terra"} {
-		if got := fallbackModel(fb, "m/terra"); got != "" {
-			t.Errorf("%s: fallbackModel = %q", name, got)
-		}
-	}
-	if fallbackModel("", "m/terra") != DefaultFallbackModel || fallbackModel("m/x", "m/terra") != "m/x" {
-		t.Fatal("default or explicit fallback wrong")
-	}
 	store := newFakeStore()
 	var ml modelLog
 	api := &fakeAPI{chat: func(model, prompt string, n int) (int, string) {

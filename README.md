@@ -114,7 +114,7 @@ openipdata-worker run-rdns             # run resolve-ips once locally
 openipdata-worker run-rdns -force-replace # allow an intentional layer shrink above 10%
 openipdata-worker run-rdns-rules       # learn candidate rules once locally
 openipdata-worker run-rdns-rules -reject example.net # withdraw the current rule, without learning
-openipdata-worker run-rdns-rules -codes [-domains a.net,b.net] [-force] # only the LLM task propose-codes (needs OPENROUTER_API_KEY)
+openipdata-worker run-rdns-rules -codes [-domains a.net,b.net] [-force] # only the LLM task propose-codes (needs ANTHROPIC_API_KEY, or the keys LLM_MODELS_LIST needs)
 openipdata-worker run-rdns-rules -hoiho # only the task import-hoiho (CAIDA's router-name rules)
 openipdata-worker run-rdns-rules -reject-hoiho a.net,b.net # switch off the Hoiho rules of these suffixes and of every name under them
 openipdata-worker run-rdns-rules -accept-hoiho a.net,b.net # switch them on again

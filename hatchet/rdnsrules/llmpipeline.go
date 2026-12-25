@@ -1,6 +1,7 @@
 package rdnsrules
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,8 @@ const (
 	packSize          = 30    // small domains per packed request
 	reaskAfter        = 30 * 24 * time.Hour
 	llmParallel       = 4
+	// checkPrompt is the tiny question that shows a model can be asked; it holds no name.
+	checkPrompt = `Reply with this JSON: {"ok":true}`
 )
 
 // Kinds of a question (rdns_llm_answers.kind) and verdicts.
@@ -46,6 +50,7 @@ const (
 	stopCredit = "credit_limit"
 	stopCap    = "request_cap"
 	stopDicts  = "dictionaries"
+	stopModel  = "model_unavailable"
 )
 
 // ProposeOptions restricts or forces the questions of a run.
@@ -272,7 +277,7 @@ func newRequestID() string {
 // proposeRun is one run of the task.
 type proposeRun struct {
 	store    proposeStore
-	api      *openRouter
+	api      llmClient
 	model    string
 	second   string
 	fallback string // "" = no fallback
@@ -287,8 +292,9 @@ type proposeRun struct {
 	out       ProposeOutput
 	requests  int
 	maxReq    int
-	remaining *float64
+	remaining *float64 // credit of the first model's key, nil when unknown
 	spent     float64
+	keySpent  float64 // the part of spent that went to that key
 	stopped   string
 	done      int // first-model requests finished, for the progress line
 	planned   int // first-model requests planned this run
@@ -326,7 +332,7 @@ func (r *proposeRun) take() bool {
 		}
 		return false
 	}
-	if r.remaining != nil && r.spent+costPerRequestUSD > *r.remaining {
+	if r.remaining != nil && r.keySpent+costPerRequestUSD > *r.remaining {
 		r.stopped = stopCredit
 		return false
 	}
@@ -334,26 +340,41 @@ func (r *proposeRun) take() bool {
 	return true
 }
 
-func (r *proposeRun) addCost(c float64) {
+func (r *proposeRun) addCost(model string, c float64) {
 	r.mu.Lock()
 	r.spent += c
+	if viaAnthropic(model) == viaAnthropic(r.model) {
+		r.keySpent += c
+	}
 	r.mu.Unlock()
 }
 
-// apiFailure applies the run-level rules of a failed request: a credit stop ends the run
-// quietly, an invalid key fails it.
-func (r *proposeRun) apiFailure(e *apiError) {
+// apiFailure applies the run-level rules of a failed request: a credit stop or an unusable model
+// ends the run quietly, an invalid key fails it. position names the model's place in the list.
+func (r *proposeRun) apiFailure(position, model string, e *apiError) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	switch e.Kind {
 	case apiStopCredit:
 		if r.stopped == "" {
 			r.stopped = stopCredit
-			r.logf("propose-codes: OpenRouter credit limit reached (%s); stopping, nothing stored is lost", e.Reason)
+			vendor := "OpenRouter"
+			if viaAnthropic(model) {
+				vendor = "Anthropic"
+			}
+			r.logf("propose-codes: %s credit limit reached (%s); stopping, nothing stored is lost", vendor, e.Reason)
+		}
+	case apiStopModel:
+		if r.stopped == "" {
+			r.stopped = stopModel
+			r.logf("propose-codes: the %s model cannot be used (%s); stopping, nothing stored is lost", position, e.Reason)
 		}
 	case apiAuth:
 		if r.fatal == nil {
 			r.fatal = ErrInvalidKey
+			if viaAnthropic(model) {
+				r.fatal = ErrInvalidAnthropicKey
+			}
 			if r.cancel != nil {
 				r.cancel()
 			}
@@ -370,6 +391,33 @@ func (r *proposeRun) setFatal(err error) {
 			r.cancel()
 		}
 	}
+}
+
+// checkModels asks each distinct model of the list one tiny question before the first paid one,
+// outside the request cap. Any readable HTTP 200 passes. It returns false when nothing may be asked.
+func (r *proposeRun) checkModels(ctx context.Context) bool {
+	var seen []string
+	for _, m := range []struct{ position, model string }{{"first", r.model}, {"second opinion", r.second}, {"fallback", r.fallback}} {
+		if m.model == "" || slices.Contains(seen, m.model) {
+			continue
+		}
+		seen = append(seen, m.model)
+		res, aerr := r.api.chat(ctx, m.model, checkPrompt)
+		r.addCost(m.model, res.Cost)
+		if aerr == nil || aerr.Answered {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			r.setFatal(err)
+			return false
+		}
+		if aerr.Kind != apiAuth && aerr.Kind != apiStopCredit {
+			aerr = &apiError{Kind: apiStopModel, Status: aerr.Status, Reason: aerr.Reason}
+		}
+		r.apiFailure(m.position, m.model, aerr)
+		return false
+	}
+	return true
 }
 
 // save records an answer and counts an incomplete one.
@@ -499,6 +547,10 @@ func (r *proposeRun) execute(ctx context.Context, infos map[string]*domainInfo, 
 			}
 		}
 	}
+	if !r.checkModels(ctx) {
+		r.out.CostUSD, r.out.Stopped = r.spent, r.stopped
+		return r.out, r.fatal
+	}
 	requests := planRequests(eligible, r.newID)
 	r.planned = min(len(requests), r.maxReq)
 	r.logf("propose-codes: %d domains eligible in %d requests (up to %d requests this run)", len(eligible), len(requests), r.maxReq)
@@ -541,9 +593,9 @@ func (r *proposeRun) handle(ctx context.Context, req llmRequest, retry bool) {
 	if !r.take() {
 		return
 	}
-	model := r.model
+	model, position := r.model, "first"
 	if req.Fallback {
-		model = r.fallback
+		model, position = r.fallback, "fallback"
 	}
 	var prompt string
 	if req.Kind == kindPropose {
@@ -573,9 +625,15 @@ func (r *proposeRun) handle(ctx context.Context, req llmRequest, retry bool) {
 		r.handle(ctx, llmRequest{Kind: req.Kind, ID: r.newID(), Domains: need, Fallback: true}, true)
 	}()
 	res, aerr := r.api.chat(ctx, model, prompt)
-	r.addCost(res.Cost)
+	r.addCost(model, res.Cost)
+	// A request's tokens and cost are split over its domains, also when it failed.
+	share := float64(len(req.Domains))
+	usage := func(rec *answerRecord) {
+		rec.TokensIn, rec.TokensOut = int(float64(res.TokensIn)/share), int(float64(res.TokensOut)/share)
+		rec.Cost = res.Cost / share
+	}
 	if aerr != nil {
-		r.apiFailure(aerr)
+		r.apiFailure(position, model, aerr)
 		if aerr.Kind == apiBlocked && len(req.Domains) > 1 {
 			// One domain's names may have tripped the block: ask each alone.
 			for _, d := range req.Domains {
@@ -588,22 +646,19 @@ func (r *proposeRun) handle(ctx context.Context, req llmRequest, retry bool) {
 		switch aerr.Kind {
 		case apiBlocked:
 			verdict, status = verdictBlocked, statusComplete
-		case apiStopCredit:
+		case apiStopCredit, apiStopModel:
 			verdict, reason = verdictStopped, "stopped: "+reason
 		}
-		if aerr.Kind != apiStopCredit && aerr.Kind != apiAuth {
+		if aerr.Kind != apiStopCredit && aerr.Kind != apiStopModel && aerr.Kind != apiAuth {
 			need = req.Domains
 		}
 		for _, d := range req.Domains {
-			r.save(ctx, answerRecord{Kind: req.Kind, Domain: d.Domain, RequestID: req.ID, Model: model, Hosts: d.Hosts,
-				Patterns: d.Patterns, Hash: d.Hash, Status: status, Verdict: verdict, Reason: reason})
+			rec := answerRecord{Kind: req.Kind, Domain: d.Domain, RequestID: req.ID, Model: model, Hosts: d.Hosts,
+				Patterns: d.Patterns, Hash: d.Hash, Status: status, Verdict: verdict, Reason: reason}
+			usage(&rec)
+			r.save(ctx, rec)
 		}
 		return
-	}
-	share := float64(len(req.Domains))
-	usage := func(rec *answerRecord) {
-		rec.TokensIn, rec.TokensOut = int(float64(res.TokensIn)/share), int(float64(res.TokensOut)/share)
-		rec.Cost = res.Cost / share
 	}
 	answers := map[string]llmAnswer{}
 	parsed := false
@@ -793,7 +848,7 @@ func (r *proposeRun) secondOpinion(ctx context.Context, d *domainInfo, learned [
 		return 0, disputed + len(ask), "second opinion not asked: " + r.stoppedReason(), newVersions
 	}
 	res, aerr := r.api.chat(ctx, r.second, secondPrompt(d.Domain, items))
-	r.addCost(res.Cost)
+	r.addCost(r.second, res.Cost)
 	sec := answerRecord{Kind: kindSecond, Domain: d.Domain, RequestID: rec.RequestID, Model: r.second, Hosts: d.Hosts,
 		RuleVersions: rec.RuleVersions, TokensIn: res.TokensIn, TokensOut: res.TokensOut, Cost: res.Cost}
 	for _, it := range items {
@@ -801,9 +856,16 @@ func (r *proposeRun) secondOpinion(ctx context.Context, d *domainInfo, learned [
 	}
 	sec.Hash = patternsHash(sec.Patterns)
 	if aerr != nil {
-		r.apiFailure(aerr)
+		r.apiFailure("second opinion", r.second, aerr)
+		// A block would repeat every run: the tokens are disputed and the main answer stays complete.
+		if aerr.Kind == apiBlocked {
+			disputed += len(ask)
+			sec.Status, sec.Verdict, sec.Reason, sec.Disputed = statusComplete, verdictBlocked, aerr.Reason, disputed
+			r.save(ctx, sec)
+			return 0, disputed, "", newVersions
+		}
 		sec.Status, sec.Verdict, sec.Reason = statusIncomplete, verdictError, aerr.Reason
-		if aerr.Kind == apiStopCredit {
+		if aerr.Kind == apiStopCredit || aerr.Kind == apiStopModel {
 			sec.Verdict = verdictStopped
 		}
 		r.save(ctx, sec)
@@ -913,8 +975,12 @@ func (r *proposeRun) applyOverrides(ctx context.Context, d *domainInfo, lr *lear
 // eligible domain and stores the accepted answers as rank-4 rules (see docs/rdns-llm-codes-plan.md).
 func (p *Pipeline) ProposeCodes(ctx context.Context, opts ProposeOptions) (ProposeOutput, error) {
 	started := time.Now()
-	if p.OpenRouterKey == "" {
-		p.log("propose-codes: skipped, no OPENROUTER_API_KEY")
+	model, second, fallback, ok := parseModels(p.LLMModels)
+	if !ok {
+		p.log("propose-codes: LLM_MODELS_LIST is not 2 or 3 names with a different second one; using the default %s", DefaultModelsList)
+	}
+	if missing := p.missingKeys(model, second, fallback); len(missing) > 0 {
+		p.log("propose-codes: skipped, no %s", strings.Join(missing, ", "))
 		return ProposeOutput{Skipped: "no key"}, nil
 	}
 	if err := p.CheckPGSQL(); err != nil {
@@ -942,29 +1008,13 @@ func (p *Pipeline) ProposeCodes(ctx context.Context, opts ProposeOptions) (Propo
 	for d, names := range byDomain {
 		infos[d] = buildDomainInfo(d, names)
 	}
-	base := p.OpenRouterURL
-	if base == "" {
-		base = openRouterBase
-	}
-	httpClient := p.llmHTTP
-	if httpClient == nil {
-		httpClient = newOpenRouterHTTP(requestTimeout)
-	}
-	model, second := p.OpenRouterModel, p.OpenRouterSecondModel
-	if model == "" {
-		model = DefaultModel
-	}
-	fallback := fallbackModel(p.OpenRouterFallbackModel, model)
-	if second == "" {
-		second = DefaultSecondModel
-	}
 	load := func(ctx context.Context) (*geoIndex, error) {
 		if p.testGeo != nil {
 			return p.testGeo, nil
 		}
 		return loadGeoIndex(ctx, filepath.Join(p.DataDir, "rdnsrules", "dictionaries"), p.client, p.clock().UTC())
 	}
-	run := &proposeRun{store: &pgProposeStore{conn: conn}, api: &openRouter{base: base, key: p.OpenRouterKey, http: httpClient, backoff: p.llmBackoff},
+	run := &proposeRun{store: &pgProposeStore{conn: conn}, api: p.llmAPI(model),
 		model: model, second: second, fallback: fallback, loadGeo: load, now: p.clock, progress: p.Progress, parallel: llmParallel}
 	out, err := run.execute(ctx, infos, opts)
 	out.DurationSeconds = time.Since(started).Round(time.Second).Seconds()
@@ -976,6 +1026,18 @@ func (p *Pipeline) ProposeCodes(ctx context.Context, opts ProposeOptions) (Propo
 	return out, nil
 }
 
+// llmAPI builds the clients of both APIs, each with its own key; first is the run's first model.
+func (p *Pipeline) llmAPI(first string) llmRouter {
+	httpClient := p.llmHTTP
+	if httpClient == nil {
+		httpClient = newOpenRouterHTTP(requestTimeout)
+	}
+	return llmRouter{first: first,
+		openRouter: &openRouter{base: cmp.Or(p.OpenRouterURL, openRouterBase), key: p.OpenRouterKey, http: httpClient, backoff: p.llmBackoff},
+		anthropic: &anthropic{base: cmp.Or(p.AnthropicURL, anthropicBase), key: p.AnthropicKey, http: httpClient, backoff: p.llmBackoff,
+			log: func(line string) { p.log("%s", line) }}}
+}
+
 func sumCounts(m map[string]int) int {
 	n := 0
 	for _, v := range m {
@@ -984,20 +1046,46 @@ func sumCounts(m map[string]int) int {
 	return n
 }
 
-// Default models (OPENROUTER_MODEL, OPENROUTER_SECOND_MODEL, OPENROUTER_FALLBACK_MODEL).
+// Default models of LLM_MODELS_LIST: the first one and the second opinion, no fallback.
 const (
-	DefaultModel         = "openai/gpt-6.1-terra"
-	DefaultSecondModel   = "openai/gpt-6-luna"
-	DefaultFallbackModel = "anthropic/claude-haiku-5.5"
+	DefaultModel       = "claude-sonnet-5-6"
+	DefaultSecondModel = "claude-opus-5-6"
+	DefaultModelsList  = DefaultModel + "," + DefaultSecondModel
 )
 
-// fallbackModel resolves the fallback setting: empty = the default, "off" or the main model = none.
-func fallbackModel(setting, main string) string {
-	if setting == "" {
-		setting = DefaultFallbackModel
+// parseModels reads LLM_MODELS_LIST, "first,second[,fallback]". Empty is the default; an invalid
+// list is the default too, with ok false. A fallback equal to the first model is none.
+func parseModels(list string) (first, second, fallback string, ok bool) {
+	if strings.TrimSpace(list) == "" {
+		return DefaultModel, DefaultSecondModel, "", true
 	}
-	if setting == "off" || setting == main {
-		return ""
+	names := strings.Split(list, ",")
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
 	}
-	return setting
+	if len(names) < 2 || len(names) > 3 || slices.Contains(names, "") || names[0] == names[1] {
+		return DefaultModel, DefaultSecondModel, "", false
+	}
+	if len(names) == 3 && names[2] != names[0] {
+		fallback = names[2]
+	}
+	return names[0], names[1], fallback, true
+}
+
+// missingKeys names the key settings that the models need and that are empty.
+func (p *Pipeline) missingKeys(models ...string) []string {
+	var missing []string
+	for _, m := range models {
+		if m == "" {
+			continue
+		}
+		setting, key := "OPENROUTER_API_KEY", p.OpenRouterKey
+		if viaAnthropic(m) {
+			setting, key = "ANTHROPIC_API_KEY", p.AnthropicKey
+		}
+		if key == "" && !slices.Contains(missing, setting) {
+			missing = append(missing, setting)
+		}
+	}
+	return missing
 }

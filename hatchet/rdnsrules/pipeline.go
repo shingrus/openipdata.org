@@ -76,14 +76,14 @@ type Pipeline struct {
 	DataDir  string
 	PGSQL    string
 	Progress func(string)
-	// propose-codes: OpenRouter key and models (env settings read in main.go). The key is
+	// propose-codes: the models and the API keys (env settings read in main.go). A key is
 	// never logged, returned or stored.
-	OpenRouterKey           string
-	OpenRouterModel         string
-	OpenRouterSecondModel   string
-	OpenRouterFallbackModel string // "" = DefaultFallbackModel, "off" = none
+	LLMModels     string // LLM_MODELS_LIST, see parseModels
+	OpenRouterKey string // for model ids with a slash
+	AnthropicKey  string // for model ids without one
 	// Tests may replace endpoints, transport, and the clock.
 	OpenRouterURL string
+	AnthropicURL  string
 	llmHTTP       *http.Client
 	llmBackoff    time.Duration
 	testGeo       *geoIndex

@@ -39,9 +39,10 @@
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
 // and public.rdns_llm_answers),
-// OPENROUTER_API_KEY (optional, a secret: without it propose-codes is skipped), OPENROUTER_MODEL (default
-// openai/gpt-6.1-terra), OPENROUTER_SECOND_MODEL (default openai/gpt-6-luna) and OPENROUTER_FALLBACK_MODEL (default
-// anthropic/claude-haiku-5.5, asked when the main model gives no rule; "off" = none),
+// LLM_MODELS_LIST (propose-codes: "first,second[,fallback]", default claude-sonnet-5-6,claude-opus-5-6; the second
+// model is the second opinion, the fallback is asked when the first gives no rule), ANTHROPIC_API_KEY (for models
+// without a slash) and OPENROUTER_API_KEY (for models with one), both secrets: propose-codes is skipped when a key
+// the list needs is missing,
 // PDB_KEY (PeeringDB API key),
 // R2 (https://<key-id>:<secret>@<account-id>.r2.cloudflarestorage.com/<bucket>),
 // GITHUB_TOKEN (the release uploads; also read by sync-geofeeds, for the GitHub repository search only),
@@ -493,17 +494,8 @@ func newRDNSPipeline(progress func(string)) *rdns.Pipeline {
 }
 
 func newRDNSRulesPipeline(progress func(string)) *rdnsrules.Pipeline {
-	model := env("OPENROUTER_MODEL")
-	if model == "" {
-		model = rdnsrules.DefaultModel
-	}
-	second := env("OPENROUTER_SECOND_MODEL")
-	if second == "" {
-		second = rdnsrules.DefaultSecondModel
-	}
-	return &rdnsrules.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress,
-		OpenRouterKey: env("OPENROUTER_API_KEY"), OpenRouterModel: model, OpenRouterSecondModel: second,
-		OpenRouterFallbackModel: env("OPENROUTER_FALLBACK_MODEL")} // empty = default, "off" = none
+	return &rdnsrules.Pipeline{DataDir: dataDir(), PGSQL: pgsql(), Progress: progress, LLMModels: env("LLM_MODELS_LIST"),
+		OpenRouterKey: env("OPENROUTER_API_KEY"), AnthropicKey: env("ANTHROPIC_API_KEY")}
 }
 
 func pgsql() string { return env("PGSQL") }
@@ -1375,7 +1367,7 @@ func learnRDNSRulesWorkflow(client *hatchet.Client) *hatchet.Workflow {
 			return rdnsrules.ProposeOutput{}, hatchet.NewNonRetryableError(err)
 		}
 		out, err := p.ProposeCodes(ctx, rdnsrules.ProposeOptions{Domains: input.Domains, Force: input.Force})
-		if errors.Is(err, rdnsrules.ErrInvalidKey) {
+		if errors.Is(err, rdnsrules.ErrInvalidKey) || errors.Is(err, rdnsrules.ErrInvalidAnthropicKey) {
 			err = hatchet.NewNonRetryableError(err)
 		}
 		return out, err

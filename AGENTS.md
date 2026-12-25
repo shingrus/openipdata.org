@@ -100,7 +100,7 @@ Each workflow has its own concurrency limit (the ASN writers share `asn-db`). Fu
 Workflow-specific hard rules:
 
 - `resolve-ips`: IPv4 global unicast only. Visitor IPs and every traced IP stay in Postgres and the batch file under `/var/lib/openipdata/rdns/`. DDL runs once per run, in `pick-networks` (`connectEnsure`); the other tasks connect without DDL. `locate` replaces `rdns_geo_layer` in one transaction and refuses a shrink of more than 10% of the sticky rows (`force_replace` overrides).
-- `learn-rdns-rules`: the three tasks share the dictionary cache and must not run at the same time. `propose-codes` sends only name patterns to the LLM, never a name or an IP (a required unit test checks it); the OpenRouter key never appears anywhere.
+- `learn-rdns-rules`: the three tasks share the dictionary cache and must not run at the same time. `propose-codes` sends only name patterns to the LLM, never a name or an IP (a required unit test checks it); neither the Anthropic nor the OpenRouter key ever appears anywhere.
 - `sync-arin-whois`: two requests a second to ARIN in all; the files are guarded by a `flock`; never restarts the walk only because R2 was down.
 - `sync-geofeeds`: HTTP and FTP requests use IPv4 only and never reach non-public addresses (feed URLs come from whois records anyone can write). A problem with the whois rows only skips them, never blocks the geofeed rows. A feed found only on a domain keeps only rows inside that ASN's prefixes.
 - `sync-hosting-ping`: the GCP key is a secret; every VM is labelled, self-deletes after 4 hours, and is always deleted before the task returns.

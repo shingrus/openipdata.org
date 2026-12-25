@@ -348,7 +348,7 @@ func TestProposeCodesEndToEndPostgres(t *testing.T) {
 			"ber": {"country": "DE", "city": "Berlin"}, "ham": {"country": "DE", "city": "Hamburg"}}}`, 0.01))
 	}))
 	defer srv.Close()
-	p := Pipeline{PGSQL: dsn, dictionaries: dict, OpenRouterKey: "sk-test", OpenRouterModel: "m/terra", OpenRouterSecondModel: "m/luna",
+	p := Pipeline{PGSQL: dsn, dictionaries: dict, OpenRouterKey: "sk-test", LLMModels: "m/terra,m/luna",
 		OpenRouterURL: srv.URL, testGeo: g, llmBackoff: time.Millisecond}
 	if _, err := p.Learn(ctx); err != nil {
 		t.Fatal(err)

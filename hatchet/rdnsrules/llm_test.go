@@ -645,6 +645,7 @@ type fakeAPI struct {
 	chat      func(model, prompt string, n int) (int, string)
 	prompts   []string
 	chats     int
+	checks    int // model checks: answered here, not passed to chat
 }
 
 func (f *fakeAPI) server() *httptest.Server {
@@ -666,6 +667,12 @@ func (f *fakeAPI) server() *httptest.Server {
 		}
 		_ = json.Unmarshal(raw, &req)
 		f.mu.Lock()
+		if req.Messages[0].Content == checkPrompt {
+			f.checks++
+			f.mu.Unlock()
+			io.WriteString(w, completion("ok", 0))
+			return
+		}
 		f.chats++
 		n := f.chats
 		prompt := req.Messages[0].Content
@@ -795,7 +802,7 @@ func TestRunInvalidKeyFails(t *testing.T) {
 	}))
 	defer bad.Close()
 	for _, base := range []string{srv.URL, bad.URL} {
-		run := &proposeRun{store: store, api: fakeClient(base), model: "m", second: "m2", parallel: 1,
+		run := &proposeRun{store: store, api: fakeClient(base), model: "m/a", second: "m/b", parallel: 1,
 			loadGeo: func(context.Context) (*geoIndex, error) { return testGeoIndex(t), nil }}
 		_, err := run.execute(context.Background(), map[string]*domainInfo{"carrier.net": carrierDomain()}, ProposeOptions{})
 		if err != ErrInvalidKey || strings.Contains(err.Error(), "sk-") {
@@ -916,7 +923,6 @@ func TestRunRequestCapAndCreditEstimate(t *testing.T) {
 	// The cap of 400 requests.
 	run3, close3 := newTestRun(t, newFakeStore(), &fakeAPI{chat: api.chat})
 	defer close3()
-	run3.api = fakeClient(run3.api.base)
 	big := map[string]*domainInfo{}
 	for i := 0; i < maxRequestsPerRun+5; i++ {
 		d := fmt.Sprintf("big%d.net", i)

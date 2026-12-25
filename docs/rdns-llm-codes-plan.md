@@ -20,7 +20,7 @@ A second task `propose-codes` in `learn-rdns-rules`, after `learn` (same daily s
 - API trouble never fails the task: it is counted, and the task ends successfully (see Spending for the
   stop rules). Only database errors and an invalid key (HTTP 401, fixed error text) fail it. `learn`'s
   results stand either way.
-- No `OPENROUTER_API_KEY`: the task is skipped (`skipped: no key` in the output). A run with
+- A key that the models need is missing: the task is skipped (`skipped: no key` in the output). A run with
   `reject_domains` skips it too.
 - Manual use: workflow input `{"domains": ["sfr.net"], "force": true}` (runs `learn` first), or the CLI
   `run-rdns-rules -codes [-domains a,b] [-force]`, which runs only this task; `force` asks again whatever
@@ -30,10 +30,12 @@ A second task `propose-codes` in `learn-rdns-rules`, after `learn` (same daily s
 
 | Setting | Default | Use |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | none | the key (with its own credit limit on OpenRouter) |
-| `OPENROUTER_MODEL` | `openai/gpt-6.1-terra` | the questions |
-| `OPENROUTER_SECOND_MODEL` | `openai/gpt-6-luna` | second opinion before an override |
-| `OPENROUTER_FALLBACK_MODEL` | `anthropic/claude-haiku-5.5` | asked once more when the main model gives no accepted rule (`off` = none) |
+| `LLM_MODELS_LIST` | `claude-sonnet-5-6,claude-opus-5-6` | `first,second[,fallback]`: the questions, the second opinion before an override, and optionally one more try when the first gives no accepted rule |
+| `ANTHROPIC_API_KEY` | none | for model ids without a `/`, asked at Anthropic |
+| `OPENROUTER_API_KEY` | none | for model ids with a `/`, asked at OpenRouter |
+
+Give each key its own spend limit. The Anthropic request and its errors are described in
+[`decisions/rdns-rules.md`](decisions/rdns-rules.md); the rest of this plan was written for OpenRouter.
 
 Requests: OpenRouter chat completions over IPv4 only (the VM's IPv6 egress stalls: a connection can open
 and then hang, which Go's dual-stack fallback does not catch), JSON response format, temperature 0,

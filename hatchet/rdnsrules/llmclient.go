@@ -23,8 +23,41 @@ const (
 	maxResponseBytes = 8 << 20
 )
 
-// ErrInvalidKey is the fixed error of a rejected key (HTTP 401); it names nothing else.
+// ErrInvalidKey is the fixed error of a rejected OpenRouter key (HTTP 401); it names nothing else.
 var ErrInvalidKey = errors.New("OpenRouter rejected the API key (HTTP 401)")
+
+// llmClient is one LLM API as propose-codes uses it (openRouter, anthropic, or llmRouter over both).
+type llmClient interface {
+	chat(ctx context.Context, model, prompt string) (chatResult, *apiError)
+	// keyRemaining returns the credit the key has left (nil: no limit, or the API cannot tell).
+	keyRemaining(ctx context.Context) (*float64, *apiError)
+}
+
+// viaAnthropic says who is asked for a model id: an OpenRouter id is "vendor/model", an
+// Anthropic one has no slash.
+func viaAnthropic(model string) bool { return !strings.Contains(model, "/") }
+
+// llmRouter sends every model to its API. first is the run's first model: the remaining credit is
+// that of its key. A client the models never need may be nil.
+type llmRouter struct {
+	openRouter, anthropic llmClient
+	first                 string
+}
+
+func (r llmRouter) of(model string) llmClient {
+	if viaAnthropic(model) {
+		return r.anthropic
+	}
+	return r.openRouter
+}
+
+func (r llmRouter) chat(ctx context.Context, model, prompt string) (chatResult, *apiError) {
+	return r.of(model).chat(ctx, model, prompt)
+}
+
+func (r llmRouter) keyRemaining(ctx context.Context) (*float64, *apiError) {
+	return r.of(r.first).keyRemaining(ctx)
+}
 
 // newOpenRouterHTTP dials IPv4 only: on the VM the IPv6 egress stalls (a connection can open
 // and then hang, which Go's dual-stack fallback does not catch).
@@ -35,7 +68,9 @@ func newOpenRouterHTTP(timeout time.Duration) *http.Client {
 		return dialer.DialContext(ctx, "tcp4", addr)
 	}
 	transport.Proxy = nil
-	return &http.Client{Transport: transport, Timeout: timeout}
+	// No redirect is followed: Go would send the x-api-key header on to another host.
+	return &http.Client{Transport: transport, Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // What went wrong with a request.
@@ -47,6 +82,7 @@ const (
 	apiBlocked                       // moderation or permissions: this domain only
 	apiTemporary                     // 429, 5xx, timeouts, after the retries
 	apiOther                         // anything else (bad request, empty answer, ...)
+	apiStopModel                     // the model cannot be used: stop asking
 )
 
 // apiError never holds the key, a header or a response body.
@@ -54,6 +90,8 @@ type apiError struct {
 	Kind   apiKind
 	Status int
 	Reason string // short and fixed in form: safe to store and log
+	// Answered: the model gave a readable HTTP 200, only nothing usable in it.
+	Answered bool
 }
 
 func (e *apiError) Error() string { return e.Reason }
@@ -97,15 +135,22 @@ func creditLimitSource(s string) bool {
 	return false
 }
 
+// retryAfterOf reads Retry-After in seconds, capped (0: none).
+func retryAfterOf(hdr http.Header) time.Duration {
+	ra, err := strconv.Atoi(strings.TrimSpace(hdr.Get("Retry-After")))
+	if err != nil || ra <= 0 {
+		return 0
+	}
+	return min(time.Duration(ra)*time.Second, maxRetryAfter)
+}
+
 // classify turns a failed response into an error and, for a temporary one, how long to wait
 // (0: use the backoff). It looks at error.metadata.limit_source before the status alone.
 func classify(status int, hdr http.Header, body []byte) (kind apiKind, retryAfter time.Duration, reason string) {
 	var eb errorBody
 	_ = json.Unmarshal(body, &eb)
 	md := eb.Error.Metadata
-	if ra, err := strconv.Atoi(strings.TrimSpace(hdr.Get("Retry-After"))); err == nil && ra > 0 {
-		retryAfter = min(time.Duration(ra)*time.Second, maxRetryAfter)
-	}
+	retryAfter = retryAfterOf(hdr)
 	code := strconv.Itoa(status)
 	switch {
 	case status == http.StatusUnauthorized:
@@ -141,9 +186,21 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// do sends one request and retries temporary failures. It returns the body of a success.
-func (c *openRouter) do(ctx context.Context, method, path string, payload []byte) ([]byte, *apiError) {
-	wait := c.backoff
+// apiCall is one request to an LLM API.
+type apiCall struct {
+	client      *http.Client
+	method, url string
+	payload     []byte
+	backoff     time.Duration // first wait between tries (doubles each time)
+	header      func(http.Header)
+	classify    func(status int, hdr http.Header, body []byte) (apiKind, time.Duration, string)
+	// bodyError finds a failure reported inside a 200 body (nil: a 200 is a success).
+	bodyError func(body []byte) (status int, failed bool)
+}
+
+// send sends the request and retries temporary failures. It returns the body of a success.
+func (q apiCall) send(ctx context.Context) ([]byte, *apiError) {
+	wait := q.backoff
 	if wait <= 0 {
 		wait = defaultBackoff
 	}
@@ -156,17 +213,16 @@ func (c *openRouter) do(ctx context.Context, method, path string, payload []byte
 			wait *= 2
 		}
 		var body io.Reader
-		if payload != nil {
-			body = bytes.NewReader(payload)
+		if q.payload != nil {
+			body = bytes.NewReader(q.payload)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
+		req, err := http.NewRequestWithContext(ctx, q.method, q.url, body)
 		if err != nil {
 			return nil, &apiError{Kind: apiOther, Reason: "bad request"}
 		}
-		req.Header.Set("Authorization", "Bearer "+c.key)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Title", "openipdata rdns codes")
-		resp, err := c.http.Do(req)
+		q.header(req.Header)
+		resp, err := q.client.Do(req)
 		if err != nil {
 			// The error text holds the URL, never the key, but it is not needed: say what kind.
 			if ctx.Err() != nil {
@@ -181,33 +237,18 @@ func (c *openRouter) do(ctx context.Context, method, path string, payload []byte
 			last = &apiError{Kind: apiTemporary, Status: resp.StatusCode, Reason: "response read failed"}
 			continue
 		}
-		if resp.StatusCode == http.StatusOK {
-			// OpenRouter can report a failure inside a 200 body.
-			var eb errorBody
-			if json.Unmarshal(data, &eb) == nil && eb.Error.Message != "" {
-				status := resp.StatusCode
-				switch v := eb.Error.Code.(type) {
-				case float64:
-					status = int(v)
-				case string:
-					if n, e := strconv.Atoi(v); e == nil {
-						status = n
-					}
-				}
-				kind, ra, reason := classify(status, resp.Header, data)
-				if kind == apiTemporary {
-					last = &apiError{Kind: kind, Status: status, Reason: reason}
-					if ra > 0 {
-						wait = ra
-					}
-					continue
-				}
-				return nil, &apiError{Kind: kind, Status: status, Reason: reason}
+		status := resp.StatusCode
+		if status == http.StatusOK {
+			failed := false
+			if q.bodyError != nil {
+				status, failed = q.bodyError(data)
 			}
-			return data, nil
+			if !failed {
+				return data, nil
+			}
 		}
-		kind, ra, reason := classify(resp.StatusCode, resp.Header, data)
-		last = &apiError{Kind: kind, Status: resp.StatusCode, Reason: reason}
+		kind, ra, reason := q.classify(status, resp.Header, data)
+		last = &apiError{Kind: kind, Status: status, Reason: reason}
 		if kind != apiTemporary {
 			return nil, last
 		}
@@ -216,6 +257,31 @@ func (c *openRouter) do(ctx context.Context, method, path string, payload []byte
 		}
 	}
 	return nil, last
+}
+
+// openRouterBodyError: OpenRouter can report a failure inside a 200 body.
+func openRouterBodyError(data []byte) (int, bool) {
+	var eb errorBody
+	if json.Unmarshal(data, &eb) != nil || eb.Error.Message == "" {
+		return http.StatusOK, false
+	}
+	switch v := eb.Error.Code.(type) {
+	case float64:
+		return int(v), true
+	case string:
+		if n, e := strconv.Atoi(v); e == nil {
+			return n, true
+		}
+	}
+	return http.StatusOK, true
+}
+
+func (c *openRouter) do(ctx context.Context, method, path string, payload []byte) ([]byte, *apiError) {
+	return apiCall{client: c.http, method: method, url: c.base + path, payload: payload, backoff: c.backoff,
+		header: func(h http.Header) {
+			h.Set("Authorization", "Bearer "+c.key)
+			h.Set("X-Title", "openipdata rdns codes")
+		}, classify: classify, bodyError: openRouterBodyError}.send(ctx)
 }
 
 // chat asks one question: JSON answer, temperature 0, reasoning effort low.
@@ -252,7 +318,7 @@ func (c *openRouter) chat(ctx context.Context, model, prompt string) (chatResult
 	res := chatResult{Content: r.Choices[0].Message.Content, FinishReason: r.Choices[0].FinishReason,
 		TokensIn: r.Usage.PromptTokens, TokensOut: r.Usage.CompletionTokens, Cost: r.Usage.Cost}
 	if strings.TrimSpace(res.Content) == "" {
-		return res, &apiError{Kind: apiOther, Reason: "empty answer (finish " + res.FinishReason + ")"}
+		return res, &apiError{Kind: apiOther, Reason: "empty answer (finish " + res.FinishReason + ")", Answered: true}
 	}
 	return res, nil
 }
