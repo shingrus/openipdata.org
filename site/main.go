@@ -863,7 +863,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           s,
+		Handler:           noTransform{s},
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,

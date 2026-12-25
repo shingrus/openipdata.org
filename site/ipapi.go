@@ -204,7 +204,7 @@ func (s *server) writeList(w http.ResponseWriter, r *http.Request, cache string,
 // postJSON answers POST /json: a JSON array of strings, or text split on white
 // space and commas.
 func (s *server) postJSON(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, jsonBodyMax))
+	body, err := io.ReadAll(http.MaxBytesReader(serverWriter(w), r.Body, jsonBodyMax))
 	if err != nil {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {

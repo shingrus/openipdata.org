@@ -141,7 +141,7 @@ func (s *server) serveShare(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusForbidden, struct{}{})
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxShareBody))
+	body, err := io.ReadAll(http.MaxBytesReader(serverWriter(w), r.Body, maxShareBody))
 	if err != nil {
 		reply(http.StatusRequestEntityTooLarge, struct{}{})
 		return

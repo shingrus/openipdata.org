@@ -474,7 +474,7 @@ func (s *server) serveFixLocation(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusForbidden, "forbidden\n")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, fxLocBody)
+	r.Body = http.MaxBytesReader(serverWriter(w), r.Body, fxLocBody)
 	if err := r.ParseForm(); err != nil {
 		plain(w, http.StatusBadRequest, "bad request\n")
 		return
@@ -613,7 +613,7 @@ func (s *server) fixPrefill(r *http.Request, v string) string {
 // field shows the form again (400) with the values kept; over the limits it
 // answers 429.
 func (s *server) fixPost(w http.ResponseWriter, r *http.Request, d *asnData) {
-	r.Body = http.MaxBytesReader(w, r.Body, fxFormBody)
+	r.Body = http.MaxBytesReader(serverWriter(w), r.Body, fxFormBody)
 	if err := r.ParseForm(); err != nil {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {
@@ -808,7 +808,7 @@ func (s *server) serveFixAck(w http.ResponseWriter, r *http.Request) bool {
 	if !s.fixesOn() || r.Method != http.MethodPost || !bearer(r, &s.fx.token) {
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, fxLocBody)
+	r.Body = http.MaxBytesReader(serverWriter(w), r.Body, fxLocBody)
 	if err := r.ParseForm(); err != nil {
 		fxJSON(w, r, http.StatusBadRequest, map[string]string{"error": "bad request"})
 		return true

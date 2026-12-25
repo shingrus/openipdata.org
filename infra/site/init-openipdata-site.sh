@@ -483,7 +483,7 @@ done
 log "installing packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq nginx curl jq ufw certbot python3-certbot-dns-cloudflare ca-certificates >/dev/null
+apt-get install -y -qq nginx libnginx-mod-http-brotli-filter curl jq ufw certbot python3-certbot-dns-cloudflare ca-certificates >/dev/null
 
 if ! getent group "$RUN_AS" >/dev/null 2>&1; then
     log "creating group: $RUN_AS"

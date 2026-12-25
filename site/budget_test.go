@@ -75,9 +75,10 @@ var pageBudgets = []pageBudget{
 	{"/robots.txt", 200, 150, 10000, 2000 * time.Microsecond},                              // 124, 107, 6319, 1µs
 }
 
-func TestPageBudgets(t *testing.T) {
-	log.SetOutput(io.Discard)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+// budgetServers builds the fixture servers of the page list and returns the one
+// that serves a target (TestNoTransformEveryPage walks the same list).
+func budgetServers(t *testing.T) func(target string) *server {
+	t.Helper()
 	main, _ := asnServer(t)
 	rng, _ := asnServer(t) // the range pages need the built index; a server of their own keeps /sitemap.xml (which then lists the index page, +103 bytes) as it was
 	rng.buildRanges()
@@ -86,21 +87,28 @@ func TestPageBudgets(t *testing.T) {
 	pfx.useRisk("testdata/lookup-risk.mmdb")        // /?203.0.113.5 carries the Risk panel (hosting, low)
 	hist := historyServer(t)                        // /ss with a score history
 	fx, _, _ := fixServer(t, fxTok)                 // /fix: the location reports on, the country list of the fixture ASN data
+	return func(target string) *server {
+		switch {
+		case target == "/ss" || target == "/geolite2-alternative":
+			return hist
+		case target == "/ip-ranges-by-country" || target == "/portugal-ip-ranges":
+			return rng
+		case target == "/fix":
+			return fx
+		case strings.HasPrefix(target, "/prefix/") || strings.HasPrefix(target, "/?"):
+			return pfx
+		}
+		return main
+	}
+}
+
+func TestPageBudgets(t *testing.T) {
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	serverFor := budgetServers(t)
 	const runs = 40
 	for _, c := range pageBudgets {
-		s := main
-		if c.target == "/ss" || c.target == "/geolite2-alternative" {
-			s = hist
-		}
-		if c.target == "/ip-ranges-by-country" || c.target == "/portugal-ip-ranges" {
-			s = rng
-		}
-		if c.target == "/fix" {
-			s = fx
-		}
-		if strings.HasPrefix(c.target, "/prefix/") || strings.HasPrefix(c.target, "/?") {
-			s = pfx
-		}
+		s := serverFor(c.target)
 		w := get(s, "GET", c.target) // also warms what is built once (cached pages, maps)
 		if w.Code != 200 {
 			t.Errorf("%s: status %d", c.target, w.Code)

@@ -173,7 +173,7 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusMethodNotAllowed, "method not allowed\n")
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcpBodyMax))
+	body, err := io.ReadAll(http.MaxBytesReader(serverWriter(w), r.Body, mcpBodyMax))
 	if err != nil {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {

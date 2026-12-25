@@ -449,6 +449,7 @@ func (s *server) serveRanking(w http.ResponseWriter, r *http.Request, path strin
 	h.Set("Cache-Control", edgeCache)
 	h.Set("ETag", pg.etag)
 	if etagMatches(r.Header.Get("If-None-Match"), pg.etag) {
+		h.Set("Content-Type", "text/html; charset=utf-8") // not sent with a 304; noTransform reads it
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

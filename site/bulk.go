@@ -279,7 +279,7 @@ func (s *server) serveBulk(w http.ResponseWriter, r *http.Request) {
 // readForm reads the post body (at most bulkBody bytes) and returns the field.
 // On failure it has answered.
 func readForm(w http.ResponseWriter, r *http.Request, field string) (string, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, bulkBody)
+	r.Body = http.MaxBytesReader(serverWriter(w), r.Body, bulkBody)
 	if err := r.ParseForm(); err != nil {
 		var mb *http.MaxBytesError
 		if errors.As(err, &mb) {

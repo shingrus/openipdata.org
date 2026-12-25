@@ -57,6 +57,15 @@ func TestShutdownFlushesAfterTheLastRequest(t *testing.T) {
 	if !up {
 		t.Fatal("the binary did not start")
 	}
+	// The real listener goes through noTransform (main.go).
+	page, err := http.Get("http://" + addr + "/bulk-ip-lookup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.Body.Close()
+	if cc := page.Header.Get("Cache-Control"); page.StatusCode != 200 || !strings.HasSuffix(cc, ", no-transform") {
+		t.Errorf("an HTML page of the binary: %d, Cache-Control %q", page.StatusCode, cc)
+	}
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_ip","arguments":{"ips":["8.8.8.8"]}}}`
 	post := func(c net.Conn, part string) {
 		fmt.Fprint(c, part)

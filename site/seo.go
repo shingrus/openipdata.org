@@ -298,6 +298,7 @@ func servePage(w http.ResponseWriter, r *http.Request, pg *cachedPage, ctype, ca
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("ETag", pg.etag)
 	if etagMatches(r.Header.Get("If-None-Match"), pg.etag) {
+		h.Set("Content-Type", ctype) // not sent with a 304; noTransform reads it
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
