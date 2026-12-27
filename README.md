@@ -3,6 +3,7 @@
 [![mcptry](https://mcptry.com/badge/org.openipdata/openipdata)](https://mcptry.com/servers/org.openipdata/openipdata)
 
 Free IP geolocation data (CC0) and the website [openipdata.org](https://openipdata.org).
+Client packages for Node.js and Python (`openipdata` on [npm](https://www.npmjs.com/package/openipdata) and [PyPI](https://pypi.org/project/openipdata/)) download the files and call the API; source in [`packages/`](packages/).
 
 **The goal:** the most complete and accurate free IP geolocation and IP risk data there is, the first choice of anyone who needs such data for free. Every change is judged by whether it brings that closer; accuracy is measured on every build (the live scores are on the [status page](https://openipdata.org/ss)).
 

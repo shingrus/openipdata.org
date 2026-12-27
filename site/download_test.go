@@ -38,8 +38,9 @@ func TestDownloadPage(t *testing.T) {
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/openipdata-org-ip2asn.mmdb">openipdata-org-ip2asn.mmdb</a>`,
 		`<a href="https://github.com/shingrus/openipdata.org/releases/latest/download/asn-openipdata.sqlite3">asn-openipdata.sqlite3</a>`,
 		"<h2>Use it</h2>", "<h2>Fields and licence</h2>",
-		`<label for="ex-0">Prompt for a coding agent</label><label for="ex-1">Python</label><label for="ex-2">Go</label>`,
-		`<input type="radio" name="ex" id="ex-0" checked><input type="radio" name="ex" id="ex-1"><input type="radio" name="ex" id="ex-2">`,
+		`<p class="note">Node.js and Python packages: <a href="https://www.npmjs.com/package/openipdata">npm</a> · <a href="https://pypi.org/project/openipdata/">PyPI</a></p>`,
+		`<label for="ex-0">Prompt for a coding agent</label><label for="ex-1">Python</label><label for="ex-2">Node.js</label><label for="ex-3">Go</label>`,
+		`<input type="radio" name="ex" id="ex-0" checked><input type="radio" name="ex" id="ex-1"><input type="radio" name="ex" id="ex-2"><input type="radio" name="ex" id="ex-3">`,
 		`<tr><td class="mono">ip2geo</td><td>` + geoFields + `</td></tr>`, `<tr><td class="mono">ip2asn</td><td>` + asnFields + `</td></tr>`,
 		"Rebuilt twice a day. Sources: " + sourcesList + ".",
 		alsoLine("download"), `<a href="https://www.geonames.org/">GeoNames (CC BY 4.0)</a>`, `<a href="https://creativecommons.org/publicdomain/zero/1.0/">Licence: CC0 1.0</a>`,
@@ -53,11 +54,11 @@ func TestDownloadPage(t *testing.T) {
 	if strings.Contains(body, `content="noindex"`) {
 		t.Error("noindex")
 	}
-	// Three copy buttons, hidden until panel.js runs; the script is on the page.
-	if n := strings.Count(body, `<button class="cp" type="button" hidden`); n != 3 {
+	// Four copy buttons, hidden until panel.js runs; the script is on the page.
+	if n := strings.Count(body, `<button class="cp" type="button" hidden`); n != 4 {
 		t.Errorf("%d copy buttons", n)
 	}
-	if n := strings.Count(body, `<div class="tabs">`); n != 1 || strings.Count(body, `<div class="tp">`) != 3 {
+	if n := strings.Count(body, `<div class="tabs">`); n != 1 || strings.Count(body, `<div class="tp">`) != 4 {
 		t.Errorf("%d tab groups, %d panes", n, strings.Count(body, `<div class="tp">`))
 	}
 	if !strings.Contains(body, panelJS[:40]) {
@@ -173,9 +174,19 @@ func TestDownloadExamples(t *testing.T) {
 			t.Errorf("tag %s missing in the Go example", f)
 		}
 	}
-	for _, line := range []string{"import geoip2.database", `geoip2.database.Reader("openipdata-org-ip2geo.mmdb")`, "r.city(", `geoip2.database.Reader("openipdata-org-ip2asn.mmdb")`, "r.asn("} {
+	for _, line := range []string{"pip install openipdata", "openipdata.download()", `openipdata.lookup("8.8.8.8")`, "pip install geoip2", "import geoip2.database", "d = openipdata.default_dir()", `geoip2.database.Reader(d / "openipdata-org-ip2geo.mmdb")`, "g.city(", `geoip2.database.Reader(d / "openipdata-org-ip2asn.mmdb")`, "g.asn("} {
 		if !strings.Contains(pythonText, line) {
 			t.Errorf("python example lacks %q", line)
+		}
+	}
+	for _, line := range []string{"npm i openipdata", `import { download, lookup } from "openipdata";`, "await download();", `await lookup("8.8.8.8")`, "r?.country?.iso_code"} {
+		if !strings.Contains(nodeText, line) {
+			t.Errorf("node example lacks %q", line)
+		}
+	}
+	for _, line := range []string{"pip install openipdata", "npm i openipdata"} {
+		if !strings.Contains(promptText, line) {
+			t.Errorf("prompt lacks %q", line)
 		}
 	}
 	// The struct of the Go example, as in goText.
@@ -228,7 +239,7 @@ func TestNoDropInClaim(t *testing.T) {
 			t.Errorf("%s makes a drop-in claim", target)
 		}
 	}
-	for _, text := range []string{promptText, pythonText, goText} {
+	for _, text := range []string{promptText, pythonText, nodeText, goText} {
 		if l := strings.ToLower(text); strings.Contains(l, "drop-in") || strings.Contains(l, "replacement") {
 			t.Error("a drop-in claim in an example")
 		}
@@ -245,6 +256,7 @@ func TestLLMsTxt(t *testing.T) {
 	for _, want := range []string{
 		"# openipdata.org\n", "\n> ", "## Quick start (agents, LLMs)\n", "\ncurl -sL https://openipdata.org/json  ", "Fields: `ip`, `continent_code`,", "A field is absent when unknown.", "gives `{\"ip\" or \"input\", \"error\"}` instead",
 		releaseBase + "openipdata-org-ip2geo.mmdb", releaseBase + "openipdata-org-ip2asn.mmdb", releaseBase + "asn-openipdata.sqlite3",
+		"`pip install openipdata` ([PyPI](https://pypi.org/project/openipdata/))", "`npm i openipdata` ([npm](https://www.npmjs.com/package/openipdata))",
 		geoFields, asnFields, "geoip2-golang does not open the files", "Any field can be absent (often the city and the coordinates).", "GeoNames (CC BY 4.0)", cc0URL,
 		"https://openipdata.org/download", "https://openipdata.org/top-asn-by-ip-address", "https://openipdata.org/list-of-countries-by-ipv4-allocation",
 		"https://openipdata.org/?<ip>", "https://openipdata.org/as<number>", "https://openipdata.org/prefix/<cidr>", "https://openipdata.org/api/as<number>",

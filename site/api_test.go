@@ -43,6 +43,7 @@ func TestAPIPage(t *testing.T) {
 		`<i>"country_code"</i>:`, `<td class="f">risk_level</td>`,
 		alsoLine("api"),
 		`<a href="/api">API</a>`,
+		`<p class="note">Node.js and Python packages: <a href="https://www.npmjs.com/package/openipdata">npm</a> · <a href="https://pypi.org/project/openipdata/">PyPI</a></p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
@@ -77,10 +78,10 @@ func TestAPIPage(t *testing.T) {
 		t.Errorf("%d tab groups, %d panes", n, strings.Count(body, `<div class="tp">`))
 	}
 	// The questions are collapsed sections, the first one open, each question text as before.
-	if n := strings.Count(body, "<details"); n != 6 || strings.Count(body, "<details open>") != 1 {
+	if n := strings.Count(body, "<details"); n != 7 || strings.Count(body, "<details open>") != 1 {
 		t.Errorf("%d details", n)
 	}
-	for _, q := range []string{"Is it free for commercial use?", "Is there a rate limit?", "Does it work over HTTPS, from a browser and for IPv6?", "How accurate is it?", "How fresh is the data?"} {
+	for _, q := range []string{"Is it free for commercial use?", "Is there a rate limit?", "Is there a Python or Node.js library?", "Does it work over HTTPS, from a browser and for IPv6?", "How accurate is it?", "How fresh is the data?"} {
 		if !strings.Contains(body, "<summary>"+q+"</summary>") {
 			t.Errorf("no question %q", q)
 		}

@@ -1,6 +1,6 @@
 package main
 
-// GET /download: the data files with their size and date, three copy-ready
+// GET /download: the data files with their size and date, four copy-ready
 // examples, and the licence and sources. GET /llms.txt: the same for AI agents
 // in the llms.txt convention. Nothing here holds visitor data.
 
@@ -29,7 +29,7 @@ const (
 	downloadPath = "/download"
 
 	downloadTitle = "IP geolocation database download (MMDB) | openipdata.org"
-	downloadDesc  = "Download the free IP geolocation and ASN database as MMDB and SQLite. CC0, no signup, rebuilt twice a day. Python, Go and AI agent examples."
+	downloadDesc  = "Download the free IP geolocation and ASN database as MMDB and SQLite. CC0, no signup, rebuilt twice a day. Python, Node.js, Go and AI agent examples."
 
 	// The record fields of the two MMDBs, as mmdbbuilder convert writes them: the
 	// GeoLite2-City and GeoLite2-ASN layouts; any field can be absent.
@@ -37,17 +37,34 @@ const (
 	asnFields = "autonomous_system_number, autonomous_system_organization"
 )
 
-const promptText = `Add IP geolocation to this project with the free openipdata.org database (public domain, CC0, no API key). Download ` + releaseBase + geoFile + ` (GeoLite2-City layout) and read it with the MaxMind DB (MMDB) reader library for this language; Python geoip2 reader.city(ip) works, and geoip2-golang does not open it, so decode with maxminddb-golang into your own struct. Fields: country.iso_code, country.names.en, city.names.en, location.latitude, location.longitude, city_source; any field can be absent (often the city and the coordinates). For the network of an address use ` + asnFileName + ` (GeoLite2-ASN layout: autonomous_system_number, autonomous_system_organization; reader.asn(ip) works). Download the files again once a day.`
+const promptText = `Add IP geolocation to this project with the free openipdata.org database (public domain, CC0, no API key). Download ` + releaseBase + geoFile + ` (GeoLite2-City layout) and read it with the MaxMind DB (MMDB) reader library for this language; Python geoip2 reader.city(ip) works, and geoip2-golang does not open it, so decode with maxminddb-golang into your own struct. Fields: country.iso_code, country.names.en, city.names.en, location.latitude, location.longitude, city_source; any field can be absent (often the city and the coordinates). For the network of an address use ` + asnFileName + ` (GeoLite2-ASN layout: autonomous_system_number, autonomous_system_organization; reader.asn(ip) works). Download the files again once a day. In Python or Node.js the openipdata package (pip install openipdata / npm i openipdata) downloads and reads the files: download(), then lookup(ip).`
 
-const pythonText = `import geoip2.database
+const pythonText = `# pip install openipdata
+import openipdata
 
-with geoip2.database.Reader("openipdata-org-ip2geo.mmdb") as r:
-    c = r.city("8.8.8.8")
+openipdata.download()  # both files to the user cache folder; run once a day
+r = openipdata.lookup("8.8.8.8")
+if r:
+    print(r.get("country", {}).get("iso_code"), r.get("city", {}).get("names", {}).get("en"), r.get("asn", {}).get("autonomous_system_number"))
+
+# Or with geoip2 (pip install geoip2), on the same files:
+import geoip2.database
+
+d = openipdata.default_dir()
+with geoip2.database.Reader(d / "openipdata-org-ip2geo.mmdb") as g:
+    c = g.city("8.8.8.8")
     print(c.country.iso_code, c.city.name, c.location.latitude)
 
-with geoip2.database.Reader("openipdata-org-ip2asn.mmdb") as r:
-    a = r.asn("8.8.8.8")
+with geoip2.database.Reader(d / "openipdata-org-ip2asn.mmdb") as g:
+    a = g.asn("8.8.8.8")
     print(a.autonomous_system_number, a.autonomous_system_organization)`
+
+const nodeText = `// npm i openipdata; save as app.mjs
+import { download, lookup } from "openipdata";
+
+await download(); // both files to the user cache folder; run once a day
+const r = await lookup("8.8.8.8");
+console.log(r?.country?.iso_code, r?.city?.names?.en, r?.asn?.autonomous_system_number);`
 
 const goText = `package main
 
@@ -215,7 +232,7 @@ func (s *server) downloadPageC() (*cachedPage, bool, error) {
 		HeadJS: template.JS(headJS), ThemeJS: template.JS(themeJS), CSS: downloadCSS,
 		Title: downloadTitle, Desc: downloadDesc, Canon: s.canon(downloadPath), LD: template.JS(b),
 		Pnl: true, PnlJS: template.JS(panelJS),
-	}, Files: key.files[:], Blocks: []dlBlock{{"Prompt for a coding agent", promptText}, {"Python", pythonText}, {"Go", goText}},
+	}, Files: key.files[:], Blocks: []dlBlock{{"Prompt for a coding agent", promptText}, {"Python", pythonText}, {"Node.js", nodeText}, {"Go", goText}},
 		Sources: sourcesList, GeoFields: geoFields, ASNFields: asnFields, GeoNames: geonamesURL, CC0: cc0URL}
 	body, err := render(s.tmpl, "download.html", v)
 	if err != nil {
@@ -273,6 +290,7 @@ func (s *server) llmsText() string {
 	b.WriteString("- " + asnFileName + " (GeoLite2-ASN layout): " + asnFields + ".\n")
 	b.WriteString("\n## Use\n\n")
 	b.WriteString("Read the MMDB files with any MaxMind DB (MMDB) reader: Python geoip2 `city()` and `asn()` work. In Go use maxminddb-golang with your own struct (geoip2-golang does not open the files). Rebuilt twice a day. Examples: [" + o + downloadPath + "](" + o + downloadPath + ").\n")
+	b.WriteString("\nPackages that download the files, read them and call the API: `pip install openipdata` ([PyPI](https://pypi.org/project/openipdata/)), `npm i openipdata` ([npm](https://www.npmjs.com/package/openipdata)).\n")
 	b.WriteString("\n## Licence and sources\n\n")
 	b.WriteString("[CC0 1.0](" + cc0URL + "). " + sourcesText + "\n")
 	b.WriteString("\n## Pages\n\n")

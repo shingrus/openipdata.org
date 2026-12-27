@@ -13,6 +13,7 @@
 </div>{{with .Answer}}
 <div class="ep"><p class="mono"><b>Example answer</b></p>{{template "apicode" .}}</div>{{end}}
 </div>
+<p class="note">Node.js and Python packages: <a href="https://www.npmjs.com/package/openipdata">npm</a> · <a href="https://pypi.org/project/openipdata/">PyPI</a></p>
 </section>
 <section class="panel bx ar">
 <div class="head"><h2>Endpoints</h2></div>
@@ -53,6 +54,8 @@
 <p class="lede">Yes. The API is free with no key, and the data is <a href="{{.CC0}}">CC0</a>: use it in any product, paid or not. Coordinates and time zones come from <a href="{{.GeoNames}}">GeoNames (CC BY 4.0)</a>.</p></details>
 <details><summary>Is there a rate limit?</summary>
 <p class="lede">One address per request has no key and no daily limit. Lists and POST are limited to 2 requests a second per client address; above that the answer is 429. A bad address gives <span class="mono">{"input", "error"}</span>, a private one <span class="mono">{"ip", "error"}</span>. For millions of lookups, <a href="/download">download the database</a> and query it locally.</p></details>
+<details><summary>Is there a Python or Node.js library?</summary>
+<p class="lede">Yes, <span class="mono">openipdata</span> on <a href="https://www.npmjs.com/package/openipdata">npm</a> and <a href="https://pypi.org/project/openipdata/">PyPI</a>. It calls this API (<span class="mono">api(ip)</span>; <span class="mono">apiBulk</span> or <span class="mono">api_bulk</span> for lists) and downloads the database for local lookups.</p></details>
 <details><summary>Does it work over HTTPS, from a browser and for IPv6?</summary>
 <p class="lede">Yes to all three: HTTPS only, CORS open to every origin, IPv4 and IPv6.</p></details>
 <details><summary>How accurate is it?</summary>
