@@ -2,7 +2,7 @@
 //
 //	mmdbbuilder version
 //	mmdbbuilder asn -in <asn-ip/as> -out <ip2asn.mmdb> [-debug]
-//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...
+//	mmdbbuilder geo -out <ip2geo.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt> [-geonames-all <allCountries.zip|txt>]] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-keep-narrow <lower>:<higher>:<bits>,...] [-debug] <layer.csv.gz>...
 //	mmdbbuilder risk -in <risk-input.csv.gz> -out <risk.mmdb>
 //	mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]
 //	mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]
@@ -118,7 +118,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: mmdbbuilder version")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder asn -in <asn-ip/as> -out <file.mmdb> [-debug]")
-	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-debug] <layer.csv.gz>...")
+	fmt.Fprintln(os.Stderr, "       mmdbbuilder geo -out <file.mmdb> [-names <file.tsv>] [-geonames <cities1000.txt>] [-same-country <layer,...>] [-within-first <layer,...>] [-first-country <layer,...>] [-asn-main <asn-prefixes.csv.gz>] [-fallback] [-holders <holder-cities.csv.gz>] [-org-cities <org-cities.csv.gz>] [-rtt-country <speedtest-rtt.csv.gz>] [-rtt-city <speedtest-rtt.csv.gz>] [-ping-country <hosting-rtt.csv.gz>] [-ping-city <hosting-rtt.csv.gz>] [-anycast <hosting-rtt.csv.gz>] [-kosovo] [-pockets <lower>:<higher>,...] [-keep-narrow <lower>:<higher>:<bits>,...] [-debug] <layer.csv.gz>...")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder risk -in <risk-input.csv.gz> -out <file.mmdb>")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <file.mmdb> [-ip <ip>] [-ips <file>]")
 	fmt.Fprintln(os.Stderr, "       mmdbbuilder lookup -db <ip2geo.mmdb> -in <ips.txt> -out <cities.tsv> [-with-source [-countries]]")
@@ -151,6 +151,7 @@ func runGeo(args []string) {
 	rttCityMove := flags.Float64("rtt-city-move", 0, "km, needs -rtt-city or -ping-city (0 = off): at step C of the city check, when a /24 has an own-country city that fits and its smallest disk has a radius of at most this many km, the most populous city of any country inside every disk replaces it, with its country, if it is in another country and at least as populous (87-rtt-country)")
 	rttCityFeed := flags.Float64("rtt-city-feed", 0, "km, needs -rtt-city or -ping-city (0 = off): the city check also replaces a 70-geofeeds city (the operator's own statement, otherwise never touched) when the city lies more than this many km beyond the most violated disk of its /24 (87-rtt-network or 87-rtt-country)")
 	pockets := flags.String("pockets", "", "<lower>:<higher>[,...] layer file names: an IPv4 /24 row with a city of the lower layer keeps its place when the higher layer writes a broader row over it (the row is written around the /24)")
+	keepNarrow := flags.String("keep-narrow", "", "<lower>:<higher>:<bits>[,...] layer file names and a prefix length: at an IPv4 address whose city the lower layer wrote and a lower row with a city of at least <bits> bits covers, a row of the higher layer writes nothing")
 	firstCountry := flags.String("first-country", "", "layer file names (comma-separated) whose rows apply only to the addresses where the first layer gives the row's country")
 	flags.Parse(args)
 
@@ -211,6 +212,10 @@ func runGeo(args []string) {
 	kosovoOn = *kosovo
 	var perr error
 	if pocketPairs, perr = parsePockets(*pockets); perr != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", perr)
+		os.Exit(2)
+	}
+	if keepNarrowPairs, perr = parseKeepNarrow(*keepNarrow); perr != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", perr)
 		os.Exit(2)
 	}

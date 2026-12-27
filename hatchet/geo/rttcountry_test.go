@@ -125,6 +125,7 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 		"echo 'kosovo: 4 rows moved to XK'\n"+
 		"echo 'org-city: 20 rows, 18 placed, 2 skipped; 4096 addresses filled'\n"+
 		"echo 'pockets: 37-whois-text.csv.gz rows split 5 around 7 30-pdb.csv.gz /24s'\n"+
+		"echo 'keep-narrow: 36-mlab.csv.gz rows kept out 6 of 90 for 30-pdb.csv.gz cities of /20 or longer'\n"+
 		"echo 'layer 10-rir.csv.gz: 10 rows, 9 prefixes, 0 skipped'\n"+
 		"echo 'wrote x (1 layers, 9 prefixes)'\n"), 0o755)
 	archive := zipBytes(t, geoNamesSample)
@@ -160,6 +161,9 @@ func TestBuildMMDBRTTCountry(t *testing.T) {
 	}
 	if out.PocketRows != 5 {
 		t.Errorf("pocket rows %d", out.PocketRows)
+	}
+	if out.KeepNarrowRows != 6 {
+		t.Errorf("keep-narrow rows %d", out.KeepNarrowRows)
 	}
 	// A bad file: not passed, the build succeeds.
 	os.WriteFile(rtt, []byte("not gzip"), 0o640)

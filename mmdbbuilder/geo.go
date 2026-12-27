@@ -35,7 +35,7 @@ var countriesTab string
 type geoLayerStats struct {
 	name      string
 	rows      int    // usable rows
-	prefixes  int    // networks written (repeated prefixes count once)
+	prefixes  int    // networks written (repeated prefixes count once; -keep-narrow: pieces, kept-out ones too)
 	skipped   int    // unusable rows (see warnings)
 	noCity    int    // rows whose city was left out (too long or not plain text)
 	placed    int    // new records that got coordinates (only with GeoNames)
@@ -197,6 +197,10 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 	for _, pr := range pairs {
 		pockets = append(pockets, &pocketSet{pair: pr})
 	}
+	narrow, err := activeKeepNarrow(layers)
+	if err != nil {
+		return nil, err
+	}
 	for n, path := range layers {
 		s := geoLayerStats{name: filepath.Base(path)}
 		limited := n > 0 && withinFirst[s.name] && s.name != stats[0].name
@@ -281,6 +285,20 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 		})
 		hasCity := func(e geoEntry) bool { _, ok := records[e.place]["city_name"]; return ok }
 		collectPockets(pockets, s.name, entries, hasCity)
+		collectNarrow(narrow, s.name, entries, hasCity)
+		var keeping []*narrowSet // the pairs this layer is the higher one of
+		for _, ns := range narrow {
+			if ns.pair.higher == s.name {
+				keeping = append(keeping, ns)
+			}
+		}
+		emit := func(part netip.Prefix, insert inserter.Func) error {
+			if err := writer.InsertFunc(ipNet(part), insert); err != nil {
+				return fmt.Errorf("insert %s (%s): %w", part, s.name, err)
+			}
+			s.prefixes++
+			return nil
+		}
 		for i, e := range entries {
 			if i+1 < len(entries) && entries[i+1].prefix == e.prefix {
 				continue // the last row of a repeated prefix wins
@@ -312,10 +330,22 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 				}
 			}
 			for _, part := range parts {
-				if err := writer.InsertFunc(ipNet(part), insert); err != nil {
-					return stats, fmt.Errorf("insert %s (%s): %w", part, s.name, err)
+				sets := keeping
+				if !part.Addr().Is4() {
+					sets = nil // IPv4 only
 				}
-				s.prefixes++
+				if err := insertKeeping(sets, part, insert, emit); err != nil {
+					return stats, err
+				}
+			}
+			if e.prefix.Addr().Is4() {
+				for _, ns := range keeping {
+					ns.rows++
+					if ns.held {
+						ns.kept++
+						ns.held = false
+					}
+				}
 			}
 			if n == 0 && firstTree != nil {
 				if err := firstTree.Insert(ipNet(e.prefix), records[e.place]["country_code"]); err != nil {
@@ -327,6 +357,9 @@ func buildGeoNames(layers []string, namesPath, outPath string, debugMode bool, s
 			if ps.pair.higher == s.name {
 				fmt.Printf("pockets: %s rows split %d around %d %s /24s\n", s.name, ps.rows, ps.usedN, ps.pair.lower)
 			}
+		}
+		for _, ns := range keeping {
+			fmt.Printf("keep-narrow: %s rows kept out %d of %d for %s cities of /%d or longer\n", s.name, ns.kept, ns.rows, ns.pair.lower, ns.pair.bits)
 		}
 		stats = append(stats, s)
 	}

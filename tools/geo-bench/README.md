@@ -44,7 +44,7 @@ tools/geo-bench/build.sh base no-arin-layer=37-whois-arin no-holders=holders no-
 A variant is `name=drop1,drop2`. A drop is a layer file name without `.csv.gz` (not `10-rir`) or one
 of `asn-main`, `holders`, `org-cities`, `speedtest-rtt`, `hosting-rtt`, `geonames-all`. As in
 production, without `asn-main` there is also no `holders` and no `org-cities`. Run `base` with the
-others: they are compared with it.
+others: they are compared with it. The drop `keep-narrow` switches that builder rule off.
 
 `out/<variant>/` holds the MMDB, `args.txt`, `build.log`, `eval.json`, `lookup.txt` and `diff.tsv`
 (every probe that changed, with both cities and layers). With the production MMDB in the input, the

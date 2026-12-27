@@ -4,7 +4,7 @@
 #   build.sh compile                 build bin/mmdbbuilder from this repository
 #   build.sh base [NAME=DROP,...]    build the variants; DROP is a layer file without .csv.gz,
 #                                    or asn-main, holders, org-cities, speedtest-rtt, hosting-rtt,
-#                                    geonames-all
+#                                    geonames-all, keep-narrow (that rule of the builder off)
 # Everything is kept in a work folder outside the repository: $GEO_BENCH, by default
 # $HOME/openipdata-tests/geo-bench, with input/ (the unpacked tar), out/ and bin/.
 # Overrides: INPUT=dir, OUT=dir, REPO=dir (the code that compile builds).
@@ -86,6 +86,7 @@ drop_names() {
   for e in $extras; do
     [ ! -f "$input/geo/${e#*:}" ] || echo "${e%%:*}"
   done
+  echo keep-narrow # a rule, not a file
 }
 
 # check_variant refuses a bad "base" or "name=drop,drop" before anything is built.
@@ -158,6 +159,12 @@ build_one() {
     *" 30-pdb.csv.gz "*)
       case " ${names[*]} " in *" 37-whois-text.csv.gz "*) args+=(-pockets 30-pdb.csv.gz:37-whois-text.csv.gz) ;; esac ;;
   esac
+  if ! dropped keep-narrow; then
+    case " ${names[*]} " in
+      *" 30-pdb.csv.gz "*)
+        case " ${names[*]} " in *" 36-mlab.csv.gz "*) args+=(-keep-narrow 30-pdb.csv.gz:36-mlab.csv.gz:20) ;; esac ;;
+    esac
+  fi
   for name in "${names[@]}"; do args+=("$layers/$name"); done
 
   printf '%s\n' "${args[@]}" > "$dir/args.txt"

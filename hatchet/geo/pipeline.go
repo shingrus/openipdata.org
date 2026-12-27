@@ -175,6 +175,10 @@ const (
 //   - -pockets (pocketsFlag, not a rule of this map): a PeeringDB /24 with a city inside a broader
 //     whois-text block keeps its own city: the whois text names the holder's town for the whole
 //     block, the PeeringDB /24 is the network's own statement.
+//   - -keep-narrow (keepNarrowFlag, not a rule of this map): where the city is from PeeringDB and
+//     a PeeringDB row with a city of /keepNarrowBits or longer covers the address (not necessarily
+//     the row that wrote the city), an M-Lab hop row writes nothing: a narrow PeeringDB prefix is
+//     the network's own statement about that range, a hop city is an inference.
 //
 // The cloud region layer has -within-first too and may change a country: the region file is the
 // operator's own statement of where a range is (many ranges the registry data labels US are in
@@ -883,6 +887,9 @@ type BuildMMDBOutput struct {
 	KosovoRows int `json:"kosovo_rows,omitempty"`
 	// PocketRows counts the higher-layer rows the builder wrote around lower-layer /24s (-pockets).
 	PocketRows int `json:"pocket_rows,omitempty"`
+	// KeepNarrowRows counts the higher-layer rows the builder kept out of a narrow lower-layer
+	// city, at one address or more (-keep-narrow).
+	KeepNarrowRows int `json:"keep_narrow_rows,omitempty"`
 	// PingCountry is the status of the speed-of-light country check with the hosting ping times
 	// (-ping-country, the same kind of check as RTTCountry): "on", "skipped: no GeoNames",
 	// "skipped: no ping times", "skipped: ping times unreadable" or "skipped: sites not placed" (the
@@ -935,6 +942,9 @@ var orgCitySummary = regexp.MustCompile(`(?m)^org-city: \d+ rows, \d+ placed, \d
 
 // pocketsSummary matches mmdbbuilder's "pockets: <layer> rows split R around P <layer> /24s".
 var pocketsSummary = regexp.MustCompile(`(?m)^pockets: \S+ rows split (\d+) around \d+ \S+ /24s$`)
+
+// keepNarrowSummary matches mmdbbuilder's "keep-narrow: <layer> rows kept out N of M for <layer> cities of /B or longer".
+var keepNarrowSummary = regexp.MustCompile(`(?m)^keep-narrow: \S+ rows kept out (\d+) of \d+ for \S+ cities of /\d+ or longer$`)
 
 // pingCountrySummary matches mmdbbuilder's "ping-country: R rows, S skipped, N /24s, C /24s changed, P parts changed".
 var pingCountrySummary = regexp.MustCompile(`(?m)^ping-country: \d+ rows, \d+ skipped, \d+ /24s, (\d+) /24s changed, \d+ parts changed$`)
@@ -1045,6 +1055,9 @@ func (p *Pipeline) geoArgs(out string, replace map[string]string, extra ...strin
 	if slices.Contains(names, PDBLayer) && slices.Contains(names, WhoisTextLayer) {
 		args = append(args, pocketsFlag, PDBLayer+":"+WhoisTextLayer)
 	}
+	if slices.Contains(names, PDBLayer) && slices.Contains(names, MLabLayer) {
+		args = append(args, keepNarrowFlag, PDBLayer+":"+MLabLayer+":"+strconv.Itoa(keepNarrowBits))
+	}
 	for _, name := range names {
 		if path := replace[name]; path != "" {
 			args = append(args, path)
@@ -1108,6 +1121,14 @@ const kosovoFlag = "-kosovo"
 // pocketsFlag makes the builder write a broader row of the second layer around the IPv4 /24 rows
 // with a city of the first (see layerRules). geoArgs adds it to every build that has both layers.
 const pocketsFlag = "-pockets"
+
+// keepNarrowFlag makes the builder keep a city of a narrow row of the first layer (IPv4,
+// keepNarrowBits or longer) when a row of the second would write over it (see layerRules).
+// geoArgs adds it to every build that has both layers.
+const keepNarrowFlag = "-keep-narrow"
+
+// keepNarrowBits is how long a PeeringDB prefix must be for keepNarrowFlag.
+const keepNarrowBits = 20
 
 // BuildMMDB runs "mmdbbuilder geo" on the layer files.
 func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, error) {
@@ -1238,6 +1259,10 @@ func (p *Pipeline) BuildMMDB(ctx context.Context, src Source) (BuildMMDBOutput, 
 	for _, m := range pocketsSummary.FindAllStringSubmatch(stdout, -1) {
 		n, _ := strconv.Atoi(m[1])
 		out.PocketRows += n
+	}
+	for _, m := range keepNarrowSummary.FindAllStringSubmatch(stdout, -1) {
+		n, _ := strconv.Atoi(m[1])
+		out.KeepNarrowRows += n
 	}
 	if m := rttCityMoveSummary.FindStringSubmatch(stdout); m != nil {
 		out.RTTCityMoved, _ = strconv.Atoi(m[1])
