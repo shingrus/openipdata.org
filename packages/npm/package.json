@@ -1,6 +1,6 @@
 {
   "name": "openipdata",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Free IP geolocation, ASN and IP risk data: download the CC0 openipdata.org MMDB (GeoLite2 layout, rebuilt twice a day) or use the free JSON API. No key.",
   "keywords": [
     "geoip",
