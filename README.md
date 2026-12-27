@@ -4,6 +4,8 @@
 
 Free IP geolocation data (CC0) and the website [openipdata.org](https://openipdata.org).
 
+**The goal:** the most complete and accurate free IP geolocation and IP risk data there is, the first choice of anyone who needs such data for free. Every change is judged by whether it brings that closer; accuracy is measured on every build (the live scores are on the [status page](https://openipdata.org/ss)).
+
 A Go [Hatchet](https://hatchet.run) worker runs the data workflows on a VM (Hatchet Cloud keeps the schedules, run history and dashboard). They collect registry data, geofeeds, BGP, traceroutes, router names and measurements into Postgres, build MMDB and SQLite files with `mmdbbuilder`, score them, and publish them to the GitHub release `latest` and a private R2 bucket. The website is one Go binary that reads the published files.
 
 The published data files are CC0 (see [`LICENSE-DATA`](LICENSE-DATA)); the code is MIT ([`LICENSE`](LICENSE)).

@@ -4,6 +4,7 @@ The current rules for agents working on this repo. Details, measurements, ration
 
 ## Overview
 
+- The goal, which every piece of work serves: the most complete and accurate free IP geolocation and IP risk data there is, the first choice of anyone who needs such data for free. Keep chasing it: judge every proposal and change by whether it brings that closer (coverage, accuracy, freshness, being found and easy to use), measure against the other free databases, and say where we stand and what the next gain is.
 - This repo holds the openipdata.org data workers, workflows, builders, and the website (`site/`).
 - The repo must stay self-contained: no imports, submodules, URLs, or file references to other repos. Reproduce anything needed here.
 - Instructions and startup commands for the website live in `site/README.md`; for the worker in `README.md` and `infra/README.md`.
