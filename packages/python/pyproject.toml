@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openipdata"
+dynamic = ["version"]
+description = "Free IP geolocation, ASN and IP risk data: download the CC0 openipdata.org MMDB (GeoLite2 layout, rebuilt twice a day) or use the free JSON API. No key."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["maxminddb>=2.0"]
+keywords = [
+    "geoip",
+    "geolocation",
+    "ip geolocation",
+    "mmdb",
+    "maxmind",
+    "geolite2",
+    "geolite2 alternative",
+    "asn",
+    "ip lookup",
+    "ip to country",
+    "ip risk",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Internet",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://openipdata.org"
+Documentation = "https://openipdata.org/download"
+Repository = "https://github.com/shingrus/openipdata.org/tree/master/packages/python"
+Issues = "https://github.com/shingrus/openipdata.org/issues"
+
+[project.scripts]
+openipdata = "openipdata.__main__:main"
+
+[tool.hatch.version]
+path = "openipdata/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["openipdata"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/openipdata", "/tests"]

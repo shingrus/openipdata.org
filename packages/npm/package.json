@@ -1,0 +1,54 @@
+{
+  "name": "openipdata",
+  "version": "1.0.0",
+  "description": "Free IP geolocation, ASN and IP risk data: download the CC0 openipdata.org MMDB (GeoLite2 layout, rebuilt twice a day) or use the free JSON API. No key.",
+  "keywords": [
+    "geoip",
+    "geolocation",
+    "ip geolocation",
+    "mmdb",
+    "maxmind",
+    "geolite2",
+    "geolite2 alternative",
+    "asn",
+    "ip lookup",
+    "ip to country",
+    "ip risk"
+  ],
+  "homepage": "https://openipdata.org",
+  "bugs": {
+    "url": "https://github.com/shingrus/openipdata.org/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shingrus/openipdata.org.git",
+    "directory": "packages/npm"
+  },
+  "license": "MIT",
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "openipdata": "cli.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "cli.js"
+  ],
+  "engines": {
+    "node": ">=18.3"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "maxmind": "^5.0.0"
+  }
+}

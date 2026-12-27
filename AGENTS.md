@@ -29,6 +29,7 @@ Full module descriptions: [`docs/decisions/modules.md`](docs/decisions/modules.m
 - `beacon/`: Go module, binary `openipdata-beacon` (deps: `golang-dnstap`, `miekg/dns`, `go-redis`, `protobuf`), stores the resolver of each one-time DNS name in Redis. Must not import `hatchet`, `mmdbbuilder`, `site` or `iplistener`.
 - `tools/mapdata/` (makes `site/static/world.bin` from Natural Earth), `tools/whoisdistricts/` (makes `hatchet/geofeeds/whois-districts.txt` from GeoNames): Go, standard library only, run by hand; source, licence and command in their READMEs. `tools/llm-codes-test/`: scratch Python test, not run by the worker; sends router hop name patterns only, never visitor names. `tools/geo-bench/`: bash and Python, run by hand; rebuilds a production geo build locally from the worker's packed inputs and scores variants without a layer against RIPE Atlas; inputs stay outside the repo.
 - `mcp/`: `server.json` of the MCP registry listing, published by hand by the owner (`mcp/README.md`). No code.
+- `packages/`: the `openipdata` client packages for npm (`packages/npm`) and PyPI (`packages/python`): download the release files, look them up, call the JSON API. Published by hand by the owner (`packages/README.md`).
 - No `go.mod` or Go code at the repo root. Each module builds on its own.
 - `hatchet` must not import `mmdbbuilder`; it runs the `mmdbbuilder` binary (and, for `resolve-ips`, `scamper`) found next to its own executable.
 
