@@ -20,7 +20,7 @@ Each is its own Go module and builds on its own; the repo root has no Go code.
 | `beacon/` | `openipdata-beacon`, the DNS resolver beacon of the website VM | [`beacon/README.md`](beacon/README.md) |
 | `iplistener/` | tails the nginx log of web servers into `public.visitor_ips` | [`iplistener/README.md`](iplistener/README.md) |
 | `infra/` | worker VM setup, units, updater; `infra/site/` the website VM | [`infra/README.md`](infra/README.md) |
-| `tools/` | `mapdata`, `whoisdistricts` (run by hand), `llm-codes-test` (scratch) | READMEs in each folder |
+| `tools/` | `mapdata`, `whoisdistricts`, `geo-bench` (run by hand), `llm-codes-test` (scratch) | READMEs in each folder |
 
 ## Docs
 
