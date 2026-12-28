@@ -209,6 +209,11 @@ func TestGateDecision(t *testing.T) {
 		{"only one drops", map[string]float64{"atlas_country_pct": 97, "holdout_country_pct": 80}, map[string]float64{"atlas_country_pct": 97, "holdout_country_pct": 70}, true},
 		{"missing now", map[string]float64{"atlas_country_pct": 97}, map[string]float64{"holdout_country_pct": 10}, false},
 		{"missing before", map[string]float64{}, map[string]float64{"atlas_country_pct": 10}, false},
+		{"city drop of 1.01", map[string]float64{"atlas_city_pct": 65.79}, map[string]float64{"atlas_city_pct": 64.78}, true},
+		{"city exactly 1.0", map[string]float64{"atlas_city_pct": 64.98}, map[string]float64{"atlas_city_pct": 63.98}, false},
+		{"country drop of 1.5", map[string]float64{"atlas_country_pct": 97.5, "holdout_country_pct": 80}, map[string]float64{"atlas_country_pct": 96, "holdout_country_pct": 78.5}, false},
+		{"city missing before", map[string]float64{"atlas_country_pct": 97}, map[string]float64{"atlas_country_pct": 97, "atlas_city_pct": 10}, false},
+		{"city missing now", map[string]float64{"atlas_city_pct": 65}, map[string]float64{"atlas_country_pct": 97}, false},
 		{"other scores do not count", map[string]float64{"country_pct": 99, "dbip_country_agree_pct": 95}, map[string]float64{"country_pct": 50, "dbip_country_agree_pct": 10}, false},
 		{"no scores", nil, nil, false},
 	} {
@@ -220,6 +225,27 @@ func TestGateDecision(t *testing.T) {
 	err := gateDecision(map[string]float64{"atlas_country_pct": 97.5}, map[string]float64{"atlas_country_pct": 90})
 	if err == nil || !strings.Contains(err.Error(), "atlas_country_pct fell from 97.50 to 90.00") {
 		t.Errorf("message = %v", err)
+	}
+	err = gateDecision(map[string]float64{"atlas_country_pct": 97.5, "atlas_city_pct": 65.79}, map[string]float64{"atlas_country_pct": 90, "atlas_city_pct": 64})
+	want := "atlas_country_pct fell from 97.50 to 90.00 (limit 2.0), atlas_city_pct fell from 65.79 to 64.00 (limit 1.0), below the last published database"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("message = %v", err)
+	}
+}
+
+func TestWithSkippedLayers(t *testing.T) {
+	layers := []string{"36-mlab", "rtt-country"}
+	gate := gateDecision(map[string]float64{"atlas_city_pct": 65}, map[string]float64{"atlas_city_pct": 60})
+	got := withSkippedLayers(gate, layers)
+	if !errors.Is(got, ErrGate) || got.Error() != gate.Error()+"; layers missing from this build: 36-mlab, rtt-country" {
+		t.Errorf("gate error with layers: %v", got)
+	}
+	if got := withSkippedLayers(gate, nil); got != gate {
+		t.Errorf("gate error without layers: %v", got)
+	}
+	other := errors.New("connect to Postgres: refused")
+	if got := withSkippedLayers(other, layers); got != other {
+		t.Errorf("other error: %v", got)
 	}
 }
 

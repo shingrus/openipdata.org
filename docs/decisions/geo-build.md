@@ -30,7 +30,7 @@ city (`city_source` `80-asn-main`, with coordinates when GeoNames places it). It
 IPv4 only; an address belongs to the ASN of its longest announced prefix, and a prefix announced by two ASNs belongs to nobody.
 Measured on RIPE Atlas it is right 48% of the time (520 of 1,083 gap probes) and fills about 25% of the gap.
 `mmdbbuilder gaps` and `mmdbbuilder lookup -in` ignore these cities, so guesses never feed the rDNS pipeline.
-`city_pct`, `atlas_city_*` and the holdout city score count the guessed cities like any other (`layer_80_asn_main_*` show the fill alone), so the first build with the fill moves those scores; the publish gate checks only country scores, and the fill never changes a country.
+`city_pct`, `atlas_city_*` and the holdout city score count the guessed cities like any other (`layer_80_asn_main_*` show the fill alone), so the first build with the fill moves those scores; the publish gate checks `atlas_city_pct` too (limit 1.0 point); the fill never changes a country.
 
 Before `80-asn-main`, `-org-cities` (passed with `-asn-main` when the download wrote `geo/org-cities.csv.gz`) gives an ISP-type network's addresses the PeeringDB organisation city (`81-org-city`); see geo-guesses-and-checks.md.
 
@@ -354,8 +354,17 @@ geofeeds, so the holdout is not held out from them. Our own `holdout_*` scores s
 depends on placing our city names (see `atlas_city_unresolved`), while a reference uses its own
 coordinates; vendors may also use Atlas probe locations. Keys of older runs stay in `public.geo_eval` as they were.
 
-Publish gate: before publishing, the new `atlas_country_pct` and `holdout_country_pct` are compared
-with the latest row where `published` is true. If either fell by more than 2.0 points (only scores
-present in both rows), `publish` fails without retries (`geo.ErrGate`). With no published row there is
-no baseline and it publishes. A manual run with `{"force_publish": true}` (or `run-geo -force-publish`)
+Publish gate: before publishing, the new `atlas_country_pct`, `atlas_city_pct` and `holdout_country_pct`
+are compared with the latest row where `published` is true. A country score may fall by at most 2.0
+points, `atlas_city_pct` by at most 1.0 (only scores present in both rows). If one fell further,
+`publish` fails without retries (`geo.ErrGate`). The city limit is tighter: over about 100 published
+builds (21 Nov to 28 Dec 2026) the largest fall between two of them was 0.59. The Atlas city score
+needs GeoNames: without it the score is absent and not checked.
+An expired optional file can lower the city score by more than the limit. Measured on 2026-12-28 on
+the 27 Dec production inputs: without the four M-Lab files (`35-speedtest-site`, `36-mlab`,
+`36-same-router`, `speedtest-rtt`; each is skipped after 45 days) 65.93 -> 63.95; without
+`37-whois-text` (skipped after 14 days) 65.93 -> 64.30. Such a build is refused: the last published
+file stays up, the health check is not pinged, and the error names the missing layers. It stays
+refused until the file is renewed, or a run uses `force_publish`.
+With no published row there is no baseline and it publishes. A manual run with `{"force_publish": true}` (or `run-geo -force-publish`)
 skips the gate, after checking that the drop is real; the forced row becomes the new baseline.

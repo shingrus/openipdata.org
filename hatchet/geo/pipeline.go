@@ -1437,7 +1437,7 @@ func (p *Pipeline) Publish(ctx context.Context, src Source, mmdbPath string, ev 
 	if force {
 		p.log("publish: gate skipped (force_publish)")
 	} else if err := p.CheckGate(ctx, ev); err != nil {
-		return out, err
+		return out, withSkippedLayers(err, src.SkippedLayers)
 	}
 	if err := p.publishFiles(ctx, r2, release, date, mmdbPath, &out); err != nil {
 		return out, err
