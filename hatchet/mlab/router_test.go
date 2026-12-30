@@ -283,6 +283,7 @@ func TestReadLookupRouterEvidence(t *testing.T) {
 func routerWorld(t *testing.T) *Pipeline {
 	t.Helper()
 	p := &Pipeline{DataDir: t.TempDir(), MMDBBuilder: "unused", R2: "unused"}
+	noHubs(p)
 	var pairs []pair
 	hopC := ipv("1.1.1.3")
 	os.MkdirAll(p.dir(), 0o750)

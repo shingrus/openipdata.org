@@ -35,7 +35,7 @@ func TestVoteWeightedMajority(t *testing.T) {
 		// Munich 4 against Berlin 3: the weight, not the number of hops.
 		makePair(cl2, 0, h1, 3), makePair(cl2, 1, h3, 4),
 	)
-	rows, st := vote(pairs, rule, nil, nil, nil)
+	rows, st := vote(pairs, rule, nil, nil, nil, nil)
 	if len(rows) != 2 || rows[0] != (layerRow{cl1, "DE", "Berlin", ""}) || rows[1] != (layerRow{cl2, "DE", "Munich", ""}) {
 		t.Errorf("rows = %+v", rows)
 	}
@@ -47,18 +47,18 @@ func TestVoteWeightedMajority(t *testing.T) {
 func TestVoteTieGivesNone(t *testing.T) {
 	h1, h2 := ipv("1.1.1.1"), ipv("1.1.1.2")
 	rule := map[uint32]place{h1: pl("DE", "Berlin"), h2: pl("DE", "Munich")}
-	rows, st := vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4)), rule, nil, nil, nil)
+	rows, st := vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4)), rule, nil, nil, nil, nil)
 	if len(rows) != 0 || st.Ties != 1 || st.Clients != 1 || st.Located != 0 || st.NoCity != 0 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
 	// A third city with less weight does not break the tie; a heavier one does.
 	h3 := ipv("1.1.1.3")
 	rule[h3] = pl("DE", "Bonn")
-	rows, st = vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4), makePair(cl1, 0, h3, 1)), rule, nil, nil, nil)
+	rows, st = vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4), makePair(cl1, 0, h3, 1)), rule, nil, nil, nil, nil)
 	if len(rows) != 0 || st.Ties != 1 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
-	rows, _ = vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4), makePair(cl1, 0, h3, 5)), rule, nil, nil, nil)
+	rows, _ = vote(votePairs(makePair(cl1, 0, h1, 4), makePair(cl1, 0, h2, 4), makePair(cl1, 0, h3, 5)), rule, nil, nil, nil, nil)
 	if len(rows) != 1 || rows[0].City != "Bonn" {
 		t.Errorf("rows %+v", rows)
 	}
@@ -72,12 +72,12 @@ func TestVoteRuleRoundThenMMDBRound(t *testing.T) {
 	rule := map[uint32]place{hRule: pl("FR", "Paris")}
 	mmdb := map[uint32]place{hRule: pl("FR", "Lyon"), hMMDB: pl("FR", "Lyon"), hOwn: pl("FR", "Nice")}
 	// The rule hop (Paris, 2) wins the first round although the MMDB hops (Lyon 3+2) outweigh it.
-	rows, st := vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 2, hMMDB, 3)), rule, mmdb, nil, nil)
+	rows, st := vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 2, hMMDB, 3)), rule, mmdb, nil, nil, nil)
 	if len(rows) != 1 || rows[0].City != "Paris" || st.ByRule != 1 || st.ByMMDB != 0 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
 	// No rule hop: the MMDB round; counted as an MMDB winner.
-	rows, st = vote(votePairs(makePair(cl2, 0, hMMDB, 2)), rule, mmdb, nil, nil)
+	rows, st = vote(votePairs(makePair(cl2, 0, hMMDB, 2)), rule, mmdb, nil, nil, nil)
 	if len(rows) != 1 || rows[0].City != "Lyon" || st.ByMMDB != 1 || st.ByRule != 0 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
@@ -85,26 +85,26 @@ func TestVoteRuleRoundThenMMDBRound(t *testing.T) {
 	h2 := ipv("1.1.1.2")
 	rule2 := map[uint32]place{hRule: pl("FR", "Paris"), h2: pl("FR", "Nantes")}
 	mmdb2 := map[uint32]place{hMMDB: pl("FR", "Lyon")}
-	rows, st = vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 1, h2, 2), makePair(cl1, 2, hMMDB, 1)), rule2, mmdb2, nil, nil)
+	rows, st = vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 1, h2, 2), makePair(cl1, 2, hMMDB, 1)), rule2, mmdb2, nil, nil, nil)
 	if len(rows) != 1 || rows[0].City != "Lyon" || st.ByMMDB != 1 || st.Ties != 0 {
 		t.Errorf("tie then MMDB: rows %+v stats %+v", rows, st)
 	}
 	// A tie in the rule round and nothing in the MMDB round is a tie.
-	rows, st = vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 1, h2, 2)), rule2, nil, nil, nil)
+	rows, st = vote(votePairs(makePair(cl1, 0, hRule, 2), makePair(cl1, 1, h2, 2)), rule2, nil, nil, nil, nil)
 	if len(rows) != 0 || st.Ties != 1 {
 		t.Errorf("tie: rows %+v stats %+v", rows, st)
 	}
 	// A hop inside the client /24 gives no MMDB vote, a rule vote it does.
-	rows, st = vote(votePairs(makePair(cl1, 0, hOwn, 9)), nil, mmdb, nil, nil)
+	rows, st = vote(votePairs(makePair(cl1, 0, hOwn, 9)), nil, mmdb, nil, nil, nil)
 	if len(rows) != 0 || st.NoCity != 1 {
 		t.Errorf("own hop: rows %+v stats %+v", rows, st)
 	}
-	rows, _ = vote(votePairs(makePair(cl1, 0, hOwn, 9)), map[uint32]place{hOwn: pl("FR", "Paris")}, mmdb, nil, nil)
+	rows, _ = vote(votePairs(makePair(cl1, 0, hOwn, 9)), map[uint32]place{hOwn: pl("FR", "Paris")}, mmdb, nil, nil, nil)
 	if len(rows) != 1 || rows[0].City != "Paris" {
 		t.Errorf("own hop with a rule: %+v", rows)
 	}
 	// No hop city at all: the /24 is counted and skipped.
-	rows, st = vote(votePairs(makePair(cl3, 0, ipv("9.9.9.9"), 1)), rule, mmdb, nil, nil)
+	rows, st = vote(votePairs(makePair(cl3, 0, ipv("9.9.9.9"), 1)), rule, mmdb, nil, nil, nil)
 	if len(rows) != 0 || st.Clients != 1 || st.NoCity != 1 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
@@ -117,13 +117,13 @@ func TestVoteCountryFilter(t *testing.T) {
 	rule := map[uint32]place{h1: pl("NL", "Amsterdam"), h2: pl("BE", "Brussels")}
 	pairs := votePairs(makePair(cl1, 0, h1, 9), makePair(cl1, 1, h2, 2), makePair(cl2, 0, h1, 9), makePair(cl3, 0, h1, 9))
 	countries := map[uint32][2]byte{cl1: {'B', 'E'}, cl2: {'F', 'R'}}
-	rows, st := vote(pairs, rule, nil, countries, nil)
+	rows, st := vote(pairs, rule, nil, countries, nil, nil)
 	// cl1: Amsterdam is another country than BE, so Brussels (2) wins; cl2 (FR): none; cl3: no country.
 	if len(rows) != 1 || rows[0] != (layerRow{cl1, "BE", "Brussels", ""}) || st.NoCity != 1 || st.NoCountry != 1 || st.Clients != 3 {
 		t.Errorf("rows %+v stats %+v", rows, st)
 	}
 	// Without countries (no MMDB) there is no filter.
-	rows, _ = vote(pairs, rule, nil, nil, nil)
+	rows, _ = vote(pairs, rule, nil, nil, nil, nil)
 	if len(rows) != 3 || rows[0].City != "Amsterdam" {
 		t.Errorf("no filter: %+v", rows)
 	}
@@ -290,6 +290,7 @@ func locateWorld(t *testing.T) *Pipeline {
 			return "", "", false
 		}, nil
 	}
+	noHubs(p)
 	p.lookup = func(_ context.Context, db, in, out string) error {
 		lookupAnswer(t, in, out, map[string]string{"1.1.1.2": "DE\tMunich\t70-geofeeds", "1.1.1.3": "FR\tParis\t25-bgp"}, "DE")
 		return nil
@@ -457,6 +458,7 @@ func TestLocateTooFewRowsKeepsOldLayer(t *testing.T) {
 	q := &Pipeline{DataDir: t.TempDir()}
 	os.MkdirAll(q.dir(), 0o750)
 	writePairs(q.pairsPath(), []pair{makePair(cl1, 0, ipv("1.1.1.1"), 1)})
+	noHubs(q)
 	q.readNames = func(context.Context, []uint32) (map[uint32]string, error) { return nil, nil }
 	q.loadDecoder = func(context.Context) (decodeFunc, error) {
 		return func(string) (string, string, bool) { return "DE", "Berlin", true }, nil
@@ -511,7 +513,7 @@ func TestVoteWritesUSState(t *testing.T) {
 		// cl2: an even split.
 		makePair(cl2, 0, h1, 2), makePair(cl2, 1, h3, 2),
 	)
-	rows, st := vote(pairs, rule, nil, nil, names)
+	rows, st := vote(pairs, rule, nil, nil, names, nil)
 	if len(rows) != 2 || rows[0] != (layerRow{cl1, "US", "Burlington", "US-VT"}) || rows[1] != (layerRow{cl2, "US", "Burlington", ""}) {
 		t.Errorf("rows = %+v", rows)
 	}
@@ -519,24 +521,24 @@ func TestVoteWritesUSState(t *testing.T) {
 		t.Errorf("stats = %+v", st)
 	}
 	// Without names the same rows come out with no region: the vote itself does not change.
-	rows, st = vote(pairs, rule, nil, nil, nil)
+	rows, st = vote(pairs, rule, nil, nil, nil, nil)
 	if len(rows) != 2 || rows[0].Region != "" || rows[1].Region != "" || st.Regions != 0 || st.Located != 2 {
 		t.Errorf("no names: rows %+v stats %+v", rows, st)
 	}
 	// A winner outside the US gets no state, whatever the names say.
 	ruleCA := map[uint32]place{h1: pl("CA", "Burlington")}
-	rows, st = vote(votePairs(makePair(cl1, 0, h1, 3)), ruleCA, nil, nil, names)
+	rows, st = vote(votePairs(makePair(cl1, 0, h1, 3)), ruleCA, nil, nil, names, nil)
 	if len(rows) != 1 || rows[0].Region != "" || st.Regions != 0 {
 		t.Errorf("non-US: rows %+v stats %+v", rows, st)
 	}
 	// The state belongs to the winner's city: names of another city give none.
 	ruleOther := map[uint32]place{h1: pl("US", "Springfield")}
-	rows, _ = vote(votePairs(makePair(cl1, 0, h1, 3)), ruleOther, nil, nil, names)
+	rows, _ = vote(votePairs(makePair(cl1, 0, h1, 3)), ruleOther, nil, nil, names, nil)
 	if len(rows) != 1 || rows[0].City != "Springfield" || rows[0].Region != "" {
 		t.Errorf("other city: %+v", rows)
 	}
 	// The MMDB round writes the state too.
-	rows, st = vote(votePairs(makePair(cl1, 0, h1, 3)), nil, map[uint32]place{h1: pl("US", "Burlington")}, nil, names)
+	rows, st = vote(votePairs(makePair(cl1, 0, h1, 3)), nil, map[uint32]place{h1: pl("US", "Burlington")}, nil, names, nil)
 	if len(rows) != 1 || rows[0].Region != "US-VT" || st.ByMMDB != 1 || st.Regions != 1 {
 		t.Errorf("MMDB round: rows %+v stats %+v", rows, st)
 	}

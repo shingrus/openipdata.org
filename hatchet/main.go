@@ -35,7 +35,7 @@
 // public.visitor_ips (the websites insert them), and writes public.network_traces,
 // public.traced_networks, public.ip_ptr_names, public.customer_name_networks and public.rdns_geo_layer;
 // sync-tor writes public.tor_relays; sync-vpn writes public.vpn_addresses; sync-ipsum writes public.attacker_ips; sync-forum-spam writes public.forum_spam_ips; sync-proxies writes public.open_proxy_ips; sync-c2-feeds writes public.c2_feed_servers; sync-threatfox writes public.botnet_c2_servers; sync-honeypots writes public.honeypot_hits; sync-location-fixes writes public.location_fixes; build-risk-data reads public.asn, public.tor_relays, public.vpn_addresses, public.attacker_ips, public.forum_spam_ips, public.open_proxy_ips, public.botnet_c2_servers, public.c2_feed_servers and public.honeypot_hits and writes files only (the MMDB goes to private R2);
-// import-mlab reads public.generated_rules and public.rdns_city_rules and writes public.mlab_hop_names;
+// import-mlab reads public.generated_rules, public.rdns_city_rules and public.asn and writes public.mlab_hop_names;
 // sync-arin-whois uses no table (its records are files on the VM with a daily copy in R2);
 // learn-rdns-rules reads the names of every traced IP (targets, candidates, hops) and ASNs, and writes public.rdns_city_rules
 // and public.rdns_llm_answers),

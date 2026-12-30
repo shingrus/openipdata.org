@@ -143,6 +143,7 @@ type voteStats struct {
 	ByRule    int // winners with at least one hop whose rule gave the city
 	ByMMDB    int // winners whose hops all got the city from the MMDB
 	Ties      int // client /24s skipped: two cities with the same largest weight
+	Hub       int // client /24s with a winner but no row: the hub rule (hub.go)
 }
 
 type cities struct {
@@ -186,8 +187,9 @@ func (c *cities) spelling(id uint32) string {
 // country does not vote: the layer adds cities, never changes a country. pairs must be sorted by
 // client /24. When names (the PTR names of the hops) is not nil, a US winner also gets the state
 // that the hop names write next to it (winnerState), so the builder does not place it in the most
-// populous namesake; which city wins never depends on names.
-func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byte, names map[uint32]string) ([]layerRow, voteStats) {
+// populous namesake; which city wins never depends on names. A winner that dropAtHub refuses (hubs:
+// see hubHops; nil drops nothing) gives no row, and the other round is not tried instead.
+func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byte, names map[uint32]string, hubs map[uint32]bool) ([]layerRow, voteStats) {
 	var st voteStats
 	c := &cities{ids: map[place]uint32{}}
 	ruleID := make(map[uint32]uint32, len(rule))
@@ -255,19 +257,23 @@ func vote(pairs []pair, rule, mmdb map[uint32]place, countries map[uint32][2]byt
 			}
 			cc = string(cb[:])
 		}
-		win, tied := round(group, cc, func(pr pair) uint32 { return ruleID[pr.hop] })
+		city := func(pr pair) uint32 { return ruleID[pr.hop] }
+		win, tied := round(group, cc, city)
 		byRule := win != 0
 		if win == 0 {
-			var tied2 bool
-			win, tied2 = round(group, cc, func(pr pair) uint32 {
+			city = func(pr pair) uint32 {
 				if pr.hop>>8 == client {
 					return 0
 				}
 				return mmdbID[pr.hop]
-			})
+			}
+			var tied2 bool
+			win, tied2 = round(group, cc, city)
 			tied = tied || tied2
 		}
 		switch {
+		case win != 0 && dropAtHub(group, hubs, city, win):
+			st.Hub++
 		case win != 0:
 			row := layerRow{Client: client, Country: c.keys[win-1].Country, City: c.spelling(win)}
 			if names != nil && row.Country == "US" {
@@ -360,11 +366,14 @@ type LocateOutput struct {
 	Ties       int    `json:"ties"`         // client /24s with no city: two cities with the same largest weight in the last round that had votes
 	NoCity     int    `json:"no_city"`      // client /24s with no city: no hop has one (in the client's country)
 	NoCountry  int    `json:"no_country"`   // client /24s not voted: no country in our MMDB
+	HubDropped int    `json:"hub_dropped"`  // client /24s with a city but no row: it came from hub routers (hub.go)
 	Legacy     int    `json:"legacy_rules"` // legacy rules read
 	Domains    int    `json:"rule_domains"` // DNS suffixes with candidate rules read (learned, LLM and Hoiho rules together)
 	MMDB       string `json:"mmdb"`         // "used", "saved copy" or "skipped"
 	MMDBReason string `json:"mmdb_reason,omitempty"`
 	Bytes      int64  `json:"bytes"`
+
+	ClientsWithASN int `json:"clients_with_asn"` // client /24s of the pairs file whose ASN is known (the hub rule)
 
 	// The router layer 36-same-router (see router.go).
 	Routers       int    `json:"routers"`              // routers with at least one strong client /24
@@ -378,10 +387,9 @@ type LocateOutput struct {
 }
 
 // Locate is the locate task: it writes the layer file from the pairs, the stored names, the rules
-// and our published MMDB (hop cities, and the country of each client /24). An MMDB problem only skips the MMDB part; fewer than minLayerRows rows
+// and our published MMDB (hop cities, and the country of each client /24). An MMDB problem only skips the MMDB part; a failed or
+// nearly empty read of public.asn (the hub rule needs it) or fewer than minLayerRows rows
 // is a failure that leaves the old layer file as it was.
-// When 36-mlab itself fails (too few rows), the router layer is not made either and an older local
-// 36-same-router.csv.gz stays, like the old 36-mlab file; upload does not run after a failed locate.
 // When 36-mlab itself fails (too few rows), the router layer is not made either and an older local
 // 36-same-router.csv.gz stays, like the old 36-mlab file; upload does not run after a failed locate.
 func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
@@ -419,16 +427,41 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 	rule, namedHops := rulePlaces(hops, named, decode)
 	out.Named, out.RuleHops = namedHops, len(rule)
 
+	// The network of each client /24, for the hub rule. Without it the layer is not written.
+	prefixes := p.readPrefixes
+	if prefixes == nil {
+		prefixes = p.readASNPrefixes
+	}
+	announced, err := prefixes(ctx)
+	if err != nil {
+		return out, err
+	}
+	asns, used := clientASNs(announced)
+	minPrefixes := p.minASNPrefixes
+	if minPrefixes == 0 {
+		minPrefixes = minASNPrefixes
+	}
+	if used < minPrefixes {
+		return out, permanent("public.asn has only %d announced IPv4 prefixes, fewer than %d; the old %s stays", used, minPrefixes, LayerFile)
+	}
+
+	clients := distinctClients(pairs)
+	for _, c := range clients {
+		if asns[c] != 0 {
+			out.ClientsWithASN++
+		}
+	}
+
 	// The MMDB city of every hop (the second round of the vote) and the country of every client /24.
-	mmdb, countries, ev, res := p.mmdbPlaces(ctx, hops, distinctClients(pairs))
+	mmdb, countries, ev, res := p.mmdbPlaces(ctx, hops, clients)
 	out.MMDB, out.MMDBReason, out.MMDBHops = res.Status, res.Reason, len(mmdb)
 	// A cancelled run must not write a layer without the MMDB part.
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
 
-	rows, st := vote(pairs, rule, mmdb, countries, named)
-	out.WithState = st.Regions
+	rows, st := vote(pairs, rule, mmdb, countries, named, hubHops(pairs, rule, mmdb, asns))
+	out.WithState, out.HubDropped = st.Regions, st.Hub
 	out.Clients, out.Located, out.ByRule, out.ByMMDB, out.Ties, out.NoCity, out.NoCountry = st.Clients, st.Located, st.ByRule, st.ByMMDB, st.Ties, st.NoCity, st.NoCountry
 	minRows := p.minLayerRows
 	if minRows == 0 {
@@ -444,8 +477,8 @@ func (p *Pipeline) Locate(ctx context.Context) (LocateOutput, error) {
 		return out, fmt.Errorf("write %s: %w", LayerFile, err)
 	}
 	p.writeRouterLayer(pairs, ev, countries, &out)
-	p.log("locate: %d client /24s, %d hops, %d named, %d with a rule city, %d with an MMDB city (mmdb %s); %d /24s located (%d by rule, %d by MMDB, %d with a state), %d ties, %d without a city",
-		out.Clients, out.Hops, out.Named, out.RuleHops, out.MMDBHops, out.MMDB, out.Located, out.ByRule, out.ByMMDB, out.WithState, out.Ties, out.NoCity)
+	p.log("locate: %d client /24s, %d hops, %d named, %d with a rule city, %d with an MMDB city (mmdb %s); %d /24s located (%d by rule, %d by MMDB, %d with a state), %d ties, %d without a city, %d dropped at hub routers, %d /24s with an ASN",
+		out.Clients, out.Hops, out.Named, out.RuleHops, out.MMDBHops, out.MMDB, out.Located, out.ByRule, out.ByMMDB, out.WithState, out.Ties, out.NoCity, out.HubDropped, out.ClientsWithASN)
 	return out, nil
 }
 

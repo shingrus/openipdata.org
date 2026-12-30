@@ -14,7 +14,8 @@
 //	ResolveNames PTR names of the distinct hop IPs -> public.mlab_hop_names (this workflow is the
 //	             only writer; learn-rdns-rules reads the ok names)
 //	Locate       pairs + names + the production rules (+ the city of the hop IP in our own
-//	             published ip2geo MMDB) -> 36-mlab.csv.gz and 36-same-router.csv.gz
+//	             published ip2geo MMDB) -> 36-mlab.csv.gz and 36-same-router.csv.gz; reads
+//	             public.asn for the hub rule of 36-mlab (hub.go)
 //	Upload       the layers -> the fixed keys LayerKey and RouterLayerKey in the private R2 bucket (build-geo-data reads them)
 //
 // A client /24 takes its city in two rounds (the variant measured on RIPE Atlas, "R then M"). R: the
@@ -109,6 +110,7 @@ type Pipeline struct {
 	resolve       resolveFunc
 	loadDecoder   func(ctx context.Context) (decodeFunc, error)
 	readNames     func(ctx context.Context, hops []uint32) (map[uint32]string, error)
+	readPrefixes  func(ctx context.Context) ([]asnPrefix, error)
 	upload        uploadFunc
 	now           func() time.Time
 	minRows       int
@@ -117,6 +119,8 @@ type Pipeline struct {
 	maxPairs      int
 	budget        time.Duration
 	batch         int
+
+	minASNPrefixes int // overrides the constant of the same name
 
 	minSiteRows      int
 	minSiteLayerRows int
