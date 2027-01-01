@@ -32,7 +32,7 @@ func TestOneNetworkOrgRedirects(t *testing.T) {
 	for _, p := range []string{"/asn-solo-net", "/asn-Solo-Net", "/asn-Solo%20Net", "/asn-SOLO---net-"} {
 		for _, method := range []string{"GET", "HEAD"} {
 			w := get(s, method, p)
-			if w.Code != 301 || w.Header().Get("Location") != "/as64500" || w.Header().Get("Cache-Control") != asnCache {
+			if w.Code != 301 || w.Header().Get("Location") != "/as64500" || w.Header().Get("Cache-Control") != edgeCache {
 				t.Errorf("%s %s: %d %q %q", method, p, w.Code, w.Header().Get("Location"), w.Header().Get("Cache-Control"))
 			}
 		}

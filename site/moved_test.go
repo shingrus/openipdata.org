@@ -7,21 +7,21 @@ import (
 
 func TestMovedPaths(t *testing.T) {
 	s, _ := asnServer(t)
-	for _, c := range []struct{ target, loc string }{
-		{"/as64500/", "/as64500"},
-		{"/asn-example-net/", "/asn-example-net"},
-		{"/top-asn-by-ipv6/", "/top-asn-by-ipv6"},
-		{"/download/", "/download"},
-		{"/download/?a=b", "/download?a=b"},
-		{"/asn-Example-Net", "/asn-example-net"},
-		{"/asn-Example%20Net", "/asn-example-net"},
-		{"/asn-example%20%20net", "/asn-example-net"},
+	for _, c := range []struct{ target, loc, cache string }{
+		{"/as64500/", "/as64500", asnCache},
+		{"/asn-example-net/", "/asn-example-net", edgeCache}, // serveOrg answers it: an older spelling
+		{"/top-asn-by-ipv6/", "/top-asn-by-ipv6", asnCache},
+		{"/download/", "/download", asnCache},
+		{"/download/?a=b", "/download?a=b", asnCache},
+		{"/asn-Example-Net", "/asn-example-net", edgeCache},
+		{"/asn-Example%20Net", "/asn-example-net", edgeCache},
+		{"/asn-example%20%20net", "/asn-example-net", edgeCache},
 	} {
 		want := c.loc
 		for _, m := range []string{"GET", "HEAD"} {
 			w := get(s, m, c.target)
-			if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want || w.Header().Get("Cache-Control") != asnCache {
-				t.Errorf("%s %s = %d %q %q, want 301 %q", m, c.target, w.Code, w.Header().Get("Location"), w.Header().Get("Cache-Control"), want)
+			if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want || w.Header().Get("Cache-Control") != c.cache {
+				t.Errorf("%s %s = %d %q %q, want 301 %q %q", m, c.target, w.Code, w.Header().Get("Location"), w.Header().Get("Cache-Control"), want, c.cache)
 			}
 		}
 	}

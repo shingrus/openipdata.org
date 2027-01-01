@@ -32,9 +32,10 @@ const (
 // 5 minutes, a shared cache (Cloudflare) 12 hours, as long as
 // a data rebuild (twice a day), so a page is at most one build behind. The 404 of
 // such a page (no such network, organization, prefix or country) gets it too:
-// crawlers ask for old organization names for months. Never for any other error, the
-// unknown-path 404 (the honeypot must see it) or a redirect, and never for an
-// answer with part of its data missing (pageCache).
+// crawlers ask for old organization names for months. The permanent redirects of
+// serveOrg get it too (they depend only on the ASN data, and crawlers ask for the
+// same ones all day). Never for any other redirect or error, the unknown-path 404
+// (the honeypot must see it) or an answer with part of its data missing (pageCache).
 const edgeCache = "public, max-age=300, s-maxage=43200"
 
 // pageCache is the Cache-Control of a 200 answer: edgeCache when the page is
@@ -695,7 +696,7 @@ func (s *server) serveOrg(w http.ResponseWriter, r *http.Request, slug string) {
 		ids = d.org(slug)
 	}
 	moved := func(to string) {
-		w.Header().Set("Cache-Control", asnCache)
+		w.Header().Set("Cache-Control", edgeCache)
 		w.Header().Set("Location", to)
 		w.WriteHeader(http.StatusMovedPermanently)
 	}
